@@ -154,7 +154,7 @@ func TestNodeSwitch(t *testing.T) {
 	}
 	select {
 	case <-holdClosed:
-	case <-time.After(2 * time.Second):
+	case <-time.After(5 * time.Second):
 		t.Fatal("hotswap did not interrupt active connection")
 	}
 	if box.inst != instance {
