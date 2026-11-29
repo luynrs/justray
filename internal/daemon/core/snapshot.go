@@ -98,6 +98,7 @@ func (c *Core) nodes(subscriptions []store.Subscription, count int) []ipc.Node {
 	for _, subscription := range subscriptions {
 		for _, node := range subscription.Nodes {
 			ref := domain.NodeRef{SubscriptionID: subscription.ID, NodeID: node.ID}
+			call := c.probing[ref]
 			item := ipc.Node{
 				NodeID:         node.ID,
 				Name:           node.Name,
@@ -106,7 +107,7 @@ func (c *Core) nodes(subscriptions []store.Subscription, count int) []ipc.Node {
 				Server:         node.Server,
 				Port:           node.Port,
 				SubscriptionID: subscription.ID,
-				Probing:        c.probing != nil && c.probing.ctx.Err() == nil && c.probing.pending[ref],
+				Probing:        call != nil && call.ctx.Err() == nil,
 			}
 			if result, ok := c.probes[ref]; ok {
 				item.Probed, item.Alive, item.Duration = true, result.Alive, result.Duration

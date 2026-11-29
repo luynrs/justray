@@ -121,42 +121,62 @@ func TestProbeProgress(t *testing.T) {
 	}
 }
 
-func TestProbePreempt(t *testing.T) {
-	var first sync.Once
-	probe := func(ctx context.Context, node domain.Node, _ domain.Settings) (engine.Result, error) {
-		if node.ID == "0" {
-			first.Do(func() { <-ctx.Done() })
+func TestProbeOverlap(t *testing.T) {
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	started := make(chan string, 3)
+	release := map[string]chan struct{}{"0": make(chan struct{}), "1": make(chan struct{})}
+	app := probeCore(t, 2, func(ctx context.Context, node domain.Node, _ domain.Settings) (engine.Result, error) {
+		started <- node.ID
+		select {
+		case <-release[node.ID]:
+			return engine.Result{Alive: true, Duration: 10}, nil
+		case <-ctx.Done():
+			return engine.Result{}, ctx.Err()
 		}
-		return engine.Result{Alive: true, Duration: 10}, ctx.Err()
-	}
-	app := probeCore(t, 2, probe)
+	})
 	_, updates, stop := app.Watch()
 	defer stop()
 
-	firstDone := make(chan error, 1)
-	go func() { firstDone <- app.Probe(t.Context(), "s", "0") }()
-
-	deadline := time.After(time.Second)
-	for {
+	waitStarted := func(want string) {
+		t.Helper()
 		select {
-		case update := <-updates:
-			if update.Nodes[0].Probing {
-				goto started
+		case id := <-started:
+			if id != want {
+				t.Fatalf("started node %s, want %s", id, want)
 			}
-		case <-deadline:
-			t.Fatal("first probe did not start")
+		case <-ctx.Done():
+			t.Fatalf("node %s did not start: %v", want, ctx.Err())
 		}
 	}
-started:
-	if err := app.Probe(t.Context(), "s", ""); err != nil {
-		t.Fatalf("probe failed: %v", err)
-	}
 
-	if err := <-firstDone; !errors.Is(err, context.Canceled) {
-		t.Fatalf("preempted probe returned: %v", err)
-	}
+	first, batch := make(chan error, 1), make(chan error, 1)
+	go func() { first <- app.Probe(ctx, "s", "0") }()
+	waitStarted("0")
+	go func() { batch <- app.Probe(ctx, "s", "") }()
+	waitStarted("1")
+	close(release["1"])
 
-	if got := app.Snapshot().Nodes; !got[0].Probed || !got[1].Probed || !got[1].Alive {
-		t.Fatalf("incomplete probe: %+v", got)
+	for complete := false; !complete; {
+		select {
+		case update := <-updates:
+			complete = update.Nodes[0].Probing && update.Nodes[1].Probed
+		case <-ctx.Done():
+			t.Fatal("node 1 did not finish while node 0 was running")
+		}
+	}
+	close(release["0"])
+	for _, done := range []chan error{first, batch} {
+		select {
+		case err := <-done:
+			if err != nil {
+				t.Fatal(err)
+			}
+		case <-ctx.Done():
+			t.Fatal(ctx.Err())
+		}
+	}
+	if got := app.Snapshot().Nodes; !got[0].Alive || !got[1].Alive || len(started) != 0 {
+		t.Fatalf("incomplete or repeated probe: %+v", got)
 	}
 }

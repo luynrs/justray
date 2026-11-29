@@ -72,9 +72,10 @@ func (app *Core) begin(ctx context.Context, wait bool, action func(context.Conte
 	call := &changeCall{done: make(chan struct{}), before: app.conn.Status(), state: app.current()}
 	app.stMu.Lock()
 	app.changing = call
-	probe := app.probing
-	if probe != nil {
+	var probes []*probeCall
+	for _, probe := range app.probing {
 		probe.cancel()
+		probes = append(probes, probe)
 	}
 	app.stMu.Unlock()
 	app.opMu.Unlock()
@@ -86,7 +87,7 @@ func (app *Core) begin(ctx context.Context, wait bool, action func(context.Conte
 		}
 	})
 	go func() {
-		if probe != nil {
+		for _, probe := range probes {
 			select {
 			case <-probe.done:
 			case <-ctx.Done():

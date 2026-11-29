@@ -22,6 +22,8 @@ import (
 	"github.com/luynrs/justray/internal/engine/outbound"
 )
 
+var probeSlots = make(chan struct{}, 8)
+
 func (engine *box) Probe(ctx context.Context, nodes []domain.Node, settings domain.Settings, onResult func(int, Result)) error {
 	if err := ctx.Err(); err != nil {
 		return err
@@ -76,7 +78,6 @@ func (engine *box) Probe(ctx context.Context, nodes []domain.Node, settings doma
 		server := domain.ServerAddress(strings.ToLower(node.Server), node.Port)
 		servers[server] = append(servers[server], indices)
 	}
-	slots := make(chan struct{}, 8)
 	var workers sync.WaitGroup
 	for _, targets := range servers {
 		jobs := make(chan []int, len(targets))
@@ -88,7 +89,7 @@ func (engine *box) Probe(ctx context.Context, nodes []domain.Node, settings doma
 			workers.Go(func() {
 				for target := range jobs {
 					select {
-					case slots <- struct{}{}:
+					case probeSlots <- struct{}{}:
 					case <-runtimeCtx.Done():
 						return
 					}
@@ -98,7 +99,7 @@ func (engine *box) Probe(ctx context.Context, nodes []domain.Node, settings doma
 						dialer = current
 					}
 					result, err := probe(runtimeCtx, node, instance, "p"+strconv.Itoa(target[0]), settings.ProbeURL, dialer)
-					<-slots
+					<-probeSlots
 					if err == nil {
 						for _, index := range target {
 							onResult(index, result)

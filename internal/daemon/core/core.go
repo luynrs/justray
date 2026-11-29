@@ -26,7 +26,7 @@ type Core struct {
 	store   store.Disk
 	state   store.State
 	probes  map[domain.NodeRef]engine.Result
-	probing *probeCall
+	probing map[domain.NodeRef]*probeCall
 	conn    *connection.Service
 	subs    *subscription.Service
 
@@ -52,6 +52,7 @@ func New(ctx context.Context, st store.Disk, conn *connection.Service, subs *sub
 		ctx: ctx, cancel: cancel,
 		store: st, state: state, conn: conn, subs: subs,
 		probes:    map[domain.NodeRef]engine.Result{},
+		probing:   map[domain.NodeRef]*probeCall{},
 		refreshes: map[string]*refreshCall{},
 		watchers:  map[chan ipc.Snapshot]struct{}{},
 		restart:   make(chan struct{}, 1),
@@ -80,9 +81,12 @@ func (c *Core) Shutdown() {
 		c.opMu.Lock()
 	}
 	c.stMu.Lock()
-	probe := c.probing
+	var probes []*probeCall
+	for _, probe := range c.probing {
+		probes = append(probes, probe)
+	}
 	c.stMu.Unlock()
-	if probe != nil {
+	for _, probe := range probes {
 		<-probe.done
 	}
 	c.conn.Shutdown()

@@ -15,13 +15,12 @@ import (
 	"github.com/luynrs/justray/internal/platform/elevate"
 )
 
-// Serialize engine operations
 type Service struct {
 	ctx       context.Context
 	newEngine func(context.Context, string) engine.Engine
 	dir       string
 
-	mu     sync.Mutex
+	mu     sync.RWMutex
 	eng    engine.Engine
 	status atomic.Pointer[ipc.Status]
 }
@@ -79,8 +78,8 @@ func (s *Service) SetError(err error) {
 }
 
 func (s *Service) Probe(ctx context.Context, nodes []domain.Node, settings domain.Settings, onResult func(int, engine.Result)) error {
-	s.mu.Lock()
-	defer s.mu.Unlock()
+	s.mu.RLock()
+	defer s.mu.RUnlock()
 	instance := s.eng
 	if instance == nil {
 		instance = s.newEngine(s.ctx, ipc.EngineLog(s.dir))
