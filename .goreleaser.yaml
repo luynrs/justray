@@ -19,8 +19,7 @@ builds:
     ldflags: ['-s -w {{ if eq .Os "windows" }}-H windowsgui {{ end }}-X github.com/luynrs/justray/internal/version.Version={{ .Version }}']
 
 archives:
-  - ids: [justray, justrayd]
-    name_template: 'justray-{{ .Version }}-{{ if eq .Os "darwin" }}macos{{ else }}{{ .Os }}{{ end }}-{{ .Arch }}'
+  - name_template: 'justray-{{ .Version }}-{{ if eq .Os "darwin" }}macos{{ else }}{{ .Os }}{{ end }}-{{ .Arch }}'
     formats: [tar.gz]
     format_overrides:
       - goos: windows
@@ -30,8 +29,7 @@ checksum:
   name_template: checksums.txt
 
 nfpms:
-  - ids: [justray, justrayd]
-    formats: [deb, rpm]
+  - formats: [deb, rpm]
     file_name_template: "justray-{{ .Version }}-{{ .Arch }}"
     homepage: &url https://github.com/luynrs/justray
     maintainer: luynrs <157303229+luynrs@users.noreply.github.com>

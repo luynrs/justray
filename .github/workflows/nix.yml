@@ -7,7 +7,7 @@ on:
   workflow_dispatch:
 
 permissions: { contents: write, pull-requests: write }
-concurrency: nix-${{ github.ref }}
+concurrency: nix
 
 jobs:
   hash:
@@ -23,7 +23,7 @@ jobs:
           cat nix.log
           hash=$(awk '/got:[[:space:]]+sha256-/ { print $2; exit }' nix.log)
           test -n "$hash"
-          sed -i -E "s|(vendorHash \? \")sha256-[^\"]+(\")|\1$hash\2|" flake.nix
+          sed -i "s|vendorHash ? \"sha256-[^\"]*|vendorHash ? \"$hash|" flake.nix
           nix build .#justray.goModules --no-link
           git checkout -B workflows/nix
           git -c user.name="github-actions[bot]" -c user.email="41898282+github-actions[bot]@users.noreply.github.com" commit -am "chore(nix): update hash"
