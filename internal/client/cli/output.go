@@ -84,16 +84,16 @@ func modeWord(tun bool) string {
 	return "proxy"
 }
 
-func (application *app) fail(err error) {
-	if message := style.ErrorText(err); message != "" {
-		_, _ = lipgloss.Fprintln(os.Stderr, style.Red.Bold(true).Render(style.Cross()), application.clean(message))
+func (a *app) fail(err error) {
+	if msg := style.ErrorText(err); msg != "" {
+		_, _ = lipgloss.Fprintln(os.Stderr, style.Red.Bold(true).Render(style.Cross()), a.clean(msg))
 	}
 }
 
 func (a *app) clean(s string) string { return style.Sanitize(s, a.emoji) }
 
-func (application *app) style(settings domain.Settings) {
-	application.emoji = settings.Emoji == "on"
+func (a *app) style(settings domain.Settings) {
+	a.emoji = settings.Emoji == "on"
 	style.TTY = style.DetectTTY(settings.ForceTTY)
 }
 

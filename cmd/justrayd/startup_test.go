@@ -46,10 +46,10 @@ import (
 	"github.com/luynrs/justray/internal/platform/elevate"
 )
 
-func requireNoError(test *testing.T, err error) {
-	test.Helper()
+func requireNoError(t *testing.T, err error) {
+	t.Helper()
 	if err != nil {
-		test.Fatal(err)
+		t.Fatal(err)
 	}
 }
 
@@ -66,15 +66,15 @@ func TestStartup(t *testing.T) {
 		t.Setenv(key, home)
 	}
 	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
-	directory, err := ipc.Dir()
+	dir, err := ipc.Dir()
 	requireNoError(t, err)
-	requireNoError(t, ipc.EnsureDir(directory))
+	requireNoError(t, ipc.EnsureDir(dir))
 	listener, err := net.Listen("tcp", "127.0.0.1:0")
 	requireNoError(t, err)
 	port := listener.Addr().(*net.TCPAddr).Port
 	_ = listener.Close()
-	requireNoError(t, os.WriteFile(ipc.Config(directory), fmt.Appendf(nil, `{"general":{"log_level":"info"},"connection":{"port":%d}}`, port), 0o600))
-	client := ipc.New(ipc.Socket(directory))
+	requireNoError(t, os.WriteFile(ipc.Config(dir), fmt.Appendf(nil, `{"general":{"log_level":"info"},"connection":{"port":%d}}`, port), 0o600))
+	client := ipc.New(ipc.Socket(dir))
 	run := func(args ...string) string {
 		t.Helper()
 		ctx, cancel := context.WithTimeout(t.Context(), 15*time.Second)
@@ -129,12 +129,12 @@ func TestStartup(t *testing.T) {
 	} {
 		source := fixture.body
 		if !strings.HasPrefix(source, "socks://") {
-			feed := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, _ *http.Request) {
+			feed := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 				if refreshFails.Load() {
-					writer.WriteHeader(http.StatusServiceUnavailable)
+					w.WriteHeader(http.StatusServiceUnavailable)
 					return
 				}
-				_, _ = fmt.Fprint(writer, fixture.body)
+				_, _ = fmt.Fprint(w, fixture.body)
 			}))
 			defer feed.Close()
 			source = feed.URL
@@ -184,29 +184,29 @@ func TestStartup(t *testing.T) {
 	requestStarted := make(chan struct{}, 1)
 	var peerPorts, targetPorts [4]int
 	var reservations [4]net.PacketConn
-	for index, protocol := range []string{"wireguard", "hysteria2", "awg2", "awg3"} {
-		target := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
+	for i, protocol := range []string{"wireguard", "hysteria2", "awg2", "awg3"} {
+		target := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			time.Sleep(25 * time.Millisecond)
 			select {
 			case release := <-blockedRequests:
 				requestStarted <- struct{}{}
 				select {
 				case <-release:
-				case <-request.Context().Done():
+				case <-r.Context().Done():
 					return
 				}
 			default:
 			}
-			writer.Header().Set("X-Justray-Peer", protocol)
-			writer.WriteHeader(http.StatusNoContent)
+			w.Header().Set("X-Justray-Peer", protocol)
+			w.WriteHeader(http.StatusNoContent)
 		}))
 		defer target.Close()
-		targetPorts[index] = target.Listener.Addr().(*net.TCPAddr).Port
+		targetPorts[i] = target.Listener.Addr().(*net.TCPAddr).Port
 		packet, err := net.ListenPacket("udp", "0.0.0.0:0")
 		requireNoError(t, err)
 		defer func() { _ = packet.Close() }()
-		reservations[index] = packet
-		peerPorts[index] = packet.LocalAddr().(*net.UDPAddr).Port
+		reservations[i] = packet
+		peerPorts[i] = packet.LocalAddr().(*net.UDPAddr).Port
 	}
 	inboundRegistry := inbound.NewRegistry()
 	hysteria2.RegisterInbound(inboundRegistry)
@@ -216,11 +216,11 @@ func TestStartup(t *testing.T) {
 	wireguard.RegisterEndpoint(endpointRegistry)
 	dnsRegistry := dns.NewTransportRegistry()
 	local.RegisterTransport(dnsRegistry)
-	peerContext := sbox.Context(t.Context(), inboundRegistry, outboundRegistry,
+	peerCtx := sbox.Context(t.Context(), inboundRegistry, outboundRegistry,
 		endpointRegistry, dnsRegistry, boxservice.NewRegistry(), certificate.NewRegistry())
 	const awg2 = `"jc":4,"jmin":8,"jmax":80,"s1":28,"s2":121,"s3":25,"s4":12,"h1":"1888111000-1888111100","h2":"1888122000-1888122100","h3":"1888133000-1888133100","h4":"1888222333-1888222444","i1":"<b 0xf6>","i2":"<r 8>","i3":"<rc 8>","i4":"<rd 8>","i5":"<t>"`
 	const awg3 = `"jc":4,"jmin":10,"jmax":50,"s1":55,"s2":42,"s3":40,"s4":12,"h1":1,"h2":2,"h3":3,"h4":4,"header_protection_key":"pBNbQ3vIFMTZCbCkQtLObNUtsM9hAi+ZhlrgZbH0Xgc=","content_padding_addition":"10-100","rekey_after_time":"100-120","rekey_timeout":"3-7","reject_after_time":"150-180","keepalive_timeout":"5-15","max_handshake_attempts":"15-20","random_trailers":true,"disable_cookies":true`
-	peerOptions, err := json.UnmarshalExtendedContext[option.Options](peerContext, fmt.Appendf(nil, `{
+	peerOptions, err := json.UnmarshalExtendedContext[option.Options](peerCtx, fmt.Appendf(nil, `{
 		"outbounds":[{"type":"direct","tag":"direct"}],
 		"route":{"rules":[
 			{"inbound":"wireguard","action":"route","outbound":"direct","override_address":"127.0.0.1","override_port":%d},
@@ -243,7 +243,7 @@ func TestStartup(t *testing.T) {
 		peerPorts[1], certificatePEM,
 		pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: privateKey})))
 	requireNoError(t, err)
-	peer, err := sbox.New(sbox.Options{Options: peerOptions, Context: peerContext})
+	peer, err := sbox.New(sbox.Options{Options: peerOptions, Context: peerCtx})
 	requireNoError(t, err)
 	defer func() { _ = peer.Close() }()
 	for _, packet := range reservations {
@@ -272,8 +272,8 @@ func TestStartup(t *testing.T) {
 			base64.StdEncoding.EncodeToString(clientKey.Bytes()), peerAddress, peerPorts[3], base64.StdEncoding.EncodeToString(serverKey.PublicKey().Bytes()), awg3),
 	}
 	peerNodes = append(peerNodes, strings.Replace(peerNodes[0], "runtime-wg", "duplicate-peer", 1))
-	feed := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, _ *http.Request) {
-		_, _ = fmt.Fprintf(writer, `{"outbounds":[%s],"endpoints":[%s,%s]}`, peerNodes[1], peerNodes[0], strings.Join(peerNodes[2:], ","))
+	feed := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = fmt.Fprintf(w, `{"outbounds":[%s],"endpoints":[%s,%s]}`, peerNodes[1], peerNodes[0], strings.Join(peerNodes[2:], ","))
 	}))
 	defer feed.Close()
 	run("sub", "add", feed.URL)
@@ -283,8 +283,8 @@ func TestStartup(t *testing.T) {
 		fmt.Sprintf("proxies:\n  - {name: yaml-awg3, type: wireguard, server: %q, port: %d, private-key: %q, public-key: %q, ip: 10.0.0.2, persistent-keepalive: '25-35', amnezia-wg-option: {%s}}",
 			peerAddress, peerPorts[3], base64.StdEncoding.EncodeToString(clientKey.Bytes()), base64.StdEncoding.EncodeToString(serverKey.PublicKey().Bytes()), strings.ReplaceAll(awg3, "_", "-")),
 	} {
-		feed := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, _ *http.Request) {
-			_, _ = fmt.Fprint(writer, content)
+		feed := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			_, _ = fmt.Fprint(w, content)
 		}))
 		defer feed.Close()
 		run("sub", "add", feed.URL)
@@ -342,11 +342,11 @@ func TestStartup(t *testing.T) {
 	}
 	traffic := func(protocol string) {
 		t.Helper()
-		response, err := trafficClient.Head(nextURL())
+		resp, err := trafficClient.Head(nextURL())
 		requireNoError(t, err)
-		_ = response.Body.Close()
-		if response.StatusCode != http.StatusNoContent || response.Header.Get("X-Justray-Peer") != protocol {
-			t.Fatalf("traffic: %s, peer=%q, expected=%q", response.Status, response.Header.Get("X-Justray-Peer"), protocol)
+		_ = resp.Body.Close()
+		if resp.StatusCode != http.StatusNoContent || resp.Header.Get("X-Justray-Peer") != protocol {
+			t.Fatalf("traffic: %s, peer=%q, expected=%q", resp.Status, resp.Header.Get("X-Justray-Peer"), protocol)
 		}
 	}
 	probe := func(name string) {
@@ -384,9 +384,9 @@ func TestStartup(t *testing.T) {
 	}
 	uriOptions.Set("jmin", "81")
 	run("sub", "add", (&url.URL{Scheme: "wireguard", User: url.User(base64.StdEncoding.EncodeToString(clientKey.Bytes())), Host: fmt.Sprintf("%s:%d", peerAddress, peerPorts[2]), RawQuery: uriOptions.Encode(), Fragment: "invalid-awg"}).String())
-	failureContext, failureCancel := context.WithTimeout(t.Context(), 15*time.Second)
+	failureCtx, failureCancel := context.WithTimeout(t.Context(), 15*time.Second)
 	defer failureCancel()
-	if output, err := exec.CommandContext(failureContext, filepath.Join(bin, "justray"), "up", "invalid-awg", "--proxy").CombinedOutput(); err == nil || !strings.Contains(string(output), "jmin") {
+	if output, err := exec.CommandContext(failureCtx, filepath.Join(bin, "justray"), "up", "invalid-awg", "--proxy").CombinedOutput(); err == nil || !strings.Contains(string(output), "jmin") {
 		t.Fatalf("invalid AWG junk range: %s, %v", output, err)
 	}
 	traffic("awg3")
@@ -403,10 +403,10 @@ func TestStartup(t *testing.T) {
 		release := make(chan struct{})
 		blockedRequests <- release
 		probeResult := make(chan error, 1)
-		probeContext, probeCancel := context.WithTimeout(t.Context(), 10*time.Second)
+		probeCtx, probeCancel := context.WithTimeout(t.Context(), 10*time.Second)
 		defer probeCancel()
 		go func() {
-			output, err := exec.CommandContext(probeContext, filepath.Join(bin, "justray"), "probe", transition.probe).CombinedOutput()
+			output, err := exec.CommandContext(probeCtx, filepath.Join(bin, "justray"), "probe", transition.probe).CombinedOutput()
 			if len(output) != 0 {
 				err = fmt.Errorf("unexpected probe output: %s (%v)", output, err)
 			}
@@ -414,7 +414,7 @@ func TestStartup(t *testing.T) {
 		}()
 		select {
 		case <-requestStarted:
-		case <-probeContext.Done():
+		case <-probeCtx.Done():
 			t.Fatal("WG probe did not reach the server")
 		}
 		run("up", transition.target, "--proxy")
@@ -434,7 +434,7 @@ func TestStartup(t *testing.T) {
 	ready(false)
 	run("stop")
 
-	disk := store.Disk{Dir: directory}
+	disk := store.Disk{Dir: dir}
 	state, err := disk.Load()
 	requireNoError(t, err)
 	state.Pending = &store.Pending{Ref: state.Last}

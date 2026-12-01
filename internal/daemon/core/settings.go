@@ -90,7 +90,7 @@ func (c *Core) SetCollapsed(ctx context.Context, id string, collapsed *bool) err
 		return err
 	}
 	next := c.current()
-	if !slices.ContainsFunc(next.Subscriptions, func(subscription store.Subscription) bool { return subscription.ID == id }) {
+	if !slices.ContainsFunc(next.Subscriptions, func(sub store.Subscription) bool { return sub.ID == id }) {
 		return fmt.Errorf("subscription not found: %s", id)
 	}
 	index := slices.Index(next.Collapsed, id)

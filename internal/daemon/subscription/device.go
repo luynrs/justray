@@ -13,9 +13,9 @@ import (
 
 func headers(ctx context.Context) (http.Header, error) {
 	h := http.Header{}
-	set := func(key, val string) {
-		if val != "" {
-			h.Set(key, val)
+	set := func(key, value string) {
+		if value != "" {
+			h.Set(key, value)
 		}
 	}
 	set("User-Agent", "justray/"+version.String())

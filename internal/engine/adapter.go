@@ -90,19 +90,19 @@ func (e *box) start(ctx context.Context, spec Spec) error {
 		}
 	}()
 	runtimeCtx := withRegistry(lifetime)
-	opts := build(spec.Node, spec.Settings, e.logPath, spec.Tun)
-	if runtime.GOOS == "darwin" && os.Geteuid() == 0 && opts.Experimental != nil {
-		const directory = "/var/db/justray"
-		if err := os.MkdirAll(directory, 0o700); err != nil {
+	options := build(spec.Node, spec.Settings, e.logPath, spec.Tun)
+	if runtime.GOOS == "darwin" && os.Geteuid() == 0 && options.Experimental != nil {
+		const dir = "/var/db/justray"
+		if err := os.MkdirAll(dir, 0o700); err != nil {
 			return fmt.Errorf("prepare rule-set cache: %w", err)
 		}
 		userID, err := strconv.ParseUint(cmp.Or(os.Getenv("JUSTRAY_UID"), "0"), 10, 32)
 		if err != nil {
 			return fmt.Errorf("invalid JUSTRAY_UID: %w", err)
 		}
-		opts.Experimental.CacheFile.Path = filepath.Join(directory, fmt.Sprintf("cache-%d.db", userID))
+		options.Experimental.CacheFile.Path = filepath.Join(dir, fmt.Sprintf("cache-%d.db", userID))
 	}
-	inst, err := start(runtimeCtx, *opts)
+	inst, err := start(runtimeCtx, *options)
 	if err != nil {
 		return errors.Join(err, ctx.Err())
 	}
@@ -127,9 +127,9 @@ func (e *box) start(ctx context.Context, spec Spec) error {
 	return nil
 }
 
-func start(ctx context.Context, opts option.Options) (*sbox.Box, error) {
+func start(ctx context.Context, options option.Options) (*sbox.Box, error) {
 	for attempt := 0; ; attempt++ {
-		inst, err := sbox.New(sbox.Options{Options: opts, Context: ctx})
+		inst, err := sbox.New(sbox.Options{Options: options, Context: ctx})
 		if err == nil {
 			err = inst.Start()
 		}

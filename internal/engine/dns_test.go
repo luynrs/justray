@@ -67,8 +67,8 @@ func TestDNSResolution(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	udpServer := &dns.Server{PacketConn: packetConn, Handler: dns.HandlerFunc(func(writer dns.ResponseWriter, query *dns.Msg) {
-		_ = writer.WriteMsg(answer(query))
+	udpServer := &dns.Server{PacketConn: packetConn, Handler: dns.HandlerFunc(func(w dns.ResponseWriter, query *dns.Msg) {
+		_ = w.WriteMsg(answer(query))
 	})}
 	go func() { _ = udpServer.ActivateAndServe() }()
 	t.Cleanup(func() { _ = udpServer.Shutdown() })
@@ -76,15 +76,15 @@ func TestDNSResolution(t *testing.T) {
 	t.Run("TCP detour", func(t *testing.T) {
 		var queries atomic.Int32
 		var handlers sync.WaitGroup
-		proxy := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
+		proxy := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			handlers.Add(1)
 			defer handlers.Done()
-			if request.Method != http.MethodConnect || request.Host != "203.0.113.53:53" {
-				t.Errorf("unexpected proxy request: %s %s", request.Method, request.Host)
-				writer.WriteHeader(http.StatusBadRequest)
+			if r.Method != http.MethodConnect || r.Host != "203.0.113.53:53" {
+				t.Errorf("unexpected proxy request: %s %s", r.Method, r.Host)
+				w.WriteHeader(http.StatusBadRequest)
 				return
 			}
-			conn, stream, err := writer.(http.Hijacker).Hijack()
+			conn, stream, err := w.(http.Hijacker).Hijack()
 			if err != nil {
 				t.Error(err)
 				return
@@ -94,8 +94,8 @@ func TestDNSResolution(t *testing.T) {
 			if err := stream.Flush(); err != nil {
 				return
 			}
-			connection := &dns.Conn{Conn: conn}
-			query, err := connection.ReadMsg()
+			dnsConn := &dns.Conn{Conn: conn}
+			query, err := dnsConn.ReadMsg()
 			if err != nil {
 				return
 			}
@@ -105,7 +105,7 @@ func TestDNSResolution(t *testing.T) {
 			if query.Question[0].Qtype == dns.TypeA {
 				queries.Add(1)
 			}
-			_ = connection.WriteMsg(answer(query))
+			_ = dnsConn.WriteMsg(answer(query))
 		}))
 		defer func() {
 			proxy.Close()
@@ -125,28 +125,28 @@ func TestDNSResolution(t *testing.T) {
 		}
 	})
 
-	dohServer := httptest.NewTLSServer(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
-		if request.URL.Path != "/dns-query" || request.Method != http.MethodPost {
-			writer.WriteHeader(http.StatusNotFound)
+	dohServer := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/dns-query" || r.Method != http.MethodPost {
+			w.WriteHeader(http.StatusNotFound)
 			return
 		}
-		wire, err := io.ReadAll(request.Body)
+		wire, err := io.ReadAll(r.Body)
 		if err != nil {
-			writer.WriteHeader(http.StatusBadRequest)
+			w.WriteHeader(http.StatusBadRequest)
 			return
 		}
 		query := new(dns.Msg)
 		if query.Unpack(wire) != nil {
-			writer.WriteHeader(http.StatusBadRequest)
+			w.WriteHeader(http.StatusBadRequest)
 			return
 		}
 		wire, err = answer(query).Pack()
 		if err != nil {
-			writer.WriteHeader(http.StatusInternalServerError)
+			w.WriteHeader(http.StatusInternalServerError)
 			return
 		}
-		writer.Header().Set("Content-Type", "application/dns-message")
-		_, _ = writer.Write(wire)
+		w.Header().Set("Content-Type", "application/dns-message")
+		_, _ = w.Write(wire)
 	}))
 	defer dohServer.Close()
 	for name, address := range map[string]string{

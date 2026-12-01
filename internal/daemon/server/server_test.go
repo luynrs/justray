@@ -41,38 +41,38 @@ type switchEngine struct {
 	failTun error
 }
 
-func (instance *switchEngine) Apply(_ context.Context, spec engine.Spec) error {
-	if spec.Node.ID == "b" && instance.failB != nil {
-		instance.running = false
-		return instance.failB
+func (fake *switchEngine) Apply(_ context.Context, spec engine.Spec) error {
+	if spec.Node.ID == "b" && fake.failB != nil {
+		fake.running = false
+		return fake.failB
 	}
-	if spec.Tun && instance.failTun != nil {
-		instance.running = false
-		return instance.failTun
+	if spec.Tun && fake.failTun != nil {
+		fake.running = false
+		return fake.failTun
 	}
-	instance.running = true
+	fake.running = true
 	return nil
 }
-func (instance *switchEngine) Stop() error   { instance.running = false; return nil }
-func (instance *switchEngine) Running() bool { return instance.running }
+func (fake *switchEngine) Stop() error   { fake.running = false; return nil }
+func (fake *switchEngine) Running() bool { return fake.running }
 
-func (*switchEngine) Probe(context.Context, []domain.Node, domain.Settings, func(int, engine.Result)) error {
+func (fake *switchEngine) Probe(context.Context, []domain.Node, domain.Settings, func(int, engine.Result)) error {
 	return errors.New("unexpected probe")
 }
 
-func requireNoError(test *testing.T, err error) {
-	test.Helper()
+func requireNoError(t *testing.T, err error) {
+	t.Helper()
 	if err != nil {
-		test.Fatal(err)
+		t.Fatal(err)
 	}
 }
 
 func TestWatchLifecycle(t *testing.T) {
-	directory := t.TempDir()
-	requireNoError(t, ipc.EnsureDir(directory))
-	listener, err := net.Listen("unix", filepath.Join(directory, "daemon.sock"))
+	dir := t.TempDir()
+	requireNoError(t, ipc.EnsureDir(dir))
+	listener, err := net.Listen("unix", filepath.Join(dir, "daemon.sock"))
 	requireNoError(t, err)
-	app, err := core.New(t.Context(), store.Disk{Dir: directory}, connection.New(t.Context(), directory, engine.New), subscription.New(t.Context()))
+	app, err := core.New(t.Context(), store.Disk{Dir: dir}, connection.New(t.Context(), dir, engine.New), subscription.New(t.Context()))
 	requireNoError(t, err)
 	server := New(t.Context(), app)
 	serveDone := make(chan error, 1)
@@ -114,15 +114,15 @@ func TestWatchLifecycle(t *testing.T) {
 			_ = conn.Close()
 			t.Fatal(err)
 		}
-		var res ipc.Response
-		err = json.NewDecoder(conn).Decode(&res)
+		var resp ipc.Response
+		err = json.NewDecoder(conn).Decode(&resp)
 		_ = conn.Close()
-		if err != nil || res.Success || res.Version != version.Version || res.Error == nil || !errors.Is(res.Error, ipc.ErrVersion) {
-			t.Fatalf("version %q: %+v, %v", ver, res, err)
+		if err != nil || resp.Success || resp.Version != version.Version || resp.Error == nil || !errors.Is(resp.Error, ipc.ErrVersion) {
+			t.Fatalf("version %q: %+v, %v", ver, resp, err)
 		}
 	}
-	if snap, err := client.Snapshot(t.Context()); err != nil || snap.Status.Tun {
-		t.Fatalf("rejected request changed state: %+v, %v", snap, err)
+	if current, err := client.Snapshot(t.Context()); err != nil || current.Status.Tun {
+		t.Fatalf("rejected request changed state: %+v, %v", current, err)
 	}
 
 	link := "vless://11111111-1111-1111-1111-111111111111@127.0.0.1:443?security=tls&type=xhttp&extra=" + url.QueryEscape(`{"serverMaxHeaderBytes":16384,"sessionIDPlacement":"query"}`)
@@ -170,11 +170,11 @@ func TestWatchLifecycle(t *testing.T) {
 	if err != nil || !current.Settings.Equal(snapshot.Settings) {
 		t.Fatalf("rejected settings changed state: %+v, %v", current.Settings, err)
 	}
-	saved, err := (store.Disk{Dir: directory}).Load()
+	saved, err := (store.Disk{Dir: dir}).Load()
 	if err != nil || saved.Settings.Details != snapshot.Settings.Details || saved.Settings.DNS != snapshot.Settings.DNS {
 		t.Fatalf("persisted settings: %+v, %v", saved.Settings, err)
 	}
-	config, err := os.ReadFile(ipc.Config(directory))
+	config, err := os.ReadFile(ipc.Config(dir))
 	if err != nil || strings.Contains(string(config), `"autostart"`) {
 		t.Fatalf("autostart stored in config: %s, %v", config, err)
 	}
@@ -190,31 +190,31 @@ func TestWatchLifecycle(t *testing.T) {
 
 type refreshTransport func(*http.Request) (*http.Response, error)
 
-func (transport refreshTransport) RoundTrip(request *http.Request) (*http.Response, error) {
-	return transport(request)
+func (transport refreshTransport) RoundTrip(req *http.Request) (*http.Response, error) {
+	return transport(req)
 }
 
-func sendRequest(ctx context.Context, server *Server, request ipc.Request) error {
+func sendRequest(ctx context.Context, server *Server, req ipc.Request) error {
 	client, daemon := net.Pipe()
 	defer func() { _ = client.Close() }()
 	stop := context.AfterFunc(ctx, func() { _ = client.Close() })
 	defer stop()
-	server.sem <- struct{}{}
+	server.slots <- struct{}{}
 	go server.handle(daemon)
-	request.Version = version.Version
-	if err := json.NewEncoder(client).Encode(request); err != nil {
+	req.Version = version.Version
+	if err := json.NewEncoder(client).Encode(req); err != nil {
 		return err
 	}
-	var response ipc.Response
-	err := json.NewDecoder(client).Decode(&response)
+	var resp ipc.Response
+	err := json.NewDecoder(client).Decode(&resp)
 	if ctx.Err() != nil {
 		return ctx.Err()
 	}
 	if err != nil {
 		return err
 	}
-	if response.Error != nil {
-		return response.Error
+	if resp.Error != nil {
+		return resp.Error
 	}
 	return nil
 }
@@ -223,16 +223,16 @@ func TestSubscriptionRefresh(t *testing.T) {
 	var body atomic.Value
 	first, second := "trojan://secret@example.com:443#first", "trojan://secret@example.com:443#second"
 	body.Store(first + "\n" + second)
-	source := httptest.NewServer(http.HandlerFunc(func(response http.ResponseWriter, req *http.Request) {
-		_, _ = io.WriteString(response, body.Load().(string))
+	source := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = io.WriteString(w, body.Load().(string))
 	}))
 	defer source.Close()
 
-	directory := t.TempDir()
-	disk := store.Disk{Dir: directory}
-	app, err := core.New(t.Context(), disk, connection.New(t.Context(), directory, nil), subscription.New(t.Context()))
+	dir := t.TempDir()
+	disk := store.Disk{Dir: dir}
+	app, err := core.New(t.Context(), disk, connection.New(t.Context(), dir, nil), subscription.New(t.Context()))
 	requireNoError(t, err)
-	listener, err := net.Listen("unix", filepath.Join(directory, "daemon.sock"))
+	listener, err := net.Listen("unix", filepath.Join(dir, "daemon.sock"))
 	requireNoError(t, err)
 	server := New(t.Context(), app)
 	serveDone := make(chan error, 1)
@@ -252,12 +252,12 @@ func TestSubscriptionRefresh(t *testing.T) {
 	if nodes := before.Subscriptions[0].Nodes; len(nodes) != 2 || nodes[0].ID == nodes[1].ID {
 		t.Fatalf("duplicate links were merged or given the same ID: %d nodes", len(nodes))
 	}
-	refresh := func(test *testing.T, content string) store.State {
-		test.Helper()
+	refresh := func(t *testing.T, content string) store.State {
+		t.Helper()
 		body.Store(content)
-		requireNoError(test, client.RefreshSubscriptions(test.Context(), added.SubscriptionID))
+		requireNoError(t, client.RefreshSubscriptions(t.Context(), added.SubscriptionID))
 		state, err := disk.Load()
-		requireNoError(test, err)
+		requireNoError(t, err)
 		return state
 	}
 	invalidImports := map[string]string{
@@ -484,11 +484,11 @@ func TestSubscriptionRefresh(t *testing.T) {
 			if len(nodes) != len(fixture.nodes) {
 				t.Fatalf("imported %d nodes, want %d: %+v", len(nodes), len(fixture.nodes), nodes)
 			}
-			for index, expected := range fixture.nodes {
-				node := nodes[index]
+			for i, expected := range fixture.nodes {
+				node := nodes[i]
 				foreignChanged := len(node.Native) == 0 && (node.Auth != expected.Auth || !reflect.DeepEqual(node.ShadowTLS, expected.ShadowTLS))
 				if node.Name != expected.Name || node.Protocol != expected.Protocol || node.Server != expected.Server || node.Port != expected.Port || foreignChanged || !reflect.DeepEqual(node.WireGuard, expected.WireGuard) {
-					t.Fatalf("node %d: got %+v, want %+v", index, node, expected)
+					t.Fatalf("node %d: got %+v, want %+v", i, node, expected)
 				}
 			}
 			warning := after.Subscriptions[0].Warning
@@ -593,28 +593,28 @@ func TestSubscriptionRefresh(t *testing.T) {
 		started, release := make(chan context.Context, 1), make(chan struct{})
 		previousTransport := http.DefaultTransport
 		defer func() { http.DefaultTransport = previousTransport }()
-		http.DefaultTransport = refreshTransport(func(request *http.Request) (*http.Response, error) {
-			started <- request.Context()
+		http.DefaultTransport = refreshTransport(func(req *http.Request) (*http.Response, error) {
+			started <- req.Context()
 			select {
 			case <-release:
 				return &http.Response{StatusCode: http.StatusOK, Header: make(http.Header), Body: io.NopCloser(strings.NewReader(first))}, nil
-			case <-request.Context().Done():
-				return nil, request.Context().Err()
+			case <-req.Context().Done():
+				return nil, req.Context().Err()
 			}
 		})
 		ctx, cancel := context.WithTimeout(t.Context(), 3*time.Second)
 		defer cancel()
 		ownerCtx, cancelOwner := context.WithCancel(ctx)
 		defer cancelOwner()
-		request := ipc.Request{Method: "RefreshSubscriptions", Arguments: ipc.Arguments{SubscriptionID: added.SubscriptionID}}
+		req := ipc.Request{Method: "RefreshSubscriptions", Arguments: ipc.Arguments{SubscriptionID: added.SubscriptionID}}
 		done := make(chan error, 1)
 		go func() {
-			done <- sendRequest(ownerCtx, server, request)
+			done <- sendRequest(ownerCtx, server, req)
 		}()
 		providerCtx := <-started
 		followerDone := make(chan error, 1)
 		go func() {
-			followerDone <- sendRequest(ctx, server, request)
+			followerDone <- sendRequest(ctx, server, req)
 		}()
 		synctest.Wait()
 		if err := sendRequest(ctx, server, ipc.Request{Method: "SetCollapsed", Arguments: ipc.Arguments{SubscriptionID: added.SubscriptionID, Collapsed: new(true)}}); err != nil {
@@ -631,17 +631,17 @@ func TestSubscriptionRefresh(t *testing.T) {
 		close(release)
 		requireNoError(t, <-followerDone)
 	})
-	snap, err := client.Snapshot(t.Context())
-	if err != nil || len(snap.Nodes) != 1 || snap.Nodes[0].Name != "first" || snap.Subscriptions[0].Refreshing ||
-		len(snap.Collapsed) != 1 || snap.Collapsed[0] != added.SubscriptionID {
-		t.Fatalf("refresh lost a concurrent change: %+v, %v", snap, err)
+	snapshot, err := client.Snapshot(t.Context())
+	if err != nil || len(snapshot.Nodes) != 1 || snapshot.Nodes[0].Name != "first" || snapshot.Subscriptions[0].Refreshing ||
+		len(snapshot.Collapsed) != 1 || snapshot.Collapsed[0] != added.SubscriptionID {
+		t.Fatalf("refresh lost a concurrent change: %+v, %v", snapshot, err)
 	}
 	body.Store(first)
 	_, err = client.AddSubscription(t.Context(), source.URL)
 	requireNoError(t, err)
 	body.Store(second)
 	requireNoError(t, client.RefreshSubscriptions(t.Context(), added.SubscriptionID))
-	snapshot, err := client.Snapshot(t.Context())
+	snapshot, err = client.Snapshot(t.Context())
 	if err != nil || len(snapshot.Nodes) != 2 || snapshot.Nodes[0].Name != "second" || snapshot.Nodes[1].Name != "first" {
 		t.Fatalf("selected refresh changed the wrong subscriptions: %+v, %v", snapshot.Nodes, err)
 	}
@@ -665,20 +665,20 @@ func TestSubscriptionRefresh(t *testing.T) {
 }
 
 func TestSwitch(t *testing.T) {
-	directory := t.TempDir()
-	disk := store.Disk{Dir: directory}
+	dir := t.TempDir()
+	disk := store.Disk{Dir: dir}
 	if err := disk.SaveState(store.State{Subscriptions: []store.Subscription{{ID: "sub", Nodes: []domain.Node{
 		{ID: "a", Name: "A", Server: "a.example"}, {ID: "b", Name: "B", Server: "b.example"},
 	}}}}); err != nil {
 		t.Fatal(err)
 	}
-	socket := filepath.Join(directory, "daemon.sock")
+	socket := filepath.Join(dir, "daemon.sock")
 	client := ipc.New(socket)
 	a := domain.NodeRef{SubscriptionID: "sub", NodeID: "a"}
 	b := domain.NodeRef{SubscriptionID: "sub", NodeID: "b"}
 	tun := true
 	start := func(failB, failTun error) (*core.Core, func()) {
-		app, err := core.New(t.Context(), disk, connection.New(t.Context(), directory, func(context.Context, string) engine.Engine {
+		app, err := core.New(t.Context(), disk, connection.New(t.Context(), dir, func(context.Context, string) engine.Engine {
 			return &switchEngine{failB: failB, failTun: failTun}
 		}), subscription.New(t.Context()))
 		requireNoError(t, err)

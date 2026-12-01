@@ -87,8 +87,8 @@ func (m *Model) tree() string {
 	case len(rows) > 0:
 		cursor := m.list.Position(m.cursor)
 		for i, r := range rows[m.scroll:min(m.scroll+h, len(rows))] {
-			idx := m.scroll + i
-			selected := idx == cursor || (r.Kind == tree.Meta && cursor >= 0 && idx == cursor+1 && rows[cursor].Kind == tree.Header)
+			pos := m.scroll + i
+			selected := pos == cursor || (r.Kind == tree.Meta && cursor >= 0 && pos == cursor+1 && rows[cursor].Kind == tree.Header)
 			lines = append(lines, style.Clip(data.Render(r, selected, m.w), m.w))
 		}
 	case m.filter.Value() != "":

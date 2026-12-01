@@ -24,7 +24,7 @@ import (
 
 var probeSlots = make(chan struct{}, 8)
 
-func (engine *box) Probe(ctx context.Context, nodes []domain.Node, settings domain.Settings, onResult func(int, Result)) error {
+func (e *box) Probe(ctx context.Context, nodes []domain.Node, settings domain.Settings, onResult func(int, Result)) error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
@@ -37,10 +37,10 @@ func (engine *box) Probe(ctx context.Context, nodes []domain.Node, settings doma
 	}
 	var current adapter.Outbound
 	activeKey := ""
-	if engine.inst != nil && engine.node.Protocol == domain.WG {
-		managed, _ := engine.inst.Outbound().Outbound("proxy")
+	if e.inst != nil && e.node.Protocol == domain.WG {
+		managed, _ := e.inst.Outbound().Outbound("proxy")
 		current = managed.(*proxyOutbound).current.Load()
-		activeKey = outbound.ConfigKey(engine.node)
+		activeKey = outbound.ConfigKey(e.node)
 	}
 	groups := make(map[string][]int)
 	for i, node := range nodes {
@@ -55,7 +55,7 @@ func (engine *box) Probe(ctx context.Context, nodes []domain.Node, settings doma
 	var instance *sbox.Box
 	if len(groups) != 1 || groups[activeKey] == nil {
 		startup := time.AfterFunc(4*time.Second, cancel)
-		instance, err = sbox.New(sbox.Options{Options: *probeConfig(settings, engine.logPath), Context: runtimeCtx})
+		instance, err = sbox.New(sbox.Options{Options: *probeConfig(settings, e.logPath), Context: runtimeCtx})
 		if instance != nil {
 			defer func() { _ = instance.Close() }()
 		}
@@ -133,18 +133,18 @@ func probe(ctx context.Context, node domain.Node, instance *sbox.Box, tag, probe
 			dialer = runtime
 		}
 	}
-	var milliseconds int
+	var latency int
 	if err == nil {
-		milliseconds, err = delay(requestCtx, dialer, probeURL)
+		latency, err = delay(requestCtx, dialer, probeURL)
 		if errors.Is(err, net.ErrClosed) {
-			milliseconds, err = delay(requestCtx, dialer, probeURL)
+			latency, err = delay(requestCtx, dialer, probeURL)
 		}
 	}
 	if ctx.Err() != nil {
 		return Result{}, ctx.Err()
 	}
 	if err == nil {
-		return Result{Alive: true, Duration: milliseconds}, nil
+		return Result{Alive: true, Duration: latency}, nil
 	}
 	result := Result{Failure: "failed", Error: err.Error()}
 	if os.IsTimeout(err) || errors.Is(requestCtx.Err(), context.DeadlineExceeded) {
@@ -158,8 +158,8 @@ func delay(ctx context.Context, dialer adapter.Outbound, probeURL string) (int, 
 		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
 		Transport: &http.Transport{
 			DisableKeepAlives: true,
-			DialContext: func(ctx context.Context, _, address string) (net.Conn, error) {
-				return dialer.DialContext(ctx, "tcp", M.ParseSocksaddr(address).Unwrap())
+			DialContext: func(ctx context.Context, _, addr string) (net.Conn, error) {
+				return dialer.DialContext(ctx, "tcp", M.ParseSocksaddr(addr).Unwrap())
 			},
 			TLSClientConfig: &tls.Config{
 				Time:    ntp.TimeFuncFromContext(ctx),
@@ -169,18 +169,18 @@ func delay(ctx context.Context, dialer adapter.Outbound, probeURL string) (int, 
 	}
 	defer client.CloseIdleConnections()
 
-	request, err := http.NewRequestWithContext(ctx, http.MethodHead, probeURL, nil)
+	req, err := http.NewRequestWithContext(ctx, http.MethodHead, probeURL, nil)
 	if err != nil {
 		return 0, err
 	}
 	started := time.Now()
-	response, err := client.Do(request)
+	resp, err := client.Do(req)
 	if err != nil {
 		return 0, err
 	}
-	_ = response.Body.Close()
-	if response.StatusCode >= http.StatusBadRequest {
-		return 0, fmt.Errorf("HTTP %d", response.StatusCode)
+	_ = resp.Body.Close()
+	if resp.StatusCode >= http.StatusBadRequest {
+		return 0, fmt.Errorf("HTTP %d", resp.StatusCode)
 	}
 	return int(time.Since(started).Milliseconds()), nil
 }

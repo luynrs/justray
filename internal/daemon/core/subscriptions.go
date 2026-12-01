@@ -23,7 +23,7 @@ func (c *Core) AddSubscription(ctx context.Context, rawURL string) (ipc.Subscrip
 		next := c.current()
 		sub.Nodes = assignNodeIDs(sub.Nodes, nil)
 		if parser.IsLink(sub.URL) {
-			i := slices.IndexFunc(next.Subscriptions, func(s store.Subscription) bool { return s.ID == "default" })
+			i := slices.IndexFunc(next.Subscriptions, func(sub store.Subscription) bool { return sub.ID == "default" })
 			if i < 0 {
 				i = len(next.Subscriptions)
 				next.Subscriptions = append(next.Subscriptions, store.Subscription{ID: "default", Name: "Default"})
@@ -84,8 +84,8 @@ func (c *Core) RemoveSubscription(ctx context.Context, id string) error {
 	return c.change(ctx, false, func(ctx context.Context) error {
 		next := c.current()
 		count := len(next.Subscriptions)
-		next.Subscriptions = slices.DeleteFunc(next.Subscriptions, func(s store.Subscription) bool {
-			return s.ID == id
+		next.Subscriptions = slices.DeleteFunc(next.Subscriptions, func(sub store.Subscription) bool {
+			return sub.ID == id
 		})
 		if len(next.Subscriptions) == count {
 			return fmt.Errorf("subscription not found: %s", id)

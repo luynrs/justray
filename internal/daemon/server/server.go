@@ -18,13 +18,13 @@ import (
 type Server struct {
 	core *core.Core
 
-	ctx      context.Context
-	cancel   context.CancelFunc
-	sem      chan struct{}
-	watchSem chan struct{}
-	started  chan struct{}
-	done     chan struct{}
-	stop     chan struct{}
+	ctx        context.Context
+	cancel     context.CancelFunc
+	slots      chan struct{}
+	watchSlots chan struct{}
+	started    chan struct{}
+	done       chan struct{}
+	stop       chan struct{}
 }
 
 var ErrRunning = errors.New("another justrayd is already listening")
@@ -33,7 +33,7 @@ func New(ctx context.Context, app *core.Core) *Server {
 	ctx, cancel := context.WithCancel(ctx)
 	return &Server{
 		core: app, ctx: ctx, cancel: cancel,
-		sem: make(chan struct{}, 32), watchSem: make(chan struct{}, 64),
+		slots: make(chan struct{}, 32), watchSlots: make(chan struct{}, 64),
 		started: make(chan struct{}), done: make(chan struct{}), stop: make(chan struct{}, 1),
 	}
 }
@@ -87,31 +87,31 @@ func Listen(socket string) (net.Listener, func(), error) {
 	}
 
 	_ = os.Remove(socket)
-	ln, err := net.Listen("unix", socket)
+	listener, err := net.Listen("unix", socket)
 	if err != nil {
 		unlock()
 		return nil, nil, err
 	}
 	if err := os.Chmod(socket, 0o600); err != nil {
-		_ = ln.Close()
+		_ = listener.Close()
 		unlock()
 		return nil, nil, err
 	}
 	if err := ipc.Chown(socket, nil); err != nil {
-		_ = ln.Close()
+		_ = listener.Close()
 		unlock()
 		return nil, nil, err
 	}
-	return ln, unlock, nil
+	return listener, unlock, nil
 }
 
-func (s *Server) Serve(ln net.Listener) error {
+func (s *Server) Serve(listener net.Listener) error {
 	close(s.started)
 	var handlers sync.WaitGroup
-	stop := context.AfterFunc(s.ctx, func() { _ = ln.Close() })
+	stop := context.AfterFunc(s.ctx, func() { _ = listener.Close() })
 	defer func() {
 		s.cancel()
-		_ = ln.Close()
+		_ = listener.Close()
 		stop()
 		handlers.Wait()
 		close(s.done)
@@ -121,7 +121,7 @@ func (s *Server) Serve(ln net.Listener) error {
 		if s.ctx.Err() != nil {
 			return nil
 		}
-		conn, err := ln.Accept()
+		conn, err := listener.Accept()
 		if err != nil {
 			if s.ctx.Err() != nil {
 				return nil
@@ -129,7 +129,7 @@ func (s *Server) Serve(ln net.Listener) error {
 			return err
 		}
 		select {
-		case s.sem <- struct{}{}:
+		case s.slots <- struct{}{}:
 		case <-s.ctx.Done():
 			_ = conn.Close()
 			return nil

@@ -80,11 +80,11 @@ func (a *app) remove(cmd *cobra.Command, args []string) error {
 		return subErr
 	}
 
-	directSubscriptions := make(map[string]bool, len(snapshot.Subscriptions))
+	direct := make(map[string]bool, len(snapshot.Subscriptions))
 	for _, sub := range snapshot.Subscriptions {
-		directSubscriptions[sub.SubscriptionID] = !sub.Refreshable
+		direct[sub.SubscriptionID] = !sub.Refreshable
 	}
-	directNodes := slices.DeleteFunc(snapshot.Nodes, func(node ipc.Node) bool { return !directSubscriptions[node.SubscriptionID] })
+	directNodes := slices.DeleteFunc(snapshot.Nodes, func(node ipc.Node) bool { return !direct[node.SubscriptionID] })
 	node, nodeErr := match(args[0], "node", directNodes, func(n ipc.Node) (string, string) { return n.NodeID, n.Name })
 	if nodeErr == nil {
 		stop := spin("Removing " + a.clean(node.Name))
@@ -118,7 +118,7 @@ func (a *app) refresh(cmd *cobra.Command, args []string) error {
 		out(style.Gray.Render("No subscriptions yet. Add one: " + cmd.Parent().CommandPath() + " add <url>"))
 		return nil
 	}
-	subscriptionID, name := "", "subscriptions"
+	subID, name := "", "subscriptions"
 	if len(args) > 0 {
 		sub, err := match(args[0], "subscription", snapshot.Subscriptions, func(sub ipc.Subscription) (string, string) { return sub.SubscriptionID, sub.Name })
 		if err != nil {
@@ -127,12 +127,12 @@ func (a *app) refresh(cmd *cobra.Command, args []string) error {
 		if !sub.Refreshable {
 			return fmt.Errorf("subscription cannot be refreshed: %s", sub.Name)
 		}
-		subscriptionID, name = sub.SubscriptionID, a.clean(sub.Name)
+		subID, name = sub.SubscriptionID, a.clean(sub.Name)
 	}
 	stop := spin("Refreshing " + name)
-	err = a.client.RefreshSubscriptions(cmd.Context(), subscriptionID)
+	err = a.client.RefreshSubscriptions(cmd.Context(), subID)
 	stop()
-	if subscriptionID != "" {
+	if subID != "" {
 		if err != nil {
 			return err
 		}
@@ -140,22 +140,22 @@ func (a *app) refresh(cmd *cobra.Command, args []string) error {
 	}
 	if refreshed, snapshotErr := a.client.Snapshot(cmd.Context()); snapshotErr == nil {
 		for _, sub := range refreshed.Subscriptions {
-			if subscriptionID != "" && sub.SubscriptionID != subscriptionID {
+			if subID != "" && sub.SubscriptionID != subID {
 				continue
 			}
-			if subscriptionID != "" {
+			if subID != "" {
 				fields([2]string{"ID", sub.SubscriptionID}, [2]string{"Nodes", strconv.Itoa(sub.NodeCount)}, [2]string{"Traffic", style.Usage(sub.Traffic)})
 			}
 			if sub.Warning != "" {
-				message := a.clean(sub.Warning)
-				if subscriptionID == "" {
-					message = a.clean(sub.Name) + ": " + message
+				msg := a.clean(sub.Warning)
+				if subID == "" {
+					msg = a.clean(sub.Name) + ": " + msg
 				}
-				out(style.Yellow.Render("Warning: " + message))
+				out(style.Yellow.Render("Warning: " + msg))
 			}
 		}
 	}
-	if err == nil && subscriptionID == "" {
+	if err == nil && subID == "" {
 		done("Refreshed all subscriptions")
 	}
 	return err

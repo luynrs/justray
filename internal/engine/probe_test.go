@@ -40,9 +40,9 @@ func TestProbeStartError(t *testing.T) {
 func TestProbeCancel(t *testing.T) {
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
-	server := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, _ *http.Request) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		cancel()
-		writer.WriteHeader(http.StatusBadGateway)
+		w.WriteHeader(http.StatusBadGateway)
 	}))
 	defer server.Close()
 	settings, _ := (domain.Settings{}).Normalize()
@@ -57,9 +57,9 @@ func TestProbeCancel(t *testing.T) {
 }
 
 func TestProbeFailure(t *testing.T) {
-	server := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, _ *http.Request) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		time.Sleep(10 * time.Millisecond)
-		writer.WriteHeader(http.StatusBadGateway)
+		w.WriteHeader(http.StatusBadGateway)
 	}))
 	defer server.Close()
 	settings, _ := (domain.Settings{}).Normalize()
@@ -84,12 +84,12 @@ func TestProbeHTTPStatus(t *testing.T) {
 
 	for _, status := range []int{http.StatusNoContent, http.StatusFound, http.StatusBadRequest, http.StatusBadGateway} {
 		t.Run(http.StatusText(status), func(t *testing.T) {
-			server := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
-				if request.Method != http.MethodHead {
-					t.Errorf("probe method: %s", request.Method)
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if r.Method != http.MethodHead {
+					t.Errorf("probe method: %s", r.Method)
 				}
-				writer.Header().Set("Location", "/redirect")
-				writer.WriteHeader(status)
+				w.Header().Set("Location", "/redirect")
+				w.WriteHeader(status)
 			}))
 			defer server.Close()
 			result, err := probe(t.Context(), domain.Node{}, nil, "direct", server.URL, dialer)
@@ -116,7 +116,7 @@ func TestProbeConcurrencyAndCancellation(t *testing.T) {
 	started := make(chan struct{}, 24)
 	var nodes []domain.Node
 	for serverIndex := range perServer {
-		server := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
+		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			mutex.Lock()
 			active++
 			perServer[serverIndex]++
@@ -130,7 +130,7 @@ func TestProbeConcurrencyAndCancellation(t *testing.T) {
 				mutex.Unlock()
 			}()
 			started <- struct{}{}
-			<-request.Context().Done()
+			<-r.Context().Done()
 		}))
 		t.Cleanup(server.Close)
 		for range 4 {

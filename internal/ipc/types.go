@@ -52,9 +52,9 @@ func ErrorType(err error) string {
 	var joined interface{ Unwrap() []error }
 	if errors.As(err, &joined) {
 		kind := "failure"
-		for index, cause := range joined.Unwrap() {
+		for i, cause := range joined.Unwrap() {
 			causeType := ErrorType(cause)
-			if index > 0 && kind != causeType {
+			if i > 0 && kind != causeType {
 				return "failure"
 			}
 			kind = causeType

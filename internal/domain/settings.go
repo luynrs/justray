@@ -238,8 +238,8 @@ func ParseRule(raw string) (string, error) {
 		if name == "" {
 			return "", fmt.Errorf("invalid routing rule: %s", raw)
 		}
-		for index, char := range name {
-			if char >= 'a' && char <= 'z' || char >= '0' && char <= '9' || index > 0 && strings.ContainsRune("-_!@", char) {
+		for i, char := range name {
+			if char >= 'a' && char <= 'z' || char >= '0' && char <= '9' || i > 0 && strings.ContainsRune("-_!@", char) {
 				continue
 			}
 			return "", fmt.Errorf("invalid routing rule: %s", raw)

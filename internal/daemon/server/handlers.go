@@ -15,13 +15,13 @@ import (
 )
 
 func (s *Server) handle(conn net.Conn) {
-	semHeld := true
+	held := true
 	stop := context.AfterFunc(s.ctx, func() { _ = conn.Close() })
 	defer func() {
 		stop()
 		_ = conn.Close()
-		if semHeld {
-			<-s.sem
+		if held {
+			<-s.slots
 		}
 	}()
 	_ = conn.SetDeadline(time.Now().Add(ipc.Timeout))
@@ -57,13 +57,13 @@ func (s *Server) handle(conn net.Conn) {
 	}()
 	if req.Method == "Watch" {
 		select {
-		case s.watchSem <- struct{}{}:
-			defer func() { <-s.watchSem }()
+		case s.watchSlots <- struct{}{}:
+			defer func() { <-s.watchSlots }()
 		default:
 			return
 		}
-		<-s.sem
-		semHeld = false
+		<-s.slots
+		held = false
 		s.watch(ctx, conn)
 		return
 	}

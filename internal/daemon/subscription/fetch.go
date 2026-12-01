@@ -110,11 +110,11 @@ func (s *Service) Refresh(ctx context.Context, sub store.Subscription) (store.Su
 func usage(h http.Header) domain.Traffic {
 	var t domain.Traffic
 	for field := range strings.SplitSeq(h.Get("Subscription-Userinfo"), ";") {
-		key, val, ok := strings.Cut(strings.TrimSpace(field), "=")
+		key, value, ok := strings.Cut(strings.TrimSpace(field), "=")
 		if !ok {
 			continue
 		}
-		n, err := strconv.ParseInt(strings.TrimSpace(val), 10, 64)
+		n, err := strconv.ParseInt(strings.TrimSpace(value), 10, 64)
 		if err != nil || n < 0 {
 			continue
 		}

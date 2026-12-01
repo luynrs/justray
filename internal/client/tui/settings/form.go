@@ -149,14 +149,14 @@ func (s *Model) value(f field, selected bool, bar string) (lines []string) {
 		return []string{bar + s.input.View()}
 	}
 	if options := f.options(); selected && options > 0 {
-		for index := range options {
+		for i := range options {
 			var name string
 			var checked bool
 			if len(f.multi) > 0 {
-				name = f.multi[index].name
-				checked = f.multi[index].value(&s.cur) == "on"
+				name = f.multi[i].name
+				checked = f.multi[i].value(&s.cur) == "on"
 			} else {
-				name = f.enum[index]
+				name = f.enum[i]
 				checked = name == f.value(&s.cur)
 				name = label(name)
 			}
@@ -164,7 +164,7 @@ func (s *Model) value(f field, selected bool, bar string) (lines []string) {
 			if checked {
 				markerStyle = style.Cyan
 			}
-			if index == s.option {
+			if i == s.option {
 				name = style.Cyan.Render(name)
 			} else {
 				name = style.Gray.Render(name)

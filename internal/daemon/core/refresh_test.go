@@ -17,14 +17,14 @@ import (
 
 func TestRefreshSelected(t *testing.T) {
 	var fetched atomic.Bool
-	server := httptest.NewServer(http.HandlerFunc(func(response http.ResponseWriter, request *http.Request) {
-		switch request.URL.Path {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
 		case "/bad":
-			response.WriteHeader(http.StatusServiceUnavailable)
+			w.WriteHeader(http.StatusServiceUnavailable)
 		case "/unselected":
 			fetched.Store(true)
 		default:
-			_, _ = io.WriteString(response, "vless://11111111-1111-1111-1111-111111111111@example.com:443?security=tls#node")
+			_, _ = io.WriteString(w, "vless://11111111-1111-1111-1111-111111111111@example.com:443?security=tls#node")
 		}
 	}))
 	defer server.Close()
@@ -57,13 +57,13 @@ func TestRefreshSelected(t *testing.T) {
 
 func TestRefreshCanceled(t *testing.T) {
 	started := make(chan struct{})
-	server := httptest.NewServer(http.HandlerFunc(func(response http.ResponseWriter, request *http.Request) {
-		if request.URL.Path == "/fast" {
-			_, _ = io.WriteString(response, "vless://11111111-1111-1111-1111-111111111111@example.com:443?security=tls#fast")
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/fast" {
+			_, _ = io.WriteString(w, "vless://11111111-1111-1111-1111-111111111111@example.com:443?security=tls#fast")
 			return
 		}
 		close(started)
-		<-request.Context().Done()
+		<-r.Context().Done()
 	}))
 	defer server.Close()
 	app := testCore(t, &fakeEngine{}, store.State{Subscriptions: []store.Subscription{
@@ -114,7 +114,7 @@ func TestRefreshCanceled(t *testing.T) {
 func TestRefreshOrdering(t *testing.T) {
 	var calls atomic.Int32
 	started, release := make(chan struct{}), make(chan struct{})
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		name := "B"
 		if r.URL.Path == "/a" {
 			name = "A2"
@@ -131,11 +131,11 @@ func TestRefreshOrdering(t *testing.T) {
 		}
 		_, _ = io.WriteString(w, "vless://11111111-1111-1111-1111-111111111111@example.com:443?security=tls#"+name)
 	}))
-	defer srv.Close()
+	defer server.Close()
 	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
 	defer cancel()
 	app := testCore(t, &fakeEngine{}, store.State{Subscriptions: []store.Subscription{
-		{ID: "a", URL: srv.URL + "/a"}, {ID: "b", URL: srv.URL + "/b"},
+		{ID: "a", URL: server.URL + "/a"}, {ID: "b", URL: server.URL + "/b"},
 	}})
 	_, updates, stop := app.Watch()
 	defer stop()

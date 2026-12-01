@@ -7,13 +7,13 @@ import (
 	"github.com/luynrs/justray/internal/platform/autostart"
 )
 
-func (app *Core) readAutostart(ctx context.Context, enabled *bool) (value string, err error) {
+func (c *Core) readAutostart(ctx context.Context, enabled *bool) (value string, err error) {
 	if err := ctx.Err(); err != nil {
 		return "", err
 	}
 	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
-	err = app.external(func() error {
+	err = c.external(func() error {
 		if enabled == nil {
 			value, err = autostart.Current(ctx)
 			return err

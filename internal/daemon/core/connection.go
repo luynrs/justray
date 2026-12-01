@@ -95,7 +95,7 @@ func (c *Core) RequestRestart(err error) {
 	}
 }
 
-func (c *Core) Connect(ctx context.Context, nodeID, subscriptionID string, mode *bool) error {
+func (c *Core) Connect(ctx context.Context, nodeID, subID string, mode *bool) error {
 	return c.change(ctx, false, func(ctx context.Context) error {
 		previous := c.current()
 		before := c.conn.Status()
@@ -104,7 +104,7 @@ func (c *Core) Connect(ctx context.Context, nodeID, subscriptionID string, mode 
 		}
 		previous.Pending = nil
 		next := previous
-		n, ref, err := find(next.Subscriptions, domain.NodeRef{SubscriptionID: subscriptionID, NodeID: nodeID})
+		node, ref, err := find(next.Subscriptions, domain.NodeRef{SubscriptionID: subID, NodeID: nodeID})
 		if err != nil {
 			return err
 		}
@@ -112,7 +112,7 @@ func (c *Core) Connect(ctx context.Context, nodeID, subscriptionID string, mode 
 		if mode != nil {
 			next.Tun = *mode
 		}
-		return c.finishConnection(ctx, previous, next, before, c.external(func() error { return c.conn.Connect(ctx, n, ref, next.Settings, next.Tun) }))
+		return c.finishConnection(ctx, previous, next, before, c.external(func() error { return c.conn.Connect(ctx, node, ref, next.Settings, next.Tun) }))
 	})
 }
 

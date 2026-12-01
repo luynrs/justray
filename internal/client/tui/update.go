@@ -30,8 +30,8 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			return m, nil
 		}
 		var query []byte
-		for index := range 16 {
-			query = fmt.Appendf(query, "\x1b]4;%d;?\x1b\\", index)
+		for i := range 16 {
+			query = fmt.Appendf(query, "\x1b]4;%d;?\x1b\\", i)
 		}
 		cmd = tea.Batch(tea.Raw(string(query)), tea.RequestForegroundColor)
 
@@ -39,11 +39,11 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.dimmedColors[nil] = lipgloss.Darken(msg.Color, 0.35)
 
 	case uv.UnknownOscEvent:
-		var index uint
+		var i uint
 		var value string
-		if _, err := fmt.Sscanf(strings.TrimRight(string(msg), "\a\x1b\\"), "\x1b]4;%d;%s", &index, &value); err == nil && index < 16 {
+		if _, err := fmt.Sscanf(strings.TrimRight(string(msg), "\a\x1b\\"), "\x1b]4;%d;%s", &i, &value); err == nil && i < 16 {
 			if parsed := ansi.XParseColor(value); parsed != nil {
-				m.dimmedColors[ansi.BasicColor(index)] = lipgloss.Darken(parsed, 0.35)
+				m.dimmedColors[ansi.BasicColor(i)] = lipgloss.Darken(parsed, 0.35)
 			}
 		}
 
@@ -156,10 +156,10 @@ func (m *Model) setErr(text string) {
 	}
 }
 
-func (m *Model) updateSnapshot(message pushed) tea.Cmd {
-	if !message.live {
+func (m *Model) updateSnapshot(msg pushed) tea.Cmd {
+	if !msg.live {
 		if m.startup == nil && !m.connecting {
-			m.setErr(style.ErrorText(message.err))
+			m.setErr(style.ErrorText(msg.err))
 		}
 		if !m.live {
 			return next(m.watch, m.updates)
@@ -168,15 +168,15 @@ func (m *Model) updateSnapshot(message pushed) tea.Cmd {
 	initial := m.snapshot.Settings.Port == 0
 	selected, selectedOK := m.list.At(m.cursor)
 	follow := m.visible()
-	m.live = message.live
-	if message.live {
+	m.live = msg.live
+	if msg.live {
 		if !initial {
-			m.setErr(subWarning(m.snapshot.Subscriptions, message.snapshot.Subscriptions))
+			m.setErr(subWarning(m.snapshot.Subscriptions, msg.snapshot.Subscriptions))
 		}
-		if message.snapshot.Status.Error != m.snapshot.Status.Error {
-			m.setErr(message.snapshot.Status.Error)
+		if msg.snapshot.Status.Error != m.snapshot.Status.Error {
+			m.setErr(msg.snapshot.Status.Error)
 		}
-		m.snapshot = message.snapshot
+		m.snapshot = msg.snapshot
 		m.groups = tree.Groups(m.snapshot.Subscriptions, m.snapshot.Nodes)
 		m.busy = m.snapshot.Status.Busy ||
 			slices.ContainsFunc(m.snapshot.Subscriptions, func(sub ipc.Subscription) bool { return sub.Refreshing }) ||
@@ -186,23 +186,23 @@ func (m *Model) updateSnapshot(message pushed) tea.Cmd {
 	m.list = m.data().List(m.groups, m.filter.Value())
 	switch {
 	case initial && m.snapshot.Status.Connected:
-		for index, rowIndex := range m.list.Selectable {
+		for i, rowIndex := range m.list.Selectable {
 			if row := m.list.Rows[rowIndex]; row.Kind == tree.Node && row.Node.Ref() == m.snapshot.Status.NodeRef {
-				m.cursor = index
+				m.cursor = i
 				break
 			}
 		}
 	case selectedOK:
-		for index, rowIndex := range m.list.Selectable {
+		for i, rowIndex := range m.list.Selectable {
 			row := m.list.Rows[rowIndex]
 			if row.Sub.SubscriptionID != selected.Sub.SubscriptionID {
 				continue
 			}
 			if row.Kind == tree.Header {
-				m.cursor = index
+				m.cursor = i
 			}
 			if row.Kind == selected.Kind && (row.Kind == tree.Header || row.Node.Ref() == selected.Node.Ref()) {
-				m.cursor = index
+				m.cursor = i
 				break
 			}
 		}

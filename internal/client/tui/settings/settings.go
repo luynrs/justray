@@ -45,18 +45,18 @@ var tabs = []tab{
 			name: "Autostart",
 			enum: domain.Toggle,
 			get:  func(settings *domain.Settings) string { return cmp.Or(settings.Autostart, "unknown") },
-			set:  func(s *domain.Settings, in string) error { s.Autostart = in; return nil },
+			set:  func(settings *domain.Settings, in string) error { settings.Autostart = in; return nil },
 		},
 		{
 			name: "Auto-refresh",
 			hint: "Never",
 			get:  func(settings *domain.Settings) string { return hours(settings.RefreshEvery) },
-			set: func(s *domain.Settings, in string) error {
+			set: func(settings *domain.Settings, in string) error {
 				v, err := parseHours(in)
 				if err != nil {
 					return err
 				}
-				s.RefreshEvery = v
+				settings.RefreshEvery = v
 				return nil
 			},
 		},
@@ -86,9 +86,9 @@ var tabs = []tab{
 		choice("Strict route", domain.Toggle, func(settings *domain.Settings) *string { return &settings.TunStrict }),
 		choice("Block QUIC", domain.Toggle, func(settings *domain.Settings) *string { return &settings.BlockQUIC }),
 	}, lists: []list{
-		{"Direct", func(v *domain.Settings) *[]string { return &v.Direct }},
-		{"Proxy", func(v *domain.Settings) *[]string { return &v.Proxy }},
-		{"Block", func(v *domain.Settings) *[]string { return &v.Block }},
+		{"Direct", func(settings *domain.Settings) *[]string { return &settings.Direct }},
+		{"Proxy", func(settings *domain.Settings) *[]string { return &settings.Proxy }},
+		{"Block", func(settings *domain.Settings) *[]string { return &settings.Block }},
 	}},
 }
 
@@ -178,7 +178,7 @@ func (s *Model) Result() (domain.Settings, domain.Settings, error) {
 
 func (s *Model) Current() domain.Settings { return s.cur }
 
-func (settings *Model) Changed() bool { return !settings.cur.Equal(settings.orig) }
+func (s *Model) Changed() bool { return !s.cur.Equal(s.orig) }
 
 func (s *Model) Err() string { return s.err }
 
@@ -398,8 +398,8 @@ func (s *Model) rebuild() {
 		rules := *group.at(&s.cur)
 		s.rows = slices.Grow(s.rows, len(rules)+2)
 		s.rows = append(s.rows, field{name: group.title, hint: fmt.Sprintf("(%d)", len(rules))})
-		for index := range rules {
-			s.rows = append(s.rows, field{hint: "Delete?", list: group, index: index})
+		for j := range rules {
+			s.rows = append(s.rows, field{hint: "Delete?", list: group, index: j})
 		}
 		s.rows = append(s.rows, field{name: "Add rule", hint: "Domain, app, path, geoip: or geosite:", list: group, index: -1})
 	}

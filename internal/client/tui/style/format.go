@@ -23,8 +23,8 @@ func ErrorText(err error) string {
 	case "timeout":
 		return "Error: operation timed out"
 	}
-	if message := err.Error(); message != "" {
-		return "Error: " + message
+	if msg := err.Error(); msg != "" {
+		return "Error: " + msg
 	}
 	return ""
 }
@@ -100,17 +100,17 @@ func Bytes(b int64) string {
 	return fmt.Sprintf("%.1f%ciB", float64(b)/float64(div), "KMGTPE"[exp])
 }
 
-func duration(duration time.Duration) string {
+func duration(d time.Duration) string {
 	switch {
-	case duration < time.Hour:
-		return fmt.Sprintf("%dm", int(duration.Minutes()))
-	case duration < 24*time.Hour:
-		return fmt.Sprintf("%dh", int(duration.Hours()))
+	case d < time.Hour:
+		return fmt.Sprintf("%dm", int(d.Minutes()))
+	case d < 24*time.Hour:
+		return fmt.Sprintf("%dh", int(d.Hours()))
 	}
-	return fmt.Sprintf("%dd", int(duration.Hours()/24))
+	return fmt.Sprintf("%dd", int(d.Hours()/24))
 }
 
-func Since(timestamp time.Time) string { return duration(max(0, time.Since(timestamp))) + " ago" }
+func Since(t time.Time) string { return duration(max(0, time.Since(t))) + " ago" }
 
 func Uptime(d time.Duration) string {
 	d = max(0, d.Round(time.Second))

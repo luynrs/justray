@@ -69,7 +69,7 @@ func main() {
 	for {
 		ctx, cancel := context.WithCancel(context.Background())
 
-		ln, unlock, err := server.Listen(socket)
+		listener, unlock, err := server.Listen(socket)
 		if err != nil {
 			cancel()
 			if errors.Is(err, server.ErrRunning) {
@@ -100,7 +100,7 @@ func main() {
 		subs := subscription.New(ctx)
 		app, err := core.New(ctx, store.Disk{Dir: dir}, conn, subs)
 		if err != nil {
-			_ = ln.Close()
+			_ = listener.Close()
 			unlock()
 			cancel()
 			log.Fatal("cannot start: ", err)
@@ -122,7 +122,7 @@ func main() {
 				lock.Close(reservation)
 				app.RestoreFailed(err)
 			} else {
-				_ = ln.Close()
+				_ = listener.Close()
 				unlock()
 				cancel()
 				ready, finish := context.WithTimeout(context.Background(), 30*time.Second)
@@ -146,7 +146,7 @@ func main() {
 
 		served := make(chan error, 1)
 		go func() {
-			served <- srv.Serve(ln)
+			served <- srv.Serve(listener)
 			close(served)
 		}()
 

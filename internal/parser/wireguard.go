@@ -104,15 +104,15 @@ func query(raw, q url.Values, keys ...string) string {
 func parseReserved(s string) []uint8 {
 	s = strings.Trim(s, "[]")
 	if parts := strings.Split(s, ","); len(parts) == 3 {
-		res := make([]uint8, 3)
+		result := make([]uint8, 3)
 		for i, p := range parts {
 			n, err := strconv.Atoi(strings.TrimSpace(p))
 			if err != nil || n < 0 || n > 255 {
 				return nil
 			}
-			res[i] = uint8(n)
+			result[i] = uint8(n)
 		}
-		return res
+		return result
 	}
 	if b, err := decode(s); err == nil && len(b) == 3 {
 		return b

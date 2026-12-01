@@ -36,12 +36,12 @@ func TestStop(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		ln, unlock, err := server.Listen(ipc.Socket(dir))
+		listener, unlock, err := server.Listen(ipc.Socket(dir))
 		if err != nil {
 			t.Fatal(err)
 		}
 		defer unlock()
-		defer func() { _ = ln.Close() }()
+		defer func() { _ = listener.Close() }()
 		if reply == "real" {
 			version.Version = "999.0.0"
 			app, err := core.New(t.Context(), store.Disk{Dir: dir}, connection.New(t.Context(), dir, engine.New), subscription.New(t.Context()))
@@ -51,7 +51,7 @@ func TestStop(t *testing.T) {
 			defer app.Shutdown()
 			daemon := server.New(t.Context(), app)
 			done := make(chan error, 1)
-			go func() { done <- daemon.Serve(ln) }()
+			go func() { done <- daemon.Serve(listener) }()
 			fmt.Println("ready")
 			<-daemon.ShutdownRequested()
 			daemon.Shutdown()
@@ -62,7 +62,7 @@ func TestStop(t *testing.T) {
 		}
 		fmt.Println("ready")
 		for {
-			conn, err := ln.Accept()
+			conn, err := listener.Accept()
 			if err != nil {
 				return
 			}
@@ -140,8 +140,8 @@ func TestStop(t *testing.T) {
 }
 
 func TestWaitStopped(t *testing.T) {
-	sock := filepath.Join(t.TempDir(), "daemon.sock")
-	unlock, err := lock.File(sock + ".lock")
+	socket := filepath.Join(t.TempDir(), "daemon.sock")
+	unlock, err := lock.File(socket + ".lock")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -150,19 +150,19 @@ func TestWaitStopped(t *testing.T) {
 			unlock()
 		}
 	})
-	if err := waitStopped(context.Background(), sock, 10*time.Millisecond); err == nil {
+	if err := waitStopped(context.Background(), socket, 10*time.Millisecond); err == nil {
 		t.Fatal("reported stopped while lock is held")
 	}
 
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
-	if err := waitStopped(ctx, sock, time.Second); !errors.Is(err, context.Canceled) {
+	if err := waitStopped(ctx, socket, time.Second); !errors.Is(err, context.Canceled) {
 		t.Fatalf("expected context.Canceled, got %v", err)
 	}
 
 	unlock()
 	unlock = nil
-	if err := waitStopped(context.Background(), sock, time.Second); err != nil {
+	if err := waitStopped(context.Background(), socket, time.Second); err != nil {
 		t.Fatal(err)
 	}
 }

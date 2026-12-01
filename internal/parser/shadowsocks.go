@@ -21,20 +21,20 @@ func shadowsocks(uri string) (domain.Node, error) {
 		if decoded, err := decode(rest); err == nil {
 			rest = string(decoded)
 			hostStart := -1
-			for index, character := range rest {
-				if character == '@' {
-					hostStart = index + 1
+			for i, char := range rest {
+				if char == '@' {
+					hostStart = i + 1
 				}
-				if hostStart < 0 || character != '#' && character != '?' {
+				if hostStart < 0 || char != '#' && char != '?' {
 					continue
 				}
-				if _, _, err := hostPort(strings.TrimSuffix(rest[hostStart:index], "/")); err != nil {
+				if _, _, err := hostPort(strings.TrimSuffix(rest[hostStart:i], "/")); err != nil {
 					hostStart = -1
 					continue
 				}
-				metadata, innerRemark, _ := strings.Cut(rest[index:], "#")
+				metadata, innerRemark, _ := strings.Cut(rest[i:], "#")
 				_, innerQuery, _ := strings.Cut(metadata, "?")
-				rest = rest[:index]
+				rest = rest[:i]
 				remark = cmp.Or(remark, innerRemark)
 				if !hasQuery {
 					query = innerQuery
@@ -97,12 +97,12 @@ func plugin(query string) string {
 }
 
 func shadowTLS(raw, host string) (*domain.ShadowTLS, error) {
-	base, opts, _ := strings.Cut(raw, ";")
+	base, options, _ := strings.Cut(raw, ";")
 	if base != "shadow-tls" {
 		return nil, fmt.Errorf("unsupported plugin: %s", base)
 	}
 	stls := &domain.ShadowTLS{Version: 3, SNI: host}
-	for option := range strings.SplitSeq(opts, ";") {
+	for option := range strings.SplitSeq(options, ";") {
 		key, value, ok := strings.Cut(option, "=")
 		if !ok {
 			continue

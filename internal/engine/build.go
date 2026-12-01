@@ -22,7 +22,7 @@ var dnsStrategy = map[string]option.DomainStrategy{
 
 func build(n domain.Node, s domain.Settings, logPath string, tun bool) *option.Options {
 	dnsDetour := detour(s)
-	opts := &option.Options{
+	options := &option.Options{
 		Log: &option.LogOptions{Level: s.LogLevel, Output: logPath, Timestamp: true},
 		Inbounds: []option.Inbound{
 			{Type: C.TypeMixed, Tag: "mixed-in", Options: &option.HTTPMixedInboundOptions{
@@ -50,19 +50,19 @@ func build(n domain.Node, s domain.Settings, logPath string, tun bool) *option.O
 			RuleSet:               ruleSets(s),
 		},
 	}
-	if len(opts.Route.RuleSet) > 0 {
-		opts.Experimental = &option.ExperimentalOptions{CacheFile: &option.CacheFileOptions{
+	if len(options.Route.RuleSet) > 0 {
+		options.Experimental = &option.ExperimentalOptions{CacheFile: &option.CacheFileOptions{
 			Enabled: true, Path: filepath.Join(filepath.Dir(filepath.Dir(logPath)), "cache.db"),
 		}}
 	}
 	if dnsDetour != "" {
-		opts.DNS.Servers = append(opts.DNS.Servers, dnsServers(s.DNS, "", "node")...)
-		opts.Route.DefaultDomainResolver.Server = "node"
+		options.DNS.Servers = append(options.DNS.Servers, dnsServers(s.DNS, "", "node")...)
+		options.Route.DefaultDomainResolver.Server = "node"
 	}
 	if tun {
-		opts.Inbounds = append(opts.Inbounds, tunInbound(s))
+		options.Inbounds = append(options.Inbounds, tunInbound(s))
 	}
-	return opts
+	return options
 }
 
 func probeConfig(s domain.Settings, logPath string) *option.Options {

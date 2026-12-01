@@ -18,10 +18,10 @@ type changeCall struct {
 
 var errChanging = errors.New("state change in progress")
 
-func (app *Core) change(ctx context.Context, wait bool, action func(context.Context) error) error {
-	ctx, cancel := app.context(ctx)
+func (c *Core) change(ctx context.Context, wait bool, action func(context.Context) error) error {
+	ctx, cancel := c.context(ctx)
 	defer cancel()
-	call, err := app.begin(ctx, wait, action)
+	call, err := c.begin(ctx, wait, action)
 	if err != nil {
 		return err
 	}
@@ -33,10 +33,10 @@ func (app *Core) change(ctx context.Context, wait bool, action func(context.Cont
 	}
 }
 
-func (app *Core) context(ctx context.Context) (context.Context, context.CancelFunc) {
+func (c *Core) context(ctx context.Context) (context.Context, context.CancelFunc) {
 	ctx, cancel := context.WithTimeout(ctx, ipc.Timeout)
-	stop := context.AfterFunc(app.ctx, cancel)
-	if app.ctx.Err() != nil {
+	stop := context.AfterFunc(c.ctx, cancel)
+	if c.ctx.Err() != nil {
 		cancel()
 	}
 	return ctx, func() {
@@ -45,22 +45,22 @@ func (app *Core) context(ctx context.Context) (context.Context, context.CancelFu
 	}
 }
 
-func (app *Core) begin(ctx context.Context, wait bool, action func(context.Context) error) (*changeCall, error) {
+func (c *Core) begin(ctx context.Context, wait bool, action func(context.Context) error) (*changeCall, error) {
 	for {
-		app.opMu.Lock()
+		c.opMu.Lock()
 		if err := ctx.Err(); err != nil {
-			app.opMu.Unlock()
+			c.opMu.Unlock()
 			return nil, err
 		}
-		if err := app.ctx.Err(); err != nil {
-			app.opMu.Unlock()
+		if err := c.ctx.Err(); err != nil {
+			c.opMu.Unlock()
 			return nil, err
 		}
-		if app.changing == nil {
+		if c.changing == nil {
 			break
 		}
-		done := app.changing.done
-		app.opMu.Unlock()
+		done := c.changing.done
+		c.opMu.Unlock()
 		if !wait {
 			return nil, errChanging
 		}
@@ -69,21 +69,21 @@ func (app *Core) begin(ctx context.Context, wait bool, action func(context.Conte
 		case <-ctx.Done():
 		}
 	}
-	call := &changeCall{done: make(chan struct{}), before: app.conn.Status(), state: app.current()}
-	app.stMu.Lock()
-	app.changing = call
+	call := &changeCall{done: make(chan struct{}), before: c.conn.Status(), state: c.current()}
+	c.stMu.Lock()
+	c.changing = call
 	var probes []*probeCall
-	for _, probe := range app.probing {
+	for _, probe := range c.probing {
 		probe.cancel()
 		probes = append(probes, probe)
 	}
-	app.stMu.Unlock()
-	app.opMu.Unlock()
+	c.stMu.Unlock()
+	c.opMu.Unlock()
 	timer := time.AfterFunc(50*time.Millisecond, func() {
-		app.stMu.Lock()
-		defer app.stMu.Unlock()
-		if app.changing == call {
-			app.publishLocked()
+		c.stMu.Lock()
+		defer c.stMu.Unlock()
+		if c.changing == call {
+			c.publishLocked()
 		}
 	})
 	go func() {
@@ -93,28 +93,28 @@ func (app *Core) begin(ctx context.Context, wait bool, action func(context.Conte
 			case <-ctx.Done():
 			}
 		}
-		app.opMu.Lock()
-		if call.err = app.ctx.Err(); call.err == nil {
+		c.opMu.Lock()
+		if call.err = c.ctx.Err(); call.err == nil {
 			call.err = ctx.Err()
 		}
 		if call.err == nil {
 			call.err = action(ctx)
 		}
 		timer.Stop()
-		app.stMu.Lock()
-		app.changing = nil
-		app.publishLocked()
-		app.pruneProbes()
-		app.stMu.Unlock()
+		c.stMu.Lock()
+		c.changing = nil
+		c.publishLocked()
+		c.pruneProbes()
+		c.stMu.Unlock()
 		close(call.done)
-		app.opMu.Unlock()
+		c.opMu.Unlock()
 	}()
 	return call, nil
 }
 
-func (app *Core) external(action func() error) error {
-	app.opMu.Unlock()
+func (c *Core) external(action func() error) error {
+	c.opMu.Unlock()
 	err := action()
-	app.opMu.Lock()
+	c.opMu.Lock()
 	return err
 }

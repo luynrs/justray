@@ -4,8 +4,6 @@ import (
 	"bufio"
 	"context"
 	"errors"
-	"github.com/luynrs/justray/internal/domain"
-	"github.com/luynrs/justray/internal/parser"
 	"io"
 	"net"
 	"net/http"
@@ -16,6 +14,9 @@ import (
 	"sync/atomic"
 	"testing"
 	"time"
+
+	"github.com/luynrs/justray/internal/domain"
+	"github.com/luynrs/justray/internal/parser"
 )
 
 func TestRebuilds(t *testing.T) {
@@ -78,13 +79,13 @@ func TestNodeSwitch(t *testing.T) {
 	defer client.CloseIdleConnections()
 	request := func() {
 		t.Helper()
-		response, err := client.Head("http://example.test/")
+		resp, err := client.Head("http://example.test/")
 		if err != nil {
 			t.Fatal(err)
 		}
-		_ = response.Body.Close()
-		if response.StatusCode != http.StatusNoContent {
-			t.Fatalf("proxy status: %s", response.Status)
+		_ = resp.Body.Close()
+		if resp.StatusCode != http.StatusNoContent {
+			t.Fatalf("proxy status: %s", resp.Status)
 		}
 	}
 	request()
@@ -119,8 +120,8 @@ func TestNodeSwitch(t *testing.T) {
 	}
 
 	holdClosed := make(chan struct{})
-	holdProxy := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
-		conn, stream, err := writer.(http.Hijacker).Hijack()
+	holdProxy := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		conn, stream, err := w.(http.Hijacker).Hijack()
 		if err != nil {
 			return
 		}
@@ -166,12 +167,12 @@ func TestNodeSwitch(t *testing.T) {
 func testHTTPProxy(t *testing.T) (*httptest.Server, *atomic.Int32) {
 	t.Helper()
 	calls := &atomic.Int32{}
-	server := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
-		if request.Method != http.MethodConnect {
-			writer.WriteHeader(http.StatusMethodNotAllowed)
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodConnect {
+			w.WriteHeader(http.StatusMethodNotAllowed)
 			return
 		}
-		conn, stream, err := writer.(http.Hijacker).Hijack()
+		conn, stream, err := w.(http.Hijacker).Hijack()
 		if err != nil {
 			t.Error(err)
 			return

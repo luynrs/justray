@@ -137,12 +137,12 @@ func Execute() int {
 	}
 	help(rootCmd)
 
-	command, err := rootCmd.ExecuteContextC(ctx)
+	cmd, err := rootCmd.ExecuteContextC(ctx)
 	if err != nil {
-		if command == stopCmd && errors.Is(err, ipc.ErrNoDaemon) {
+		if cmd == stopCmd && errors.Is(err, ipc.ErrNoDaemon) {
 			return 2
 		}
-		if ipc.ErrorType(err) == "canceled" && command != stopCmd {
+		if ipc.ErrorType(err) == "canceled" && cmd != stopCmd {
 			return 0
 		}
 		a.fail(err)
@@ -289,11 +289,11 @@ func sibling(name string) string {
 	if err != nil {
 		return ""
 	}
-	p := filepath.Join(filepath.Dir(self), exeName(name))
-	if _, err := os.Stat(p); err != nil {
+	path := filepath.Join(filepath.Dir(self), exeName(name))
+	if _, err := os.Stat(path); err != nil {
 		return ""
 	}
-	return p
+	return path
 }
 
 func wait(ctx context.Context, c *ipc.Client) error {
@@ -319,8 +319,8 @@ func wait(ctx context.Context, c *ipc.Client) error {
 // daemon dials silently, for completions — no spawn, no error reporting
 func (a *app) daemon() *ipc.Client {
 	if a.client == nil {
-		if d, err := ipc.Dir(); err == nil {
-			a.client = ipc.New(ipc.Socket(d))
+		if dir, err := ipc.Dir(); err == nil {
+			a.client = ipc.New(ipc.Socket(dir))
 		}
 	}
 	return a.client
@@ -394,17 +394,17 @@ func (a *app) complete(cmd *cobra.Command, args []string, toComplete string) ([]
 		return nil, cobra.ShellCompDirectiveNoFileComp
 	}
 	names := make([]string, 0, len(snapshot.Subscriptions)+len(snapshot.Nodes))
-	directSubscriptions := make(map[string]bool)
+	direct := make(map[string]bool)
 	for _, sub := range snapshot.Subscriptions {
 		if cmd != upCmd && (cmd != subRefreshCmd || sub.Refreshable) {
 			names = append(names, sub.Name)
 		}
 		if cmd == subRemoveCmd && !sub.Refreshable {
-			directSubscriptions[sub.SubscriptionID] = true
+			direct[sub.SubscriptionID] = true
 		}
 	}
 	for _, node := range snapshot.Nodes {
-		if cmd == upCmd || cmd == probeCmd || cmd == subRemoveCmd && directSubscriptions[node.SubscriptionID] {
+		if cmd == upCmd || cmd == probeCmd || cmd == subRemoveCmd && direct[node.SubscriptionID] {
 			names = append(names, node.Name)
 		}
 	}

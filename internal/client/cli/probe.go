@@ -67,7 +67,7 @@ func (a *app) probe(cmd *cobra.Command, args []string) error {
 		return probeErr
 	}
 
-	snap, err := a.client.Snapshot(cmd.Context())
+	snapshot, err = a.client.Snapshot(cmd.Context())
 	if err != nil {
 		return errors.Join(probeErr, err)
 	}
@@ -76,7 +76,7 @@ func (a *app) probe(cmd *cobra.Command, args []string) error {
 	}
 
 	if nodeID != "" {
-		n := lookup(domain.NodeRef{SubscriptionID: subID, NodeID: nodeID}, snap.Nodes)
+		n := lookup(domain.NodeRef{SubscriptionID: subID, NodeID: nodeID}, snapshot.Nodes)
 		if n.NodeID == "" {
 			return fmt.Errorf("node not found: %s", nodeID)
 		}
@@ -97,8 +97,8 @@ func (a *app) probe(cmd *cobra.Command, args []string) error {
 		return probeErr
 	}
 
-	nodes := snap.Nodes
-	subs := snap.Subscriptions
+	nodes := snapshot.Nodes
+	subs := snapshot.Subscriptions
 	if subID != "" {
 		nodes = slices.DeleteFunc(nodes, func(n ipc.Node) bool { return n.SubscriptionID != subID })
 		subs = slices.DeleteFunc(subs, func(s ipc.Subscription) bool { return s.SubscriptionID != subID })

@@ -37,14 +37,14 @@ func Set(ctx context.Context, wantEnabled bool) error {
 	return err
 }
 
-func run(ctx context.Context, command *exec.Cmd) ([]byte, error) {
-	command.WaitDelay = time.Second
-	output, err := command.CombinedOutput()
+func run(ctx context.Context, cmd *exec.Cmd) ([]byte, error) {
+	cmd.WaitDelay = time.Second
+	output, err := cmd.CombinedOutput()
 	if ctx.Err() != nil {
 		return output, ctx.Err()
 	}
 	if err != nil {
-		err = fmt.Errorf("%s: %w: %s", command.Args[0], err, strings.TrimSpace(string(output)))
+		err = fmt.Errorf("%s: %w: %s", cmd.Args[0], err, strings.TrimSpace(string(output)))
 	}
 	return output, err
 }

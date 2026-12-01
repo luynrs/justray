@@ -18,7 +18,6 @@ type Client struct {
 	socket string
 }
 
-
 func New(socket string) *Client { return &Client{socket: socket} }
 
 var ErrNoDaemon = errors.New("daemon is not running")
@@ -40,22 +39,22 @@ func (c *Client) dial(ctx context.Context) (net.Conn, error) {
 
 func receive[T any](decoder *json.Decoder) (T, error) {
 	var out T
-	var response struct {
+	var resp struct {
 		Version string
 		Success bool
 		Result  json.RawMessage
 		Error   json.RawMessage
 	}
-	if err := decoder.Decode(&response); err != nil {
+	if err := decoder.Decode(&resp); err != nil {
 		return out, err
 	}
-	if response.Version != version.Version {
-		return out, fmt.Errorf("%w (client %s, daemon %s)", ErrVersion, version.Version, cmp.Or(response.Version, "unversioned"))
+	if resp.Version != version.Version {
+		return out, fmt.Errorf("%w (client %s, daemon %s)", ErrVersion, version.Version, cmp.Or(resp.Version, "unversioned"))
 	}
-	if !response.Success {
+	if !resp.Success {
 		var failure *Error
-		if len(response.Error) > 0 {
-			if err := json.Unmarshal(response.Error, &failure); err != nil {
+		if len(resp.Error) > 0 {
+			if err := json.Unmarshal(resp.Error, &failure); err != nil {
 				return out, err
 			}
 		}
@@ -64,8 +63,8 @@ func receive[T any](decoder *json.Decoder) (T, error) {
 		}
 		return out, failure
 	}
-	if response.Result != nil {
-		return out, json.Unmarshal(response.Result, &out)
+	if resp.Result != nil {
+		return out, json.Unmarshal(resp.Result, &out)
 	}
 	return out, nil
 }

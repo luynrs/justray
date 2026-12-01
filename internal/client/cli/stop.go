@@ -26,8 +26,8 @@ func stop(cmd *cobra.Command, args []string) error {
 	}
 	socket := ipc.Socket(dir)
 	ctx := cmd.Context()
-	c := ipc.New(socket)
-	if err := c.Ping(ctx); err != nil {
+	client := ipc.New(socket)
+	if err := client.Ping(ctx); err != nil {
 		if !errors.Is(err, ipc.ErrNoDaemon) && !errors.Is(err, ipc.ErrVersion) {
 			return err
 		}
@@ -43,7 +43,7 @@ func stop(cmd *cobra.Command, args []string) error {
 		}
 	}
 	stop := spin("Stopping daemon")
-	shutdownErr := c.Shutdown(ctx)
+	shutdownErr := client.Shutdown(ctx)
 	err = waitStopped(ctx, socket, ipc.Stop)
 	stop()
 	if err != nil {

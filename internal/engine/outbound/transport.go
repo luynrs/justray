@@ -29,11 +29,11 @@ func transport(n domain.Node) (*option.V2RayTransportOptions, error) {
 		return nil, fmt.Errorf("%s: unsupported transport: %s", n.Protocol, n.Transport.Network)
 	}
 	if n.Transport.Network == "xhttp" || n.Transport.Network == "splithttp" {
-		opts, err := xhttp(n.Transport)
+		options, err := xhttp(n.Transport)
 		if err != nil {
 			return nil, err
 		}
-		return &option.V2RayTransportOptions{Type: C.V2RayTransportTypeXHTTP, XHTTPOptions: opts}, nil
+		return &option.V2RayTransportOptions{Type: C.V2RayTransportTypeXHTTP, XHTTPOptions: options}, nil
 	}
 	switch n.Transport.Network {
 	case "ws":

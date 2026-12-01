@@ -30,14 +30,14 @@ func TestLifecycle(t *testing.T) {
 		t.Setenv(key, home)
 	}
 	t.Setenv("JUSTRAY_TEST_DAEMON", "1")
-	directory, err := ipc.Dir()
+	dir, err := ipc.Dir()
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := ipc.EnsureDir(directory); err != nil {
+	if err := ipc.EnsureDir(dir); err != nil {
 		t.Fatal(err)
 	}
-	client := ipc.New(ipc.Socket(directory))
+	client := ipc.New(ipc.Socket(dir))
 	start := func(stderr io.Writer) (*exec.Cmd, <-chan struct{}) {
 		cmd := exec.Command(os.Args[0], "-test.run=^TestLifecycle$")
 		cmd.Stdout, cmd.Stderr = t.Output(), stderr
@@ -64,7 +64,7 @@ func TestLifecycle(t *testing.T) {
 		}
 	}
 	for _, crash := range []bool{false, true, false} {
-		for _, path := range []string{ipc.DaemonLog(directory), ipc.EngineLog(directory)} {
+		for _, path := range []string{ipc.DaemonLog(dir), ipc.EngineLog(dir)} {
 			if err := os.WriteFile(path, []byte("previous run\n"), 0o600); err != nil {
 				t.Fatal(err)
 			}
@@ -82,26 +82,26 @@ func TestLifecycle(t *testing.T) {
 			}
 			time.Sleep(20 * time.Millisecond)
 		}
-		for _, path := range []string{ipc.DaemonLog(directory), ipc.EngineLog(directory)} {
-			contents, err := os.ReadFile(path)
-			if err != nil || bytes.Contains(contents, []byte("previous run")) {
+		for _, path := range []string{ipc.DaemonLog(dir), ipc.EngineLog(dir)} {
+			data, err := os.ReadFile(path)
+			if err != nil || bytes.Contains(data, []byte("previous run")) {
 				t.Fatalf("previous log survived startup: %s, %v", path, err)
 			}
 		}
-		if err := os.WriteFile(ipc.EngineLog(directory), []byte("beep boop"), 0o600); err != nil {
+		if err := os.WriteFile(ipc.EngineLog(dir), []byte("beep boop"), 0o600); err != nil {
 			t.Fatal(err)
 		}
-		daemonLog, err := os.ReadFile(ipc.DaemonLog(directory))
+		daemonLog, err := os.ReadFile(ipc.DaemonLog(dir))
 		if err != nil {
 			t.Fatal(err)
 		}
 		duplicate, duplicateDone := start(t.Output())
 		wait(duplicate, duplicateDone, true)
-		if contents, err := os.ReadFile(ipc.DaemonLog(directory)); err != nil || !bytes.HasPrefix(contents, daemonLog) {
-			t.Fatalf("running daemon log changed: %q, %v", contents, err)
+		if data, err := os.ReadFile(ipc.DaemonLog(dir)); err != nil || !bytes.HasPrefix(data, daemonLog) {
+			t.Fatalf("running daemon log changed: %q, %v", data, err)
 		}
-		if contents, err := os.ReadFile(ipc.EngineLog(directory)); err != nil || string(contents) != "beep boop" {
-			t.Fatalf("engine log changed: %q, %v", contents, err)
+		if data, err := os.ReadFile(ipc.EngineLog(dir)); err != nil || string(data) != "beep boop" {
+			t.Fatalf("engine log changed: %q, %v", data, err)
 		}
 		if crash {
 			err = cmd.Process.Kill()
@@ -114,9 +114,9 @@ func TestLifecycle(t *testing.T) {
 		wait(cmd, done, !crash)
 	}
 	if runtime.GOOS == "linux" {
-		requireNoError(t, os.Remove(ipc.DaemonLog(directory)))
-		requireNoError(t, os.Symlink("/dev/full", ipc.DaemonLog(directory)))
-		requireNoError(t, os.WriteFile(ipc.Config(directory), []byte("{"), 0o600))
+		requireNoError(t, os.Remove(ipc.DaemonLog(dir)))
+		requireNoError(t, os.Symlink("/dev/full", ipc.DaemonLog(dir)))
+		requireNoError(t, os.WriteFile(ipc.Config(dir), []byte("{"), 0o600))
 		var stderr bytes.Buffer
 		cmd, done := start(&stderr)
 		wait(cmd, done, false)

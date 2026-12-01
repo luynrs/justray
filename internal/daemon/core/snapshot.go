@@ -32,7 +32,6 @@ func (c *Core) publish() {
 	c.publishLocked()
 }
 
-// Caller holds stMu.
 func (c *Core) publishLocked() {
 	state := c.state
 	if c.changing != nil {
@@ -93,12 +92,12 @@ func (c *Core) status(state store.State) ipc.Status {
 	return status
 }
 
-func (c *Core) nodes(subscriptions []store.Subscription, count int) []ipc.Node {
+func (c *Core) nodes(subs []store.Subscription, count int) []ipc.Node {
 	out := make([]ipc.Node, 0, count)
-	for _, subscription := range subscriptions {
-		for _, node := range subscription.Nodes {
-			ref := domain.NodeRef{SubscriptionID: subscription.ID, NodeID: node.ID}
-			call := c.probing[ref]
+	for _, sub := range subs {
+		for _, node := range sub.Nodes {
+			ref := domain.NodeRef{SubscriptionID: sub.ID, NodeID: node.ID}
+			probing := c.probing[ref]
 			item := ipc.Node{
 				NodeID:         node.ID,
 				Name:           node.Name,
@@ -106,8 +105,8 @@ func (c *Core) nodes(subscriptions []store.Subscription, count int) []ipc.Node {
 				Transport:      node.Transport.Network,
 				Server:         node.Server,
 				Port:           node.Port,
-				SubscriptionID: subscription.ID,
-				Probing:        call != nil && call.ctx.Err() == nil,
+				SubscriptionID: sub.ID,
+				Probing:        probing != nil && probing.call.ctx.Err() == nil,
 			}
 			if result, ok := c.probes[ref]; ok {
 				item.Probed, item.Alive, item.Duration = true, result.Alive, result.Duration
