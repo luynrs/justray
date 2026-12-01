@@ -47,13 +47,13 @@ type Model struct {
 	activeModal  modalKind
 	dimmedColors map[color.Color]color.Color
 
-	live    bool
-	updates chan pushed
+	live       bool
+	updates    chan pushed
 	watch      context.Context
 	stop       context.CancelFunc
 	connecting bool
 	start      func() error
-	startup tea.Cmd
+	startup    tea.Cmd
 
 	err     string
 	errAt   time.Time
