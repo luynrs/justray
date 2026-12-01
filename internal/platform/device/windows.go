@@ -14,7 +14,7 @@ func Info(context.Context) (osName, hwid, ver, model string) {
 	reg := func(path, name string) (v string) {
 		if k, err := registry.OpenKey(registry.LOCAL_MACHINE, path, registry.QUERY_VALUE); err == nil {
 			v, _, _ = k.GetStringValue(name)
-			k.Close()
+			_ = k.Close()
 		}
 		return
 	}

@@ -119,6 +119,7 @@ func TestNodeSwitch(t *testing.T) {
 		t.Fatalf("canceled switch: err=%v node=%s", err, box.node.ID)
 	}
 
+	ready := make(chan struct{})
 	holdClosed := make(chan struct{})
 	holdProxy := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		conn, stream, err := w.(http.Hijacker).Hijack()
@@ -128,7 +129,10 @@ func TestNodeSwitch(t *testing.T) {
 		defer func() { _ = conn.Close(); close(holdClosed) }()
 		_, _ = stream.WriteString("HTTP/1.1 200 Connection Established\r\n\r\n")
 		_ = stream.Flush()
-		_, _ = io.Copy(io.Discard, stream.Reader)
+		if _, err := stream.ReadByte(); err == nil {
+			close(ready)
+			_, _ = io.Copy(io.Discard, stream.Reader)
+		}
 	}))
 	defer holdProxy.Close()
 	holdNodes, _, err := parser.ParseSubscription([]byte(holdProxy.URL + "#hold"))
@@ -150,12 +154,14 @@ func TestNodeSwitch(t *testing.T) {
 	} else {
 		_ = resp.Body.Close()
 	}
+	_, _ = io.WriteString(conn, "x")
+	<-ready
 	if err := box.Apply(t.Context(), Spec{Node: second, Settings: settings}); err != nil {
 		t.Fatal(err)
 	}
 	select {
 	case <-holdClosed:
-	case <-time.After(5 * time.Second):
+	case <-time.After(2 * time.Second):
 		t.Fatal("hotswap did not interrupt active connection")
 	}
 	if box.inst != instance {
