@@ -43,7 +43,7 @@ func TestDNSResolution(t *testing.T) {
 		settings, _ := (domain.Settings{}).Normalize()
 		settings.DNS = server
 		settings.IPVersion = "ipv4"
-		options := probeConfig(settings, "")
+		options := probeConfig(settings)
 		if configure != nil {
 			configure(options)
 		}
@@ -168,7 +168,7 @@ func TestDNSResolution(t *testing.T) {
 
 	settings, _ := (domain.Settings{}).Normalize()
 	settings.DNS = "https://dns.example/dns-query"
-	options := probeConfig(settings, "")
+	options := probeConfig(settings)
 	servers := options.DNS.Servers
 	resolver := servers[0].Options.(*option.RemoteHTTPSDNSServerOptions).DomainResolver
 	if len(servers) != 2 || resolver == nil || resolver.Server != "remote-bootstrap" || servers[1].Type != "local" {

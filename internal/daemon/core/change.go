@@ -72,11 +72,7 @@ func (c *Core) begin(ctx context.Context, wait bool, action func(context.Context
 	call := &changeCall{done: make(chan struct{}), before: c.conn.Status(), state: c.current()}
 	c.stMu.Lock()
 	c.changing = call
-	var probes []*probeCall
-	for _, probe := range c.probing {
-		probe.cancel()
-		probes = append(probes, probe)
-	}
+	probes := c.activeProbes(true)
 	c.stMu.Unlock()
 	c.opMu.Unlock()
 	timer := time.AfterFunc(50*time.Millisecond, func() {

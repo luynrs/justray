@@ -14,17 +14,37 @@ import (
 )
 
 type probeCall struct {
-	ctx     context.Context
-	cancel  context.CancelFunc
-	done    chan struct{}
-	nodes   map[domain.NodeRef]*probeNode
-	waiters int
+	ctx    context.Context
+	cancel context.CancelFunc
+	done   chan struct{}
+	nodes  map[domain.NodeRef]*probeNode
+	active int
 }
 
 type probeNode struct {
-	call *probeCall
-	done chan struct{}
-	err  error
+	call    *probeCall
+	done    chan struct{}
+	waiters int
+	err     error
+}
+
+func (c *Core) activeProbes(cancel bool) []*probeCall {
+	if len(c.probing) == 0 {
+		return nil
+	}
+	seen := make(map[*probeCall]struct{})
+	var probes []*probeCall
+	for _, node := range c.probing {
+		if _, ok := seen[node.call]; ok {
+			continue
+		}
+		seen[node.call] = struct{}{}
+		if cancel {
+			node.call.cancel()
+		}
+		probes = append(probes, node.call)
+	}
+	return probes
 }
 
 func (c *Core) Probe(ctx context.Context, sub, id string) error {
@@ -50,9 +70,12 @@ func (c *Core) Probe(ctx context.Context, sub, id string) error {
 	var runNodes []domain.Node
 	wait := make([]*probeNode, 0, len(refs))
 	for i, ref := range refs {
-		if existing := c.probing[ref]; existing != nil && existing.ctx.Err() == nil {
+		if existing := c.probing[ref]; existing != nil && existing.call.ctx.Err() == nil {
+			if existing.waiters == 0 {
+				existing.call.active++
+			}
 			existing.waiters++
-			wait = append(wait, existing.nodes[ref])
+			wait = append(wait, existing)
 			continue
 		}
 		if call == nil {
@@ -62,10 +85,10 @@ func (c *Core) Probe(ctx context.Context, sub, id string) error {
 				nodes: make(map[domain.NodeRef]*probeNode, len(refs)-i),
 			}
 		}
-		node := &probeNode{call: call, done: make(chan struct{})}
-		c.probing[ref] = call
+		node := &probeNode{call: call, done: make(chan struct{}), waiters: 1}
+		c.probing[ref] = node
 		call.nodes[ref] = node
-		call.waiters++
+		call.active++
 		wait = append(wait, node)
 		runRefs = append(runRefs, ref)
 		runNodes = append(runNodes, nodes[i])
@@ -80,11 +103,15 @@ func (c *Core) Probe(ctx context.Context, sub, id string) error {
 		c.stMu.Lock()
 		defer c.stMu.Unlock()
 		changed := false
-		for _, node := range wait {
-			node.call.waiters--
-			if node.call.waiters == 0 && node.call.ctx.Err() == nil {
-				node.call.cancel()
-				changed = true
+		for i, node := range wait {
+			if node.waiters--; node.waiters > 0 {
+				continue
+			}
+			if _, ok := node.call.nodes[refs[i]]; ok {
+				if node.call.active--; node.call.active == 0 && node.call.ctx.Err() == nil {
+					node.call.cancel()
+					changed = true
+				}
 			}
 		}
 		if changed {
@@ -125,11 +152,16 @@ func (c *Core) runProbe(call *probeCall, refs []domain.NodeRef, nodes []domain.N
 				return
 			}
 			delete(call.nodes, ref)
-			if c.probing[ref] == call {
+			if c.probing[ref] == node {
 				c.probes[ref] = result
 				delete(c.probing, ref)
 			}
 			ready = append(ready, node)
+			if node.waiters > 0 {
+				if call.active--; call.active == 0 {
+					call.cancel()
+				}
+			}
 		})
 	}()
 	ticker := time.NewTicker(100 * time.Millisecond)
@@ -137,19 +169,16 @@ func (c *Core) runProbe(call *probeCall, refs []domain.NodeRef, nodes []domain.N
 	for {
 		select {
 		case <-ticker.C:
-			// inter. res
 			c.stMu.Lock()
 			publish()
 			c.stMu.Unlock()
 		case err := <-done:
 			call.cancel()
 			c.stMu.Lock()
-			for _, ref := range refs {
-				if c.probing[ref] == call {
+			for ref, node := range call.nodes {
+				if c.probing[ref] == node {
 					delete(c.probing, ref)
 				}
-			}
-			for _, node := range call.nodes {
 				node.err = err
 				ready = append(ready, node)
 			}
@@ -165,10 +194,10 @@ func (c *Core) runProbe(call *probeCall, refs []domain.NodeRef, nodes []domain.N
 	}
 }
 
-func probeTargets(subscriptions []store.Subscription, subID, nodeID string) ([]domain.NodeRef, []domain.Node, error) {
+func probeTargets(subs []store.Subscription, subID, nodeID string) ([]domain.NodeRef, []domain.Node, error) {
 	var refs []domain.NodeRef
 	var nodes []domain.Node
-	for _, sub := range subscriptions {
+	for _, sub := range subs {
 		if subID != "" && sub.ID != subID {
 			continue
 		}

@@ -55,7 +55,7 @@ func (e *box) Probe(ctx context.Context, nodes []domain.Node, settings domain.Se
 	var instance *sbox.Box
 	if len(groups) != 1 || groups[activeKey] == nil {
 		startup := time.AfterFunc(4*time.Second, cancel)
-		instance, err = sbox.New(sbox.Options{Options: *probeConfig(settings, e.logPath), Context: runtimeCtx})
+		instance, err = sbox.New(sbox.Options{Options: *probeConfig(settings), Context: runtimeCtx})
 		if instance != nil {
 			defer func() { _ = instance.Close() }()
 		}
@@ -98,8 +98,10 @@ func (e *box) Probe(ctx context.Context, nodes []domain.Node, settings domain.Se
 					if node.Protocol == domain.WG && outbound.ConfigKey(node) == activeKey {
 						dialer = current
 					}
-					result, err := probe(runtimeCtx, node, instance, "p"+strconv.Itoa(target[0]), settings.ProbeURL, dialer)
-					<-probeSlots
+					result, err := func() (Result, error) {
+						defer func() { <-probeSlots }()
+						return probe(runtimeCtx, node, instance, "p"+strconv.Itoa(target[0]), settings.ProbeURL, dialer)
+					}()
 					if err == nil {
 						for _, index := range target {
 							onResult(index, result)
