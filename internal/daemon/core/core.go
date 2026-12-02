@@ -81,9 +81,9 @@ func (c *Core) Shutdown() {
 		c.opMu.Lock()
 	}
 	c.stMu.Lock()
-	probes := c.activeProbes(false)
+	probes := c.stopProbes()
 	c.stMu.Unlock()
-	for _, probe := range probes {
+	for probe := range probes {
 		<-probe.done
 	}
 	c.conn.Shutdown()

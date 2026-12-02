@@ -15,34 +15,34 @@ import (
 )
 
 type clashProxy struct {
-	Name                string   `yaml:"name"`
-	Type                string   `yaml:"type"`
-	Server              string   `yaml:"server"`
-	Port                int      `yaml:"port"`
-	UUID                string   `yaml:"uuid"`
-	AlterID             int      `yaml:"alterId"`
-	Password            string   `yaml:"password"`
-	Cipher              string   `yaml:"cipher"`
-	Network             string   `yaml:"network"`
+	Name              string   `yaml:"name"`
+	Type              string   `yaml:"type"`
+	Server            string   `yaml:"server"`
+	Port              int      `yaml:"port"`
+	UUID              string   `yaml:"uuid"`
+	AlterID           int      `yaml:"alterId"`
+	Password          string   `yaml:"password"`
+	Cipher            string   `yaml:"cipher"`
+	Network           string   `yaml:"network"`
 	TLS               bool     `yaml:"tls"`
 	SkipCertVerify    bool     `yaml:"skip-cert-verify"`
 	ServerName        string   `yaml:"server-name"`
 	SNI               string   `yaml:"sni"`
-	Flow                string   `yaml:"flow"`
-	ClientFingerprint   string   `yaml:"client-fingerprint"`
-	Fingerprint         string   `yaml:"fingerprint"`
-	ALPN                []string `yaml:"alpn"`
-	Obfs                string   `yaml:"obfs"`
-	ObfsPassword        string   `yaml:"obfs-password"`
-	ObfsParam           string   `yaml:"obfs-param"`
-	Username            string   `yaml:"username"`
-	AuthStr             string   `yaml:"auth-str"`
-	Version             int      `yaml:"version"`
-	Up                  mbps     `yaml:"up"`
-	Down                mbps     `yaml:"down"`
-	Congestion          string   `yaml:"congestion-controller"`
-	UDPRelayMode        string   `yaml:"udp-relay-mode"`
-	PacketEncoding      string   `yaml:"packet-encoding"`
+	Flow              string   `yaml:"flow"`
+	ClientFingerprint string   `yaml:"client-fingerprint"`
+	Fingerprint       string   `yaml:"fingerprint"`
+	ALPN              []string `yaml:"alpn"`
+	Obfs              string   `yaml:"obfs"`
+	ObfsPassword      string   `yaml:"obfs-password"`
+	ObfsParam         string   `yaml:"obfs-param"`
+	Username          string   `yaml:"username"`
+	AuthStr           string   `yaml:"auth-str"`
+	Version           int      `yaml:"version"`
+	Up                mbps     `yaml:"up"`
+	Down              mbps     `yaml:"down"`
+	Congestion        string   `yaml:"congestion-controller"`
+	UDPRelayMode      string   `yaml:"udp-relay-mode"`
+	PacketEncoding    string   `yaml:"packet-encoding"`
 
 	PrivateKey   string   `yaml:"private-key"`
 	PublicKey    string   `yaml:"public-key"`

@@ -14,35 +14,39 @@ import (
 )
 
 type probeCall struct {
-	ctx    context.Context
-	cancel context.CancelFunc
-	done   chan struct{}
-	nodes  map[domain.NodeRef]*probeNode
-	active int
+	ctx     context.Context
+	cancel  context.CancelFunc
+	done    chan struct{}
+	pending []*probeNode
 }
 
 type probeNode struct {
+	ref     domain.NodeRef
 	call    *probeCall
 	done    chan struct{}
 	waiters int
 	err     error
 }
 
-func (c *Core) activeProbes(cancel bool) []*probeCall {
+func (call *probeCall) waiting() bool {
+	for _, node := range call.pending {
+		if node != nil && node.waiters > 0 {
+			return true
+		}
+	}
+	return false
+}
+
+func (c *Core) stopProbes() map[*probeCall]struct{} {
 	if len(c.probing) == 0 {
 		return nil
 	}
-	seen := make(map[*probeCall]struct{})
-	var probes []*probeCall
+	probes := make(map[*probeCall]struct{})
 	for _, node := range c.probing {
-		if _, ok := seen[node.call]; ok {
-			continue
-		}
-		seen[node.call] = struct{}{}
-		if cancel {
-			node.call.cancel()
-		}
-		probes = append(probes, node.call)
+		probes[node.call] = struct{}{}
+	}
+	for call := range probes {
+		call.cancel()
 	}
 	return probes
 }
@@ -66,55 +70,46 @@ func (c *Core) Probe(ctx context.Context, sub, id string) error {
 	}
 
 	var call *probeCall
-	var runRefs []domain.NodeRef
 	var runNodes []domain.Node
 	wait := make([]*probeNode, 0, len(refs))
 	for i, ref := range refs {
 		if existing := c.probing[ref]; existing != nil && existing.call.ctx.Err() == nil {
-			if existing.waiters == 0 {
-				existing.call.active++
-			}
 			existing.waiters++
 			wait = append(wait, existing)
 			continue
 		}
 		if call == nil {
-			jobCtx, cancel := context.WithTimeout(c.ctx, ipc.Timeout)
+			jobCtx, jobCancel := context.WithTimeout(c.ctx, ipc.Timeout)
 			call = &probeCall{
-				ctx: jobCtx, cancel: cancel, done: make(chan struct{}),
-				nodes: make(map[domain.NodeRef]*probeNode, len(refs)-i),
+				ctx: jobCtx, cancel: jobCancel, done: make(chan struct{}),
+				pending: make([]*probeNode, 0, len(refs)-i),
 			}
 		}
-		node := &probeNode{call: call, done: make(chan struct{}), waiters: 1}
+		node := &probeNode{ref: ref, call: call, done: make(chan struct{}), waiters: 1}
 		c.probing[ref] = node
-		call.nodes[ref] = node
-		call.active++
-		wait = append(wait, node)
-		runRefs = append(runRefs, ref)
+		call.pending = append(call.pending, node)
 		runNodes = append(runNodes, nodes[i])
+		wait = append(wait, node)
 	}
 	if call != nil {
 		c.publishLocked()
-		go c.runProbe(call, runRefs, runNodes, c.state.Settings.Clone())
+		go c.runProbe(call, runNodes, c.state.Settings.Clone())
 	}
 	c.stMu.Unlock()
 
 	defer func() {
 		c.stMu.Lock()
 		defer c.stMu.Unlock()
-		changed := false
-		for i, node := range wait {
-			if node.waiters--; node.waiters > 0 {
-				continue
-			}
-			if _, ok := node.call.nodes[refs[i]]; ok {
-				if node.call.active--; node.call.active == 0 && node.call.ctx.Err() == nil {
-					node.call.cancel()
-					changed = true
-				}
+		cancelled := false
+		for _, node := range wait {
+			node.waiters--
+			call := node.call
+			if node.waiters == 0 && call.ctx.Err() == nil && !call.waiting() {
+				call.cancel()
+				cancelled = true
 			}
 		}
-		if changed {
+		if cancelled {
 			c.publishLocked()
 		}
 	}()
@@ -129,10 +124,10 @@ func (c *Core) Probe(ctx context.Context, sub, id string) error {
 	return errors.Join(err, ctx.Err())
 }
 
-func (c *Core) runProbe(call *probeCall, refs []domain.NodeRef, nodes []domain.Node, settings domain.Settings) {
+func (c *Core) runProbe(call *probeCall, nodes []domain.Node, settings domain.Settings) {
 	done := make(chan error, 1)
 	var ready []*probeNode
-	publish := func() {
+	flush := func() {
 		if len(ready) == 0 {
 			return
 		}
@@ -140,27 +135,25 @@ func (c *Core) runProbe(call *probeCall, refs []domain.NodeRef, nodes []domain.N
 		for _, node := range ready {
 			close(node.done)
 		}
+		clear(ready)
 		ready = ready[:0]
 	}
 	go func() {
 		done <- c.conn.Probe(call.ctx, nodes, settings, func(index int, result engine.Result) {
 			c.stMu.Lock()
 			defer c.stMu.Unlock()
-			ref := refs[index]
-			node := call.nodes[ref]
+			node := call.pending[index]
 			if call.ctx.Err() != nil || node == nil {
 				return
 			}
-			delete(call.nodes, ref)
-			if c.probing[ref] == node {
-				c.probes[ref] = result
-				delete(c.probing, ref)
+			call.pending[index] = nil
+			if c.probing[node.ref] == node {
+				c.probes[node.ref] = result
+				delete(c.probing, node.ref)
 			}
 			ready = append(ready, node)
-			if node.waiters > 0 {
-				if call.active--; call.active == 0 {
-					call.cancel()
-				}
+			if !call.waiting() {
+				call.cancel()
 			}
 		})
 	}()
@@ -170,23 +163,23 @@ func (c *Core) runProbe(call *probeCall, refs []domain.NodeRef, nodes []domain.N
 		select {
 		case <-ticker.C:
 			c.stMu.Lock()
-			publish()
+			flush()
 			c.stMu.Unlock()
 		case err := <-done:
 			call.cancel()
 			c.stMu.Lock()
-			for ref, node := range call.nodes {
-				if c.probing[ref] == node {
-					delete(c.probing, ref)
+			for _, node := range call.pending {
+				if node == nil {
+					continue
+				}
+				if c.probing[node.ref] == node {
+					delete(c.probing, node.ref)
 				}
 				node.err = err
 				ready = append(ready, node)
 			}
-			clear(call.nodes)
-			c.publishLocked()
-			for _, node := range ready {
-				close(node.done)
-			}
+			call.pending = nil
+			flush()
 			close(call.done)
 			c.stMu.Unlock()
 			return

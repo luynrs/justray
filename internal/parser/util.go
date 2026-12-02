@@ -76,22 +76,22 @@ func normalize(list []string) []string {
 }
 
 func transport(q url.Values) domain.Transport {
-	net := strings.ToLower(cmp.Or(q.Get("type"), q.Get("net"), q.Get("network"), "tcp"))
+	network := strings.ToLower(cmp.Or(q.Get("type"), q.Get("net"), q.Get("network"), "tcp"))
 	svc := cmp.Or(q.Get("serviceName"), q.Get("service_name"))
-	if net == "grpc" && svc == "" {
+	if network == "grpc" && svc == "" {
 		svc = strings.TrimPrefix(q.Get("path"), "/")
 	}
 	t := domain.Transport{
-		Network:     net,
+		Network:     network,
 		Path:        q.Get("path"),
 		Host:        cmp.Or(q.Get("host"), q.Get("sni")),
 		ServiceName: svc,
 		Mode:        cmp.Or(q.Get("mode"), q.Get("headerType")),
 	}
-	if net == "httpupgrade" {
+	if network == "httpupgrade" {
 		t.Path = upgradePath(t.Path)
 	}
-	if net == "xhttp" || net == "splithttp" {
+	if network == "xhttp" || network == "splithttp" {
 		t.Network, t.Host, t.Mode, t.Extra = "xhttp", q.Get("host"), q.Get("mode"), q.Get("extra")
 		if t.Mode == "" {
 			switch q.Get("headerType") {

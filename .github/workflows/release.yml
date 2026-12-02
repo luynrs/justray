@@ -6,8 +6,22 @@ on:
 
 permissions: { contents: read }
 
+concurrency: { group: release, queue: max }
+
 jobs:
+  lint:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with: { go-version-file: go.mod }
+      - uses: golangci/golangci-lint-action@v9
+        with: { version: v2.15.0 }
+      - uses: goreleaser/goreleaser-action@v7
+        with: { args: check }
+
   release:
+    needs: lint
     runs-on: ubuntu-latest
     permissions: { contents: write }
     steps:

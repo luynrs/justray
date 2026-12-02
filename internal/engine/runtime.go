@@ -118,8 +118,8 @@ func (proxy *proxyOutbound) Selected(string) adapter.Outbound { return proxy.cur
 func (proxy *proxyOutbound) AttachConnection(c io.Closer) func() {
 	return proxy.current.Load().interrupt.Add(c, true)
 }
-func (proxy *proxyOutbound) DialContext(ctx context.Context, net string, dst M.Socksaddr) (net.Conn, error) {
-	return proxy.current.Load().DialContext(ctx, net, dst)
+func (proxy *proxyOutbound) DialContext(ctx context.Context, network string, dst M.Socksaddr) (net.Conn, error) {
+	return proxy.current.Load().DialContext(ctx, network, dst)
 }
 func (proxy *proxyOutbound) ListenPacket(ctx context.Context, dst M.Socksaddr) (net.PacketConn, error) {
 	return proxy.current.Load().ListenPacket(ctx, dst)

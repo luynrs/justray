@@ -57,8 +57,8 @@ func testCore(t *testing.T, instance engine.Engine, state store.State) *Core {
 func TestConnection(t *testing.T) {
 	settings, _ := (domain.Settings{}).Normalize()
 	settings.Port = 1080
-	engine := &fakeEngine{}
-	app := testCore(t, engine, store.State{
+	fake := &fakeEngine{}
+	app := testCore(t, fake, store.State{
 		Settings:      settings,
 		Subscriptions: []store.Subscription{{ID: "sub", Nodes: []domain.Node{{ID: "node"}}}},
 	})
@@ -73,19 +73,19 @@ func TestConnection(t *testing.T) {
 	if err := app.SetSettings(t.Context(), app.Snapshot().Settings, settings); err != nil {
 		t.Fatal(err)
 	}
-	if engine.spec.Settings.DNS != settings.DNS || app.Snapshot().Settings.DNS != settings.DNS {
-		t.Fatalf("DNS setting did not reach engine and status: %q, %q", engine.spec.Settings.DNS, app.Snapshot().Settings.DNS)
+	if fake.spec.Settings.DNS != settings.DNS || app.Snapshot().Settings.DNS != settings.DNS {
+		t.Fatalf("DNS setting did not reach engine and status: %q, %q", fake.spec.Settings.DNS, app.Snapshot().Settings.DNS)
 	}
 	invalid := settings
 	invalid.DNS = "dns-cloudflare/dns-query"
-	if err := app.SetSettings(t.Context(), app.Snapshot().Settings, invalid); err == nil || app.Snapshot().Settings.DNS != settings.DNS || engine.spec.Settings.DNS != settings.DNS {
+	if err := app.SetSettings(t.Context(), app.Snapshot().Settings, invalid); err == nil || app.Snapshot().Settings.DNS != settings.DNS || fake.spec.Settings.DNS != settings.DNS {
 		t.Fatalf("invalid DNS changed active settings: %v", err)
 	}
 	if err := app.SetTun(t.Context(), true); err != nil {
 		t.Fatal(err)
 	}
 	state, err := app.store.Load()
-	if err != nil || !state.Tun || state.Active.NodeID != "node" || state.Settings.DNS != settings.DNS || !engine.spec.Tun {
+	if err != nil || !state.Tun || state.Active.NodeID != "node" || state.Settings.DNS != settings.DNS || !fake.spec.Tun {
 		t.Fatalf("saved state: %+v, %v", state, err)
 	}
 	if err := app.Disconnect(t.Context()); err != nil {
@@ -98,8 +98,8 @@ func TestConnection(t *testing.T) {
 }
 
 func TestRestore(t *testing.T) {
-	engine := &fakeEngine{}
-	app := testCore(t, engine, store.State{
+	fake := &fakeEngine{}
+	app := testCore(t, fake, store.State{
 		Active:        domain.NodeRef{SubscriptionID: "sub", NodeID: "node"},
 		Subscriptions: []store.Subscription{{ID: "sub", Nodes: []domain.Node{{ID: "node"}}}},
 	})
@@ -109,12 +109,12 @@ func TestRestore(t *testing.T) {
 	if err := app.Restore(); err != nil {
 		t.Fatal(err)
 	}
-	if !app.Snapshot().Status.Connected || engine.spec.Node.ID != "node" {
+	if !app.Snapshot().Status.Connected || fake.spec.Node.ID != "node" {
 		t.Fatalf("saved connection was not restored: %+v", app.Snapshot().Status)
 	}
 	app.Shutdown()
 	state, err := app.store.Load()
-	if err != nil || app.Snapshot().Status.Connected || !engine.stopped || state.Active.NodeID != "node" {
+	if err != nil || app.Snapshot().Status.Connected || !fake.stopped || state.Active.NodeID != "node" {
 		t.Fatalf("shutdown lost saved connection: %+v, %v", state, err)
 	}
 }
@@ -163,8 +163,8 @@ func TestProbeResults(t *testing.T) {
 }
 
 func TestSubscriptions(t *testing.T) {
-	engine := &fakeEngine{}
-	app := testCore(t, engine, store.State{Subscriptions: []store.Subscription{
+	fake := &fakeEngine{}
+	app := testCore(t, fake, store.State{Subscriptions: []store.Subscription{
 		{ID: "first", Nodes: []domain.Node{{ID: "node"}}},
 		{ID: "second"},
 	}})
@@ -182,7 +182,7 @@ func TestSubscriptions(t *testing.T) {
 	if err := app.RemoveSubscription(t.Context(), "first"); err != nil {
 		t.Fatal(err)
 	}
-	if snapshot := <-updates; snapshot.Status.Connected || snapshot.Selected.NodeID != "" || !engine.stopped {
+	if snapshot := <-updates; snapshot.Status.Connected || snapshot.Selected.NodeID != "" || !fake.stopped {
 		t.Fatalf("removed active subscription remained connected: %+v", snapshot)
 	}
 	added, err := app.AddSubscription(t.Context(), "vless://11111111-1111-1111-1111-111111111111@example.com:443?security=tls#new")

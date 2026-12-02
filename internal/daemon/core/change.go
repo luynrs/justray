@@ -72,7 +72,7 @@ func (c *Core) begin(ctx context.Context, wait bool, action func(context.Context
 	call := &changeCall{done: make(chan struct{}), before: c.conn.Status(), state: c.current()}
 	c.stMu.Lock()
 	c.changing = call
-	probes := c.activeProbes(true)
+	probes := c.stopProbes()
 	c.stMu.Unlock()
 	c.opMu.Unlock()
 	timer := time.AfterFunc(50*time.Millisecond, func() {
@@ -83,7 +83,7 @@ func (c *Core) begin(ctx context.Context, wait bool, action func(context.Context
 		}
 	})
 	go func() {
-		for _, probe := range probes {
+		for probe := range probes {
 			select {
 			case <-probe.done:
 			case <-ctx.Done():
