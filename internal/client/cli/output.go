@@ -14,7 +14,7 @@ import (
 
 func out(s string) { _, _ = lipgloss.Println(s) }
 
-func done(text string) { out(style.Green.Bold(true).Render(style.Check()) + " " + text) }
+func (a *app) done(text string) { out(style.Green.Bold(true).Render(a.terminal.Check()) + " " + text) }
 
 func fields(pairs ...[2]string) {
 	w := 0
@@ -28,16 +28,16 @@ func fields(pairs ...[2]string) {
 	out(strings.Join(lines, "\n"))
 }
 
-func headline(st ipc.Status) {
+func (a *app) headline(st ipc.Status) {
 	if st.Connected {
 		text := "Connected via " + strings.ToUpper(modeWord(st.Tun))
 		if uptime := st.Uptime(); uptime > 0 {
 			text += " for " + style.Uptime(uptime)
 		}
-		done(text)
+		a.done(text)
 		return
 	}
-	out(style.Gray.Render(style.Sep()) + " Disconnected")
+	out(style.Gray.Render(a.terminal.Sep()) + " Disconnected")
 }
 
 func (a *app) details(st ipc.Status, nodes []ipc.Node) {
@@ -86,22 +86,22 @@ func modeWord(tun bool) string {
 
 func (a *app) fail(err error) {
 	if msg := style.ErrorText(err); msg != "" {
-		_, _ = lipgloss.Fprintln(os.Stderr, style.Red.Bold(true).Render(style.Cross()), a.clean(msg))
+		_, _ = lipgloss.Fprintln(os.Stderr, style.Red.Bold(true).Render(a.terminal.Cross()), a.clean(msg))
 	}
 }
 
-func (a *app) clean(s string) string { return style.Sanitize(s, a.emoji) }
+func (a *app) clean(s string) string { return a.terminal.Sanitize(s, a.emoji) }
 
 func (a *app) style(settings domain.Settings) {
 	a.emoji = settings.Emoji == "on"
-	style.TTY = style.DetectTTY(settings.ForceTTY)
+	a.terminal = style.DetectTTY(settings.ForceTTY)
 }
 
-func spin(text string) func() {
+func (a *app) spin(text string) func() {
 	if fi, err := os.Stdout.Stat(); err != nil || fi.Mode()&os.ModeCharDevice == 0 {
 		return func() {}
 	}
-	s := style.Spinner()
+	s := a.terminal.Spinner()
 	quit, stopped := make(chan struct{}), make(chan struct{})
 	go func() {
 		defer close(stopped)

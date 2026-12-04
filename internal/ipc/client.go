@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"net"
 	"os"
 	"time"
@@ -15,26 +16,37 @@ import (
 )
 
 type Client struct {
-	socket string
+	socket       string
+	QuickTimeout time.Duration // dial, Ping and Snapshot
 }
 
-func New(socket string) *Client { return &Client{socket: socket} }
+func New(socket string) *Client { return &Client{socket: socket, QuickTimeout: 500 * time.Millisecond} }
 
 var ErrNoDaemon = errors.New("daemon is not running")
 
-func (c *Client) dial(ctx context.Context) (net.Conn, error) {
-	dialer := net.Dialer{Timeout: 500 * time.Millisecond}
+func (c *Client) open(ctx context.Context, req Request) (net.Conn, func(), error) {
+	dialer := net.Dialer{Timeout: c.QuickTimeout}
 	conn, err := dialer.DialContext(ctx, "unix", c.socket)
-	if err != nil {
-		if ctx.Err() != nil {
-			return nil, ctx.Err()
-		}
-		if errors.Is(err, os.ErrPermission) {
-			return nil, errors.New("cannot access daemon: permission denied")
-		}
-		return nil, ErrNoDaemon
+	switch {
+	case err != nil && ctx.Err() != nil:
+		return nil, nil, ctx.Err()
+	case errors.Is(err, context.DeadlineExceeded):
+		return nil, nil, err
+	case errors.Is(err, os.ErrPermission):
+		return nil, nil, errors.New("cannot access daemon: permission denied")
+	case err != nil:
+		return nil, nil, ErrNoDaemon
 	}
-	return conn, nil
+	stop := context.AfterFunc(ctx, func() { _ = conn.Close() })
+	cleanup := func() {
+		stop()
+		_ = conn.Close()
+	}
+	if err := json.NewEncoder(conn).Encode(req); err != nil {
+		cleanup()
+		return nil, nil, fmt.Errorf("%s write: %w", req.Method, transportError(ctx, err))
+	}
+	return conn, cleanup, nil
 }
 
 func receive[T any](decoder *json.Decoder) (T, error) {
@@ -73,28 +85,28 @@ func call[T any](ctx context.Context, c *Client, method string, args Arguments) 
 	var out T
 	timeout := Timeout
 	if method == "Ping" || method == "Snapshot" {
-		timeout = 500 * time.Millisecond
+		timeout = c.QuickTimeout
 	}
 	ctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
-	conn, err := c.dial(ctx)
+	conn, cleanup, err := c.open(ctx, Request{Version: version.Version, Method: method, Arguments: args})
 	if err != nil {
 		return out, err
 	}
-	defer func() { _ = conn.Close() }()
-	stop := context.AfterFunc(ctx, func() { _ = conn.Close() })
-	defer stop()
-
-	if err := json.NewEncoder(conn).Encode(Request{Version: version.Version, Method: method, Arguments: args}); err != nil {
-		return out, cmp.Or(ctx.Err(), fmt.Errorf("%s: %w", method, err))
-	}
+	defer cleanup()
 	out, err = receive[T](json.NewDecoder(conn))
-	return out, cmp.Or(ctx.Err(), err)
+	return out, transportError(ctx, err)
 }
 
-func (c *Client) Ping(ctx context.Context) error {
-	return c.command(ctx, "Ping", Arguments{})
+func transportError(ctx context.Context, err error) error {
+	if errors.Is(err, net.ErrClosed) || errors.Is(err, io.EOF) {
+		return cmp.Or(ctx.Err(), err)
+	}
+	return err
 }
+
+func (c *Client) Ping(ctx context.Context) error { return c.command(ctx, "Ping", Arguments{}) }
+
 func (c *Client) Snapshot(ctx context.Context) (Snapshot, error) {
 	return call[Snapshot](ctx, c, "Snapshot", Arguments{})
 }
@@ -121,7 +133,10 @@ func (c *Client) AwaitConnection(ctx context.Context, ref domain.NodeRef, want *
 		select {
 		case <-ctx.Done():
 			if errors.Is(ctx.Err(), context.DeadlineExceeded) {
-				return Snapshot{}, errors.New("timed out waiting for elevation")
+				if err != nil && !errors.Is(err, context.DeadlineExceeded) {
+					return Snapshot{}, fmt.Errorf("waiting for connection: %w (%v)", ctx.Err(), err)
+				}
+				return Snapshot{}, fmt.Errorf("waiting for connection: %w", ctx.Err())
 			}
 			return Snapshot{}, ctx.Err()
 		case <-time.After(Retry):
@@ -174,22 +189,16 @@ func (c *Client) command(ctx context.Context, method string, args Arguments) err
 }
 
 func (c *Client) Watch(ctx context.Context, onUpdate func(Snapshot)) error {
-	conn, err := c.dial(ctx)
+	conn, cleanup, err := c.open(ctx, Request{Version: version.Version, Method: "Watch"})
 	if err != nil {
 		return err
 	}
-	defer func() { _ = conn.Close() }()
-	stop := context.AfterFunc(ctx, func() { _ = conn.Close() })
-	defer stop()
-
-	if err := json.NewEncoder(conn).Encode(Request{Version: version.Version, Method: "Watch"}); err != nil {
-		return cmp.Or(ctx.Err(), fmt.Errorf("watch: %w", err))
-	}
+	defer cleanup()
 	dec := json.NewDecoder(conn)
 	for {
 		snapshot, err := receive[Snapshot](dec)
 		if err != nil {
-			return cmp.Or(ctx.Err(), fmt.Errorf("watch: %w", err))
+			return fmt.Errorf("watch: %w", transportError(ctx, err))
 		}
 		onUpdate(snapshot)
 	}

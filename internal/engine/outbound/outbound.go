@@ -199,9 +199,37 @@ func shadowTLS(n domain.Node, tag string) option.Outbound {
 	}}
 }
 
+type WireGuard struct {
+	option.AmneziaWGOptions
+	PrivateKey                  string           `json:"private_key,omitempty"`
+	PeerPublicKey               string           `json:"peer_public_key,omitempty"`
+	PreSharedKey                string           `json:"pre_shared_key,omitempty"`
+	Address                     []string         `json:"address,omitempty"`
+	Reserved                    []uint8          `json:"reserved,omitempty"`
+	MTU                         uint32           `json:"mtu,omitempty"`
+	PersistentKeepaliveInterval *option.AWGRange `json:"persistent_keepalive_interval,omitempty"`
+}
+
+func (w WireGuard) Node(n domain.Node) (domain.Node, error) {
+	raw, err := json.Marshal(w)
+	n.Protocol, n.WireGuard = domain.WG, raw
+	return n, err
+}
+
+func ProtocolName(n domain.Node) string {
+	var w option.AmneziaWGOptions
+	if n.Protocol == domain.WG && json.Unmarshal(n.WireGuard, &w) == nil && w.IsSet() {
+		return "amneziawg"
+	}
+	return string(n.Protocol)
+}
+
 func wireguard(n domain.Node, tag string) (*option.Endpoint, error) {
-	w := n.WireGuard
-	if w == nil || w.PrivateKey == "" || len(w.Address) == 0 {
+	var w WireGuard
+	if err := json.Unmarshal(n.WireGuard, &w); err != nil {
+		return nil, fmt.Errorf("wireguard: %w", err)
+	}
+	if w.PrivateKey == "" || len(w.Address) == 0 {
 		return nil, errors.New("wireguard: no key material")
 	}
 	address := make([]netip.Prefix, 0, len(w.Address))

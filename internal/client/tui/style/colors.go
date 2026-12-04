@@ -53,7 +53,7 @@ func KeyHint(key, description string) string {
 	return Bold.Render(key) + Gray.Render(" "+description)
 }
 
-func KeyHints(width int, keys ...[2]string) string {
+func (t Terminal) KeyHints(width int, keys ...[2]string) string {
 	var result string
 	for _, key := range keys {
 		label := KeyHint(key[0], key[1])
@@ -62,7 +62,7 @@ func KeyHints(width int, keys ...[2]string) string {
 			label = Clip(Bold.Render(primary), width)
 		}
 		if result != "" {
-			label = Gray.Render(" "+Sep()+" ") + label
+			label = Gray.Render(" "+t.Sep()+" ") + label
 		}
 		if length := lipgloss.Width(label); length <= width {
 			result += label
@@ -72,11 +72,11 @@ func KeyHints(width int, keys ...[2]string) string {
 	return result
 }
 
-func Segment(s string, active bool) string {
+func (t Terminal) Segment(s string, active bool) string {
 	if !active {
 		return " " + Gray.Render(s) + " "
 	}
-	if TTY {
+	if t {
 		return Cyan.Bold(true).Render("[" + s + "]")
 	}
 	return White.Background(Blue.GetForeground()).Bold(true).Render(" " + s + " ")
@@ -84,7 +84,7 @@ func Segment(s string, active bool) string {
 
 func SegmentWidth(s string) int { return lipgloss.Width(s) + 2 }
 
-func Progress(fraction float64) string {
+func (t Terminal) progress(fraction float64) string {
 	fill := Green
 	switch {
 	case fraction >= 0.9:
@@ -93,6 +93,6 @@ func Progress(fraction float64) string {
 		fill = Yellow
 	}
 	n := max(0, min(12, int(fraction*12+0.5)))
-	full, empty := pick("=", "█"), pick("-", "░")
+	full, empty := t.pick("=", "█"), t.pick("-", "░")
 	return fill.Render(strings.Repeat(full, n)) + Gray.Render(strings.Repeat(empty, 12-n))
 }

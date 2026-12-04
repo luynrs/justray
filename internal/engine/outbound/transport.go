@@ -2,6 +2,7 @@ package outbound
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/netip"
@@ -78,7 +79,7 @@ func ValidateTransportOptions(options *option.V2RayTransportOptions) error {
 	for _, raw := range []string{options.XHTTPOptions.XPaddingBytes, options.XHTTPOptions.SessionLength} {
 		for _, part := range strings.Split(raw, "-") {
 			if size, err := strconv.ParseInt(strings.TrimSpace(part), 10, 64); err == nil && size > http.DefaultMaxHeaderBytes {
-				return fmt.Errorf("xhttp: metadata exceeds size limit")
+				return errors.New("xhttp: metadata exceeds size limit")
 			}
 		}
 	}

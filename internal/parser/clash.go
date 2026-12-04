@@ -12,6 +12,7 @@ import (
 	"gopkg.in/yaml.v3"
 
 	"github.com/luynrs/justray/internal/domain"
+	"github.com/luynrs/justray/internal/engine/outbound"
 )
 
 type clashProxy struct {
@@ -280,8 +281,7 @@ func clash(p clashProxy) (domain.Node, error) {
 				addr = append(addr, addresses(a, "")...)
 			}
 		}
-		n.Protocol = domain.WG
-		n.WireGuard = &domain.WireGuard{
+		return (outbound.WireGuard{
 			AmneziaWGOptions:            amnezia,
 			PersistentKeepaliveInterval: p.PersistentKeepaliveInterval,
 			PrivateKey:                  p.PrivateKey,
@@ -290,7 +290,7 @@ func clash(p clashProxy) (domain.Node, error) {
 			Address:                     addr,
 			Reserved:                    p.Reserved,
 			MTU:                         p.MTU,
-		}
+		}).Node(n)
 
 	default:
 		return domain.Node{}, errUnsupported

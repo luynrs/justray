@@ -11,14 +11,14 @@ import (
 
 	"github.com/luynrs/justray/internal/domain"
 	"github.com/luynrs/justray/internal/engine"
+	"github.com/luynrs/justray/internal/engine/outbound"
 	"github.com/luynrs/justray/internal/ipc"
 	"github.com/luynrs/justray/internal/platform/elevate"
 )
 
 type Service struct {
-	ctx       context.Context
-	newEngine func(context.Context, string) engine.Engine
-	dir       string
+	ctx     context.Context
+	logPath string
 
 	mu     sync.RWMutex
 	eng    engine.Engine
@@ -26,11 +26,11 @@ type Service struct {
 }
 
 func New(ctx context.Context, dir string, newEngine func(context.Context, string) engine.Engine) *Service {
-	return &Service{
-		ctx:       ctx,
-		newEngine: newEngine,
-		dir:       dir,
+	if newEngine == nil {
+		newEngine = engine.New
 	}
+	path := ipc.EngineLog(dir)
+	return &Service{ctx: ctx, logPath: path, eng: newEngine(ctx, path)}
 }
 
 func (s *Service) Connect(ctx context.Context, n domain.Node, ref domain.NodeRef, settings domain.Settings, tun bool) error {
@@ -80,11 +80,7 @@ func (s *Service) SetError(err error) {
 func (s *Service) Probe(ctx context.Context, nodes []domain.Node, settings domain.Settings, onResult func(int, engine.Result)) error {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
-	instance := s.eng
-	if instance == nil {
-		instance = s.newEngine(s.ctx, ipc.EngineLog(s.dir))
-	}
-	return instance.Probe(ctx, nodes, settings, onResult)
+	return s.eng.Probe(ctx, nodes, settings, onResult)
 }
 
 func (s *Service) Shutdown() {
@@ -111,22 +107,19 @@ func (s *Service) apply(ctx context.Context, n domain.Node, ref domain.NodeRef, 
 	}
 
 	previous := s.Status()
-	eng := s.eng
 	started := previous.StartedAt
-	creating := eng == nil
+	creating := !s.eng.Running()
 
 	if creating {
-		if err := ipc.ClearLog(ipc.EngineLog(s.dir)); err != nil {
+		if err := ipc.ClearLog(s.logPath); err != nil {
 			log.Warn("cannot clear engine log: ", err)
 		}
-		eng = s.newEngine(s.ctx, ipc.EngineLog(s.dir))
 	}
-	if err := eng.Apply(ctx, engine.Spec{Node: n, Settings: settings, Tun: tun}); err != nil {
+	if err := s.eng.Apply(ctx, engine.Spec{Node: n, Settings: settings, Tun: tun}); err != nil {
 		if creating {
-			err = errors.Join(err, eng.Stop())
+			err = errors.Join(err, s.eng.Stop())
 		}
-		if !eng.Running() {
-			s.eng = nil
+		if !s.eng.Running() {
 			s.status.Store(nil)
 		}
 		if tun && elevate.Needed(err) {
@@ -138,10 +131,9 @@ func (s *Service) apply(ctx context.Context, n domain.Node, ref domain.NodeRef, 
 	if resetStarted || started.IsZero() {
 		started = time.Now()
 	}
-	s.eng = eng
 	s.status.Store(&ipc.Status{Connected: true, NodeRef: ref, NodeName: n.Name, StartedAt: started, Tun: tun, Port: settings.Port})
 	if previous.NodeRef != ref || resetStarted {
-		log.Info("connected to ", n.Name, " (", n.ProtocolName(), ", ", domain.ServerAddress(n.Server, n.Port), ")")
+		log.Info("connected to ", n.Name, " (", outbound.ProtocolName(n), ", ", domain.ServerAddress(n.Server, n.Port), ")")
 	}
 	return nil
 }
@@ -149,11 +141,6 @@ func (s *Service) apply(ctx context.Context, n domain.Node, ref domain.NodeRef, 
 func (s *Service) stop() error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	eng := s.eng
-	s.eng = nil
 	s.status.Store(nil)
-	if eng != nil {
-		return eng.Stop()
-	}
-	return nil
+	return s.eng.Stop()
 }

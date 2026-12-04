@@ -19,7 +19,7 @@ var stopCmd = &cobra.Command{
 	Args:    cobra.NoArgs,
 }
 
-func stop(cmd *cobra.Command, args []string) error {
+func (a *app) stop(cmd *cobra.Command, args []string) error {
 	dir, err := ipc.Dir()
 	if err != nil {
 		return err
@@ -38,11 +38,11 @@ func stop(cmd *cobra.Command, args []string) error {
 			if err := waitStopped(ctx, socket, ipc.Stop); err != nil {
 				return err
 			}
-			done("Daemon is not running")
+			a.done("Daemon is not running")
 			return ipc.ErrNoDaemon
 		}
 	}
-	stop := spin("Stopping daemon")
+	stop := a.spin("Stopping daemon")
 	shutdownErr := client.Shutdown(ctx)
 	err = waitStopped(ctx, socket, ipc.Stop)
 	stop()
@@ -52,7 +52,7 @@ func stop(cmd *cobra.Command, args []string) error {
 		}
 		return errors.Join(shutdownErr, err)
 	}
-	done("Daemon stopped")
+	a.done("Daemon stopped")
 	return nil
 }
 

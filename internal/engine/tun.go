@@ -38,8 +38,10 @@ func (inbound *managedTun) initialize(ctx context.Context) error {
 	defer inbound.access.Unlock()
 
 	if managed, loaded := service.FromContext[adapter.OutboundManager](ctx).Outbound("proxy"); loaded {
-		ctx = service.ExtendContext(ctx)
-		service.MustRegister[adapter.EndpointManager](ctx, managed.(*proxyOutbound).current.Load().endpoints)
+		if runtime := managed.(*proxyOutbound).current.Load(); runtime != nil {
+			ctx = service.ExtendContext(ctx)
+			service.MustRegister[adapter.EndpointManager](ctx, runtime.endpoints)
+		}
 	}
 	scope := adapter.NewScope(ctx, inbound.logger)
 	component, err := tun.NewInbound(scope.Context(), inbound.router, inbound.logger, inbound.tag, inbound.options)

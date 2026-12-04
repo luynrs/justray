@@ -26,11 +26,12 @@ import (
 )
 
 type box struct {
-	lifetime context.Context
-	runtime  context.Context
-	cancel   context.CancelFunc
-	settings domain.Settings
-	logPath  string
+	lifetime   context.Context
+	runtime    context.Context
+	cancel     context.CancelFunc
+	settings   domain.Settings
+	logPath    string
+	probeSlots chan struct{}
 
 	inst        *sbox.Box
 	tun         bool
@@ -39,7 +40,7 @@ type box struct {
 }
 
 func New(ctx context.Context, logPath string) Engine {
-	return &box{lifetime: ctx, logPath: logPath}
+	return &box{lifetime: ctx, logPath: logPath, probeSlots: make(chan struct{}, 8)}
 }
 
 func (e *box) Apply(ctx context.Context, spec Spec) error {

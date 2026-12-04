@@ -1,10 +1,10 @@
 package parser
 
 import (
+	"encoding/json"
 	"errors"
 	"fmt"
 	"math"
-	"net/netip"
 	"strconv"
 	"strings"
 	"unicode/utf8"
@@ -35,8 +35,11 @@ func validate(node domain.Node) error {
 		return fmt.Errorf("%s: bandwidth out of range", node.Protocol)
 	}
 	if node.Protocol == domain.WG {
-		wireguard := node.WireGuard
-		if wireguard == nil || wireguard.PrivateKey == "" || wireguard.PeerPublicKey == "" || len(wireguard.Address) == 0 {
+		var wireguard outbound.WireGuard
+		if err := json.Unmarshal(node.WireGuard, &wireguard); err != nil {
+			return err
+		}
+		if wireguard.PrivateKey == "" || wireguard.PeerPublicKey == "" || len(wireguard.Address) == 0 {
 			return errors.New("wireguard: missing keys or address")
 		}
 		if len(wireguard.Reserved) != 0 && len(wireguard.Reserved) != 3 {
@@ -48,16 +51,6 @@ func validate(node domain.Node) error {
 		for _, packet := range []string{wireguard.I1, wireguard.I2, wireguard.I3, wireguard.I4, wireguard.I5} {
 			if err := validatePacket(packet); err != nil {
 				return err
-			}
-		}
-		if wireguard.PersistentKeepaliveInterval != nil {
-			if _, err := wireguard.PersistentKeepaliveInterval.Spec(); err != nil {
-				return fmt.Errorf("wireguard: invalid keepalive: %w", err)
-			}
-		}
-		for _, address := range wireguard.Address {
-			if _, err := netip.ParsePrefix(address); err != nil {
-				return fmt.Errorf("wireguard: invalid address: %w", err)
 			}
 		}
 	}

@@ -24,9 +24,9 @@ func (m *Model) openHelp(msg tea.Msg) bool {
 	return false
 }
 
-func shortcuts(width int) string {
+func (m *Model) shortcuts(width int) string {
 	keys := [][2]string{
-		{style.Move(), "Move"}, {style.Fold(), "Fold"}, {style.Enter(), "Toggle"}, {"m", "Proxy / TUN"},
+		{m.terminal.Move(), "Move"}, {m.terminal.Fold(), "Fold"}, {m.terminal.Enter(), "Toggle"}, {"m", "Proxy / TUN"},
 		{"a/d", "Add / Delete"}, {"t/T", "Ping one/all"}, {"r/R", "Refresh one/all"},
 		{"o", "Settings"}, {"/", "Filter"}, {"q", "Quit"},
 	}

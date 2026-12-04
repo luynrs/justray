@@ -6,6 +6,7 @@ import (
 	"github.com/luynrs/justray/internal/daemon/store"
 	"github.com/luynrs/justray/internal/domain"
 	"github.com/luynrs/justray/internal/engine"
+	"github.com/luynrs/justray/internal/engine/outbound"
 	"github.com/luynrs/justray/internal/ipc"
 )
 
@@ -101,7 +102,7 @@ func (c *Core) nodes(subs []store.Subscription, count int) []ipc.Node {
 			item := ipc.Node{
 				NodeID:         node.ID,
 				Name:           node.Name,
-				Protocol:       node.ProtocolName(),
+				Protocol:       outbound.ProtocolName(node),
 				Transport:      node.Transport.Network,
 				Server:         node.Server,
 				Port:           node.Port,

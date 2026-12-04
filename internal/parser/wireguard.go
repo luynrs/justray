@@ -12,6 +12,7 @@ import (
 	"github.com/sagernet/sing-box/option"
 
 	"github.com/luynrs/justray/internal/domain"
+	"github.com/luynrs/justray/internal/engine/outbound"
 )
 
 // wireguard://private-key@host:port?publickey=...&address=10.0.0.2/32#remark
@@ -69,27 +70,19 @@ func wireguard(uri string) (domain.Node, error) {
 	if err != nil {
 		return domain.Node{}, err
 	}
-	var keepalive *option.AWGRange
-	if value := option.AWGRange(query(raw, q, "persistent_keepalive_interval", "persistent-keepalive", "keepalive")); value != "" {
-		keepalive = &value
+	w := outbound.WireGuard{
+		AmneziaWGOptions: amnezia,
+		PrivateKey:       privateKey,
+		PeerPublicKey:    peerKey,
+		PreSharedKey:     query(raw, q, "presharedkey", "preshared_key", "pre-shared-key", "psk"),
+		Address:          address,
+		Reserved:         reserved,
+		MTU:              uint32(mtu),
 	}
-
-	return domain.Node{
-		Name:     cmp.Or(u.Fragment, host),
-		Protocol: domain.WG,
-		Server:   host,
-		Port:     port,
-		WireGuard: &domain.WireGuard{
-			AmneziaWGOptions:            amnezia,
-			PersistentKeepaliveInterval: keepalive,
-			PrivateKey:                  privateKey,
-			PeerPublicKey:               peerKey,
-			PreSharedKey:                query(raw, q, "presharedkey", "preshared_key", "pre-shared-key", "psk"),
-			Address:                     address,
-			Reserved:                    reserved,
-			MTU:                         uint32(mtu),
-		},
-	}, nil
+	if value := option.AWGRange(query(raw, q, "persistent_keepalive_interval", "persistent-keepalive", "keepalive")); value != "" {
+		w.PersistentKeepaliveInterval = &value
+	}
+	return w.Node(domain.Node{Name: cmp.Or(u.Fragment, host), Server: host, Port: port})
 }
 
 func query(raw, q url.Values, keys ...string) string {

@@ -29,7 +29,7 @@ func (m *Model) layout() (bounds, body image.Rectangle) {
 		width = max(m.w, 1)
 	}
 	if m.activeModal == modalHelp {
-		height = min(max(m.h-2, 1), lipgloss.Height(shortcuts(max(width-6, 1)))+4)
+		height = min(max(m.h-2, 1), lipgloss.Height(m.shortcuts(max(width-6, 1)))+4)
 	}
 	left, top := max((m.w-width)/2, 0), max((m.h-height)/2, 0)
 	bounds = image.Rect(left, top, left+width, top+height)
@@ -53,7 +53,7 @@ func (m *Model) resizeModal() {
 	case modalHelp:
 		m.help.SetWidth(body.Dx())
 		m.help.SetHeight(body.Dy())
-		m.help.SetContent(shortcuts(body.Dx()))
+		m.help.SetContent(m.shortcuts(body.Dx()))
 	}
 }
 
@@ -153,7 +153,7 @@ func (m *Model) modal(background string) string {
 		const question = "Do you really want to delete "
 		warning := ansi.Hardwrap("This action can't be undone.", body.Dx(), true)
 		questionLines := max(body.Dy()-lipgloss.Height(warning), 1)
-		name = ansi.Truncate(style.Sanitize(name, m.emoji()), max(body.Dx()*questionLines-len(question)-1, 0), "...")
+		name = ansi.Truncate(m.terminal.Sanitize(name, m.emoji()), max(body.Dx()*questionLines-len(question)-1, 0), "...")
 		content = ansi.Hardwrap(question+style.Bold.Render(name)+"?", body.Dx(), true) + "\n" + warning
 	}
 	width, height := bounds.Dx(), bounds.Dy()
@@ -162,7 +162,7 @@ func (m *Model) modal(background string) string {
 	}
 	content = style.Fit(style.Clip(content, body.Dx()), body.Dy())
 	border := lipgloss.RoundedBorder()
-	if style.TTY {
+	if m.terminal {
 		border = lipgloss.ASCIIBorder()
 	}
 	window := lipgloss.NewStyle().Border(border).BorderForeground(style.Blue.GetForeground()).
@@ -174,7 +174,7 @@ func (m *Model) modal(background string) string {
 	frame[0] = style.Blue.Render(border.TopLeft+strings.Repeat(border.Top, titlePadding)+" ") + style.Bold.Render(title) +
 		style.Blue.Render(" "+strings.Repeat(border.Top, width-4-titlePadding-lipgloss.Width(title))+border.TopRight)
 	if m.activeModal == modalAdd || m.activeModal == modalDelete {
-		hint := style.KeyHint(style.Enter(), "submit")
+		hint := style.KeyHint(m.terminal.Enter(), "submit")
 		hintWidth := lipgloss.Width(hint)
 		if width >= hintWidth+6 {
 			frame[height-1] = style.Blue.Render(border.BottomLeft+strings.Repeat(border.Bottom, width-hintWidth-6)+" ") +

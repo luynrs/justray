@@ -45,9 +45,8 @@ func TestRestoreFallback(t *testing.T) {
 }
 
 func TestStatusOperations(t *testing.T) {
-	fake := &fakeEngine{}
-	service := testService(t, nil)
-	service.newEngine = func(context.Context, string) engine.Engine { return fake }
+	fake := &fakeEngine{stopped: true}
+	service := testService(t, fake)
 	settings, _ := (domain.Settings{}).Normalize()
 	reference := domain.NodeRef{NodeID: "node"}
 

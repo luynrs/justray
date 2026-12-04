@@ -28,8 +28,9 @@ import (
 
 // per-run CLI state
 type app struct {
-	client *ipc.Client
-	emoji  bool
+	client   *ipc.Client
+	emoji    bool
+	terminal style.Terminal
 }
 
 const cmdGroup = "commands"
@@ -80,8 +81,7 @@ func init() {
 }
 
 func Execute() int {
-	style.TTY = style.DetectTTY("")
-	a := &app{}
+	a := &app{terminal: style.DetectTTY("")}
 
 	ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer cancel()
@@ -113,7 +113,7 @@ func Execute() int {
 	}
 	upCmd.RunE = a.up
 	downCmd.RunE = a.down
-	stopCmd.RunE = stop
+	stopCmd.RunE = a.stop
 	probeCmd.RunE = a.probe
 	statusCmd.RunE = a.status
 	subAddCmd.RunE = a.add
@@ -328,7 +328,7 @@ func (a *app) daemon() *ipc.Client {
 
 var errNotFound = errors.New("not found")
 
-func match[T any](key, noun string, items []T, idName func(T) (id, name string), regex ...bool) (T, error) {
+func match[T any](terminal style.Terminal, key, noun string, items []T, idName func(T) (id, name string), regex ...bool) (T, error) {
 	var zero T
 	var re *regexp.Regexp
 	if len(regex) > 0 && regex[0] {
@@ -347,7 +347,7 @@ func match[T any](key, noun string, items []T, idName func(T) (id, name string),
 	var names []string
 	for _, it := range items {
 		id, name := idName(it)
-		clean := style.Sanitize(name, true)
+		clean := terminal.Sanitize(name, true)
 		var matched bool
 		if re != nil {
 			matched = re.MatchString(clean)

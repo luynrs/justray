@@ -30,7 +30,7 @@ func TestMatch(t *testing.T) {
 		{"grpc", "Frankfurt am Main gRPC"},
 		{"Frankfurt am Main", "Frankfurt am Main"},
 	} {
-		got, err := match(tc.key, "node", items, idName)
+		got, err := match(false, tc.key, "node", items, idName)
 		if err != nil {
 			t.Errorf("match(%q): %v", tc.key, err)
 		} else if got.name != tc.want {
@@ -39,14 +39,14 @@ func TestMatch(t *testing.T) {
 	}
 
 	dupes := []item{{"4ddbbffc", "Renew your plan"}, {"4ddbbffc", "t.me/bot"}}
-	if got, err := match("4ddbbffc", "node", dupes, idName); err != nil || got.name != "Renew your plan" {
+	if got, err := match(false, "4ddbbffc", "node", dupes, idName); err != nil || got.name != "Renew your plan" {
 		t.Errorf("shared id: got %q, %v; want the first hit, nil", got.name, err)
 	}
 
-	if _, err := match("zzz", "node", items, idName); !errors.Is(err, errNotFound) {
+	if _, err := match(false, "zzz", "node", items, idName); !errors.Is(err, errNotFound) {
 		t.Errorf("match(zzz): want notFoundError, got %v", err)
 	}
-	if _, err := match("frankfurt", "node", items, idName); errors.Is(err, errNotFound) {
+	if _, err := match(false, "frankfurt", "node", items, idName); errors.Is(err, errNotFound) {
 		t.Errorf("match(frankfurt): want ambiguity error, got %v", err)
 	}
 }
@@ -80,12 +80,12 @@ func TestMatchRegex(t *testing.T) {
 	items := []ipc.Node{{NodeID: "1", Name: "🇩🇪 Castor  "}, {NodeID: "2", Name: "🇩🇪 Frankfurt"}, {NodeID: "3", Name: "🇬🇧 London"}}
 	idName := func(n ipc.Node) (string, string) { return n.NodeID, n.Name }
 	for pattern, want := range map[string]string{`^🇬🇧`: "3", `castor$`: "1", `Castor$`: "1"} {
-		if got, err := match(pattern, "node", items, idName, true); err != nil || got.NodeID != want {
+		if got, err := match(false, pattern, "node", items, idName, true); err != nil || got.NodeID != want {
 			t.Errorf("match(%q, regex) = %q, %v; want %q", pattern, got.NodeID, err, want)
 		}
 	}
 	for _, pattern := range []string{`LONDON`, `zzz`, `^🇩🇪`, `[`} {
-		if _, err := match(pattern, "node", items, idName, true); err == nil {
+		if _, err := match(false, pattern, "node", items, idName, true); err == nil {
 			t.Errorf("match(%q, regex): want error", pattern)
 		}
 	}

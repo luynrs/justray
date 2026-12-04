@@ -13,34 +13,34 @@ import (
 func (d Data) Render(r Row, selected bool, width int) string {
 	bar := "  "
 	if selected {
-		bar = style.Cyan.Render(style.Bar())
+		bar = style.Cyan.Render(d.Terminal.Bar())
 	}
 
 	switch r.Kind {
 	case Gap:
 		return ""
 	case Meta:
-		return bar + style.Flush("  "+style.Usage(r.Sub.Traffic), meta(*r.Sub, d.Spinner), width-2)
+		return bar + style.Flush("  "+d.Terminal.Usage(r.Sub.Traffic), d.meta(*r.Sub), width-2)
 	case Header:
-		return bar + header(*r.Sub, slices.Contains(d.Collapsed, r.Sub.SubscriptionID), selected, d.Emoji)
+		return bar + d.header(*r.Sub, slices.Contains(d.Collapsed, r.Sub.SubscriptionID), selected)
 	}
 	return bar + style.Flush(d.node(*r.Node, selected), d.info(*r.Node), width-2)
 }
 
-func header(s ipc.Subscription, collapsed, selected, emoji bool) string {
-	arrow := style.Arrow(collapsed)
-	clean := style.Sanitize(s.Name, emoji)
+func (d Data) header(s ipc.Subscription, collapsed, selected bool) string {
+	arrow := d.Terminal.Arrow(collapsed)
+	clean := d.Terminal.Sanitize(s.Name, d.Emoji)
 	if selected {
 		return style.Cyan.Bold(true).Render(arrow + " " + clean)
 	}
 	return arrow + " " + style.Bold.Render(clean)
 }
 
-func meta(s ipc.Subscription, spinner string) string {
+func (d Data) meta(s ipc.Subscription) string {
 	age := "never updated"
 	switch {
 	case s.Refreshing:
-		age = "updated " + spinner + " ago"
+		age = "updated " + d.Spinner + " ago"
 	case !s.UpdatedAt.IsZero():
 		age = "updated " + style.Since(s.UpdatedAt)
 	}
@@ -48,11 +48,11 @@ func meta(s ipc.Subscription, spinner string) string {
 	if s.NodeCount == 1 {
 		plural = ""
 	}
-	return style.Gray.Render(fmt.Sprintf("%d node%s %s %s", s.NodeCount, plural, style.Sep(), age))
+	return style.Gray.Render(fmt.Sprintf("%d node%s %s %s", s.NodeCount, plural, d.Terminal.Sep(), age))
 }
 
 func (d Data) node(n ipc.Node, selected bool) string {
-	name := style.Sanitize(n.Name, d.Emoji)
+	name := d.Terminal.Sanitize(n.Name, d.Emoji)
 	if selected {
 		name = style.Cyan.Render(name)
 	}
@@ -71,18 +71,18 @@ func (d Data) node(n ipc.Node, selected bool) string {
 func (d Data) info(node ipc.Node) string {
 	var parts []string
 	if d.Details.Address == "on" && node.Server != "" {
-		parts = append(parts, domain.ServerAddress(style.Sanitize(node.Server, true), node.Port))
+		parts = append(parts, domain.ServerAddress(d.Terminal.Sanitize(node.Server, true), node.Port))
 	}
 	if d.Details.Transport == "on" && node.Transport != "" {
-		parts = append(parts, style.Sanitize(node.Transport, true))
+		parts = append(parts, d.Terminal.Sanitize(node.Transport, true))
 	}
 	if d.Details.Protocol == "on" && node.Protocol != "" {
-		parts = append(parts, style.Sanitize(node.Protocol, true))
+		parts = append(parts, d.Terminal.Sanitize(node.Protocol, true))
 	}
 	if len(parts) == 0 {
 		return ""
 	}
-	return style.Gray.Render(strings.Join(parts, " "+style.Sep()+" "))
+	return style.Gray.Render(strings.Join(parts, " "+d.Terminal.Sep()+" "))
 }
 
 func (d Data) dot(n ipc.Node, active bool) string {
@@ -90,11 +90,11 @@ func (d Data) dot(n ipc.Node, active bool) string {
 	case n.Probing:
 		return style.Yellow.Render(d.Spinner)
 	case active:
-		return style.Green.Render(style.Dot(true))
+		return style.Green.Render(d.Terminal.Dot(true))
 	case !n.Probed:
-		return style.Gray.Render(style.Dot(false))
+		return style.Gray.Render(d.Terminal.Dot(false))
 	case n.Alive:
-		return style.Green.Render(style.Dot(false))
+		return style.Green.Render(d.Terminal.Dot(false))
 	}
-	return style.Red.Render(style.Dot(false))
+	return style.Red.Render(d.Terminal.Dot(false))
 }

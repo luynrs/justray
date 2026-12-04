@@ -176,7 +176,7 @@ func (s *Model) Result() (domain.Settings, domain.Settings, error) {
 	return next, s.orig, err
 }
 
-func (s *Model) Current() domain.Settings { return s.cur }
+func (s *Model) Terminal() style.Terminal { return style.DetectTTY(s.cur.ForceTTY) }
 
 func (s *Model) Changed() bool { return !s.cur.Equal(s.orig) }
 

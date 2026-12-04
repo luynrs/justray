@@ -40,14 +40,14 @@ func (a *app) probe(cmd *cobra.Command, args []string) error {
 		spinnerText = "Probing nodes"
 	} else {
 		key := args[0]
-		sub, subErr := match(key, "subscription", snapshot.Subscriptions, func(s ipc.Subscription) (string, string) { return s.SubscriptionID, s.Name }, asRegex)
+		sub, subErr := match(a.terminal, key, "subscription", snapshot.Subscriptions, func(s ipc.Subscription) (string, string) { return s.SubscriptionID, s.Name }, asRegex)
 		if subErr == nil {
 			subID = sub.SubscriptionID
 			spinnerText = "Probing " + a.clean(sub.Name)
 		} else if !errors.Is(subErr, errNotFound) {
 			return subErr
 		} else {
-			node, nodeErr := match(key, "node", snapshot.Nodes, func(n ipc.Node) (string, string) { return n.NodeID, n.Name }, asRegex)
+			node, nodeErr := match(a.terminal, key, "node", snapshot.Nodes, func(n ipc.Node) (string, string) { return n.NodeID, n.Name }, asRegex)
 			if nodeErr == nil {
 				subID = node.SubscriptionID
 				nodeID = node.NodeID
@@ -60,7 +60,7 @@ func (a *app) probe(cmd *cobra.Command, args []string) error {
 		}
 	}
 
-	stop := spin(spinnerText)
+	stop := a.spin(spinnerText)
 	probeErr := a.client.Probe(cmd.Context(), subID, nodeID)
 	stop()
 	if errors.Is(probeErr, context.Canceled) {
@@ -81,7 +81,7 @@ func (a *app) probe(cmd *cobra.Command, args []string) error {
 			return fmt.Errorf("node not found: %s", nodeID)
 		}
 		if probeErr == nil {
-			done("Probed " + a.clean(n.Name))
+			a.done("Probed " + a.clean(n.Name))
 		}
 		lat := style.Gray.Render("not tested")
 		if n.Probed && !n.Alive {
@@ -107,7 +107,7 @@ func (a *app) probe(cmd *cobra.Command, args []string) error {
 			name = a.clean(subs[0].Name)
 		}
 		if probeErr == nil {
-			done("Probed " + name)
+			a.done("Probed " + name)
 		}
 	} else {
 		noun := "nodes"
@@ -115,7 +115,7 @@ func (a *app) probe(cmd *cobra.Command, args []string) error {
 			noun = "node"
 		}
 		if probeErr == nil {
-			done(fmt.Sprintf("Probed %d %s", len(nodes), noun))
+			a.done(fmt.Sprintf("Probed %d %s", len(nodes), noun))
 		}
 	}
 	a.tree(subs, nodes)

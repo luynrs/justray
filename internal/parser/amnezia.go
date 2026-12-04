@@ -15,6 +15,7 @@ import (
 	"github.com/sagernet/sing-box/option"
 
 	"github.com/luynrs/justray/internal/domain"
+	"github.com/luynrs/justray/internal/engine/outbound"
 )
 
 func amnezia(uri string) (domain.Node, error) {
@@ -130,27 +131,23 @@ func amnezia(uri string) (domain.Node, error) {
 	if err != nil {
 		return domain.Node{}, errors.New("amnezia: invalid mtu")
 	}
-	node := domain.Node{
-		Protocol: domain.WG,
-		Server:   strings.Trim(cmp.Or(client.HostName, profile.HostName), "[]"),
-		Port:     int(selected.Port),
-		WireGuard: &domain.WireGuard{
-			AmneziaWGOptions: amnezia,
-			PrivateKey:       client.PrivateKey,
-			PeerPublicKey:    client.PublicKey,
-			PreSharedKey:     client.PreSharedKey,
-			Address:          addresses(client.Address, ""),
-			MTU:              uint32(mtu),
-		},
+	w := outbound.WireGuard{
+		AmneziaWGOptions: amnezia,
+		PrivateKey:       client.PrivateKey,
+		PeerPublicKey:    client.PublicKey,
+		PreSharedKey:     client.PreSharedKey,
+		Address:          addresses(client.Address, ""),
+		MTU:              uint32(mtu),
 	}
+	node := domain.Node{Server: strings.Trim(cmp.Or(client.HostName, profile.HostName), "[]"), Port: int(selected.Port)}
 	node.Name = cmp.Or(profile.Description, node.Server)
 	if client.Port != nil {
 		node.Port = int(*client.Port)
 	}
 	if keepalive := option.AWGRange(client.Keepalive); keepalive != "" {
-		node.WireGuard.PersistentKeepaliveInterval = &keepalive
+		w.PersistentKeepaliveInterval = &keepalive
 	}
-	return node, nil
+	return w.Node(node)
 }
 
 var amneziaFields = map[string]string{

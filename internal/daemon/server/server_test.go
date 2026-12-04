@@ -453,7 +453,7 @@ func TestSubscriptionRefresh(t *testing.T) {
 		{
 			name:    "sing-box endpoint document",
 			content: `{"endpoints":[{"type":"wireguard","tag":"endpoint","private_key":"private","address":["10.0.0.2/32"],"peers":[{"address":"endpoint.example","port":51820,"public_key":"public"}]}]}`,
-			nodes:   []domain.Node{{Name: "endpoint", Protocol: domain.WG, Server: "endpoint.example", Port: 51820, WireGuard: &domain.WireGuard{PrivateKey: "private", PeerPublicKey: "public", Address: []string{"10.0.0.2/32"}}}},
+			nodes:   []domain.Node{{Name: "endpoint", Protocol: domain.WG, Server: "endpoint.example", Port: 51820, WireGuard: []byte(`{"private_key":"private","peer_public_key":"public","address":["10.0.0.2/32"]}`)}},
 		},
 		{
 			name: "clash reserved representations",
@@ -461,8 +461,8 @@ func TestSubscriptionRefresh(t *testing.T) {
 				"  - {name: list, type: wireguard, server: example.com, port: 51820, private-key: private, public-key: public, ip: 10.0.0.2, reserved: [0, 128, 255]}\n" +
 				"  - {name: base64, type: wireguard, server: example.com, port: 51820, private-key: private, public-key: public, ip: 10.0.0.2, reserved: AID/}\n",
 			nodes: []domain.Node{
-				{Name: "list", Protocol: domain.WG, Server: "example.com", Port: 51820, WireGuard: &domain.WireGuard{PrivateKey: "private", PeerPublicKey: "public", Address: []string{"10.0.0.2/32"}, Reserved: []uint8{0, 128, 255}}},
-				{Name: "base64", Protocol: domain.WG, Server: "example.com", Port: 51820, WireGuard: &domain.WireGuard{PrivateKey: "private", PeerPublicKey: "public", Address: []string{"10.0.0.2/32"}, Reserved: []uint8{0, 128, 255}}},
+				{Name: "list", Protocol: domain.WG, Server: "example.com", Port: 51820, WireGuard: []byte(`{"private_key":"private","peer_public_key":"public","address":["10.0.0.2/32"],"reserved":"AID/"}`)},
+				{Name: "base64", Protocol: domain.WG, Server: "example.com", Port: 51820, WireGuard: []byte(`{"private_key":"private","peer_public_key":"public","address":["10.0.0.2/32"],"reserved":"AID/"}`)},
 			},
 		},
 		{
@@ -487,7 +487,11 @@ func TestSubscriptionRefresh(t *testing.T) {
 			for i, expected := range fixture.nodes {
 				node := nodes[i]
 				foreignChanged := len(node.Native) == 0 && (node.Auth != expected.Auth || !reflect.DeepEqual(node.ShadowTLS, expected.ShadowTLS))
-				if node.Name != expected.Name || node.Protocol != expected.Protocol || node.Server != expected.Server || node.Port != expected.Port || foreignChanged || !reflect.DeepEqual(node.WireGuard, expected.WireGuard) {
+				var wg bytes.Buffer
+				if len(node.WireGuard) > 0 {
+					requireNoError(t, json.Compact(&wg, node.WireGuard))
+				}
+				if node.Name != expected.Name || node.Protocol != expected.Protocol || node.Server != expected.Server || node.Port != expected.Port || foreignChanged || !bytes.Equal(wg.Bytes(), expected.WireGuard) {
 					t.Fatalf("node %d: got %+v, want %+v", i, node, expected)
 				}
 			}
@@ -674,6 +678,7 @@ func TestSwitch(t *testing.T) {
 	}
 	socket := filepath.Join(dir, "daemon.sock")
 	client := ipc.New(socket)
+	client.QuickTimeout = 5 * time.Second
 	a := domain.NodeRef{SubscriptionID: "sub", NodeID: "a"}
 	b := domain.NodeRef{SubscriptionID: "sub", NodeID: "b"}
 	tun := true
@@ -698,6 +703,7 @@ func TestSwitch(t *testing.T) {
 		server := New(t.Context(), app)
 		done := make(chan error, 1)
 		go func() { done <- server.Serve(listener); close(done) }()
+		<-server.started
 		stop := func() {
 			server.Shutdown()
 			if err, ok := <-done; ok && err != nil {

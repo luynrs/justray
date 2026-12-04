@@ -67,7 +67,7 @@ func TestNodeSwitch(t *testing.T) {
 	}
 	first, second := nodes[0], nodes[1]
 	first.ID, second.ID = "first", "second"
-	box := &box{lifetime: t.Context()}
+	box := New(t.Context(), "").(*box)
 	defer func() { _ = box.Stop() }()
 	if err := box.Apply(t.Context(), Spec{Node: first, Settings: settings}); err != nil {
 		t.Fatal(err)
@@ -214,11 +214,11 @@ func TestProbeEngine(t *testing.T) {
 		{ID: "invalid", Protocol: domain.VLESS, Server: "127.0.0.1", Port: 9994, Auth: domain.Auth{UUID: "11111111-1111-1111-1111-111111111111"}, Reality: &domain.Reality{PublicKey: "invalid-key"}},
 		{
 			ID: "wireguard", Protocol: domain.WG, Server: "127.0.0.1", Port: 51820,
-			WireGuard: &domain.WireGuard{
-				PrivateKey:    "aGVsbG93b3JsZGhlbGxvd29ybGRoZWxsb3dvcmxkMTI=",
-				PeerPublicKey: "aGVsbG93b3JsZGhlbGxvd29ybGRoZWxsb3dvcmxkMTI=",
-				Address:       []string{"10.0.0.2/32"},
-			},
+			WireGuard: []byte(`{
+				"private_key":"aGVsbG93b3JsZGhlbGxvd29ybGRoZWxsb3dvcmxkMTI=",
+				"peer_public_key":"aGVsbG93b3JsZGhlbGxvd29ybGRoZWxsb3dvcmxkMTI=",
+				"address":["10.0.0.2/32"]
+			}`),
 		},
 	}
 	results := make(map[string]Result)

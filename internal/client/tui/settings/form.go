@@ -16,6 +16,7 @@ type fieldLayout struct {
 }
 
 func (s *Model) View() string {
+	terminal := s.Terminal()
 	extra := s.extra()
 	lines := make([]string, min(s.height, s.total(extra)-s.scroll))
 	first := sort.Search(len(s.rows), func(i int) bool { return s.bounds(i, extra).end > s.scroll })
@@ -24,7 +25,7 @@ func (s *Model) View() string {
 		if bounds.start >= s.scroll+s.height {
 			break
 		}
-		for j, line := range s.block(s.rows[i], i == s.cursor) {
+		for j, line := range s.block(s.rows[i], i == s.cursor, terminal) {
 			position := bounds.start + j - s.scroll
 			if position < 0 || position >= len(lines) {
 				continue
@@ -94,9 +95,10 @@ func (s *Model) shownTabs() (int, []tab) {
 
 func (s *Model) TabBar() string {
 	first, visible := s.shownTabs()
+	terminal := s.Terminal()
 	var b strings.Builder
 	for i, t := range visible {
-		b.WriteString(style.Segment(" "+t.name+" ", first+i == s.tab))
+		b.WriteString(terminal.Segment(" "+t.name+" ", first+i == s.tab))
 	}
 	return b.String()
 }
@@ -114,10 +116,10 @@ func (s *Model) tabAt(x int) (int, bool) {
 	return 0, false
 }
 
-func (s *Model) block(f field, selected bool) []string {
+func (s *Model) block(f field, selected bool, terminal style.Terminal) []string {
 	bar := "  "
 	if selected {
-		bar = style.Cyan.Render(style.Bar())
+		bar = style.Cyan.Render(terminal.Bar())
 	}
 
 	switch {
@@ -130,8 +132,8 @@ func (s *Model) block(f field, selected bool) []string {
 	case f.list != nil:
 		prefix, body := "+ ", f.name
 		if f.removable() {
-			prefix = style.Sep() + " "
-			body = style.Sanitize(f.value(&s.cur), true)
+			prefix = terminal.Sep() + " "
+			body = terminal.Sanitize(f.value(&s.cur), true)
 		}
 
 		if selected && s.input.Focused() {
@@ -141,10 +143,10 @@ func (s *Model) block(f field, selected bool) []string {
 		}
 		return []string{bar + style.Gray.Render(prefix) + body}
 	}
-	return append([]string{bar + f.name}, s.value(f, selected, bar)...)
+	return append([]string{bar + f.name}, s.value(f, selected, bar, terminal)...)
 }
 
-func (s *Model) value(f field, selected bool, bar string) (lines []string) {
+func (s *Model) value(f field, selected bool, bar string, terminal style.Terminal) (lines []string) {
 	if selected && s.input.Focused() {
 		return []string{bar + s.input.View()}
 	}
@@ -169,7 +171,7 @@ func (s *Model) value(f field, selected bool, bar string) (lines []string) {
 			} else {
 				name = style.Gray.Render(name)
 			}
-			lines = append(lines, bar+markerStyle.Render(style.Dot(checked))+" "+name)
+			lines = append(lines, bar+markerStyle.Render(terminal.Dot(checked))+" "+name)
 		}
 		return lines
 	}

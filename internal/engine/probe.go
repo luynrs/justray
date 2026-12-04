@@ -22,8 +22,6 @@ import (
 	"github.com/luynrs/justray/internal/engine/outbound"
 )
 
-var probeSlots = make(chan struct{}, 8)
-
 func (e *box) Probe(ctx context.Context, nodes []domain.Node, settings domain.Settings, onResult func(int, Result)) error {
 	if err := ctx.Err(); err != nil {
 		return err
@@ -39,8 +37,10 @@ func (e *box) Probe(ctx context.Context, nodes []domain.Node, settings domain.Se
 	activeKey := ""
 	if e.inst != nil && e.node.Protocol == domain.WG {
 		managed, _ := e.inst.Outbound().Outbound("proxy")
-		current = managed.(*proxyOutbound).current.Load()
-		activeKey = outbound.ConfigKey(e.node)
+		if runtime := managed.(*proxyOutbound).current.Load(); runtime != nil {
+			current = runtime
+			activeKey = outbound.ConfigKey(e.node)
+		}
 	}
 	groups := make(map[string][]int)
 	for i, node := range nodes {
@@ -89,7 +89,7 @@ func (e *box) Probe(ctx context.Context, nodes []domain.Node, settings domain.Se
 			workers.Go(func() {
 				for target := range jobs {
 					select {
-					case probeSlots <- struct{}{}:
+					case e.probeSlots <- struct{}{}:
 					case <-runtimeCtx.Done():
 						return
 					}
@@ -99,7 +99,7 @@ func (e *box) Probe(ctx context.Context, nodes []domain.Node, settings domain.Se
 						dialer = current
 					}
 					result, err := func() (Result, error) {
-						defer func() { <-probeSlots }()
+						defer func() { <-e.probeSlots }()
 						return probe(runtimeCtx, node, instance, "p"+strconv.Itoa(target[0]), settings.ProbeURL, dialer)
 					}()
 					if err == nil {

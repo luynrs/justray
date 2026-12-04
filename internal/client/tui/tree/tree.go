@@ -4,6 +4,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/luynrs/justray/internal/client/tui/style"
 	"github.com/luynrs/justray/internal/domain"
 	"github.com/luynrs/justray/internal/ipc"
 )
@@ -31,6 +32,7 @@ type Data struct {
 	Collapsed []string
 	Status    ipc.Status
 	Live      bool
+	Terminal  style.Terminal
 	Emoji     bool
 	Spinner   string
 	Details   domain.Details

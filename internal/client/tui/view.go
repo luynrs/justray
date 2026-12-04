@@ -57,7 +57,7 @@ func (m *Model) content() string {
 			if strings.HasPrefix(err, "Warning:") {
 				errStyle = style.Yellow
 			}
-			content += style.Clip(errStyle.Bold(true).Italic(true).Render(style.Sanitize(err, true)), m.w)
+			content += style.Clip(errStyle.Bold(true).Italic(true).Render(m.terminal.Sanitize(err, true)), m.w)
 		}
 	}
 	if m.activeModal != modalNone {
@@ -71,7 +71,7 @@ func (m *Model) title() string {
 	if m.dialog != nil {
 		right = m.dialog.TabBar()
 	} else {
-		right = style.Segment(modeProxy, !m.snapshot.Status.Tun) + style.Segment(modeTun, m.snapshot.Status.Tun)
+		right = m.terminal.Segment(modeProxy, !m.snapshot.Status.Tun) + m.terminal.Segment(modeTun, m.snapshot.Status.Tun)
 	}
 	return style.Clip(style.Flush(style.Title(), right, m.w), m.w)
 }
@@ -105,17 +105,17 @@ func (m *Model) footer() string {
 	var status string
 	switch {
 	case m.connected():
-		icon, iconStyle := style.Dot(true), style.Green
+		icon, iconStyle := m.terminal.Dot(true), style.Green
 		if busy {
 			icon, iconStyle = m.spin.View(), style.Yellow
 		}
-		status = iconStyle.Render(icon) + " " + style.Sanitize(m.snapshot.Status.NodeName, m.emoji()) + " " + style.Gray.Render(style.Sep()) + " " + style.Uptime(m.snapshot.Status.Uptime())
+		status = iconStyle.Render(icon) + " " + m.terminal.Sanitize(m.snapshot.Status.NodeName, m.emoji()) + " " + style.Gray.Render(m.terminal.Sep()) + " " + style.Uptime(m.snapshot.Status.Uptime())
 	case m.startup != nil:
 		status = style.Yellow.Render(m.spin.View()) + " " + style.Gray.Render("starting daemon")
 	case busy:
 		status = style.Yellow.Render(m.spin.View()) + " " + style.Gray.Render("connecting")
 	default:
-		status = style.Gray.Render(style.Dot(false) + " disconnected")
+		status = style.Gray.Render(m.terminal.Dot(false) + " disconnected")
 	}
 
 	hint := m.footerHint()
@@ -128,15 +128,15 @@ func (m *Model) footer() string {
 func (m *Model) footerHint() string {
 	switch {
 	case m.activeModal != modalNone:
-		return style.KeyHints(m.w, [2]string{"esc", "cancel"})
+		return m.terminal.KeyHints(m.w, [2]string{"esc", "cancel"})
 	case m.editing():
-		return style.KeyHints(m.w, [2]string{style.Enter(), "apply"}, [2]string{"esc", "cancel"})
+		return m.terminal.KeyHints(m.w, [2]string{m.terminal.Enter(), "apply"}, [2]string{"esc", "cancel"})
 	case m.dialog != nil && m.dialog.Changed():
-		return style.KeyHints(m.w, [2]string{"esc", "save"}, [2]string{"q", "discard"}, [2]string{"?", "shortcuts"})
+		return m.terminal.KeyHints(m.w, [2]string{"esc", "save"}, [2]string{"q", "discard"}, [2]string{"?", "shortcuts"})
 	}
 	return m.helpHint()
 }
 
 func (m *Model) helpHint() string {
-	return style.KeyHints(max(m.w-4, 1), [2]string{"?", "shortcuts"})
+	return m.terminal.KeyHints(max(m.w-4, 1), [2]string{"?", "shortcuts"})
 }

@@ -3,7 +3,6 @@ package tui
 import (
 	"context"
 	"image/color"
-	"slices"
 	"time"
 
 	"charm.land/bubbles/v2/spinner"
@@ -29,6 +28,7 @@ type Model struct {
 
 	snapshot ipc.Snapshot
 	busy     bool
+	terminal style.Terminal
 
 	groups []tree.Group
 	list   tree.List
@@ -76,8 +76,11 @@ func New(c *ipc.Client, start func(context.Context) error) *Model {
 	filter.Prompt = "/"
 	filter.CharLimit = 128
 	filter.SetStyles(style.Input)
+	terminal := style.DetectTTY("")
 	m := &Model{
 		client:       c,
+		terminal:     terminal,
+		spin:         spinner.New(spinner.WithSpinner(terminal.Spinner())),
 		editor:       editor,
 		filter:       filter,
 		help:         viewport.New(),
@@ -91,8 +94,6 @@ func New(c *ipc.Client, start func(context.Context) error) *Model {
 		m.start = func() error { return start(watch) }
 		m.startup = func() tea.Msg { return started{err: start(watch)} }
 	}
-
-	m.syncTTY()
 	return m
 }
 
@@ -113,25 +114,22 @@ func (m *Model) needsSpinner() bool {
 }
 
 func (m *Model) syncTTY() {
-	force := m.snapshot.Settings.ForceTTY
+	terminal := style.DetectTTY(m.snapshot.Settings.ForceTTY)
 	if m.dialog != nil {
-		force = m.dialog.Current().ForceTTY
+		terminal = m.dialog.Terminal()
 	}
-	if tty := style.DetectTTY(force); tty != style.TTY {
-		style.TTY = tty
-		if m.activeModal == modalHelp {
-			m.resizeModal()
-		}
-	}
-	animation := style.Spinner()
-	if slices.Equal(m.spin.Spinner.Frames, animation.Frames) {
+	if terminal == m.terminal {
 		return
 	}
-	m.spin = spinner.New(spinner.WithSpinner(animation))
+	m.terminal = terminal
+	m.spin = spinner.New(spinner.WithSpinner(terminal.Spinner()))
+	if m.activeModal == modalHelp {
+		m.resizeModal()
+	}
 }
 
 func (m *Model) emoji() bool {
-	return !style.TTY && m.snapshot.Settings.Emoji == "on"
+	return m.snapshot.Settings.Emoji == "on"
 }
 
 func (m *Model) editing() bool {
@@ -143,6 +141,7 @@ func (m *Model) data() tree.Data {
 		Collapsed: m.snapshot.Collapsed,
 		Status:    m.snapshot.Status,
 		Live:      m.live,
+		Terminal:  m.terminal,
 		Emoji:     m.emoji(),
 		Spinner:   m.spin.View(),
 		Details:   m.snapshot.Settings.Details,

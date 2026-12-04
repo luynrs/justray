@@ -2,6 +2,7 @@ package parser
 
 import (
 	"encoding/base64"
+	"encoding/json"
 	"net/url"
 	"slices"
 	"strings"
@@ -54,7 +55,7 @@ func TestParseURI(t *testing.T) {
 			if node.Protocol != testCase.protocol || node.Server != testCase.server || node.Port != testCase.port {
 				t.Fatalf("got %s %s:%d, want %s %s:%d", node.Protocol, node.Server, node.Port, testCase.protocol, testCase.server, testCase.port)
 			}
-			if testCase.protocol == domain.WG && (node.WireGuard == nil || len(node.WireGuard.Address) == 0) {
+			if testCase.protocol == domain.WG && len(node.WireGuard) == 0 {
 				t.Fatal("missing WireGuard settings")
 			}
 		})
@@ -269,7 +270,8 @@ func TestParseSingBox(t *testing.T) {
 	if err != nil || hysteria[0].Options.(*option.Hysteria2OutboundOptions).Obfs.Password != "obfs" {
 		t.Fatalf("unexpected hy2: %+v", nodes[2])
 	}
-	if nodes[3].Protocol != domain.WG || nodes[3].WireGuard.PeerPublicKey != "pub" || len(nodes[3].WireGuard.Reserved) != 3 || nodes[3].WireGuard.Reserved[0] != 1 {
+	var wg outbound.WireGuard
+	if nodes[3].Protocol != domain.WG || json.Unmarshal(nodes[3].WireGuard, &wg) != nil || wg.PeerPublicKey != "pub" || !slices.Equal(wg.Reserved, []byte{1, 2, 3}) {
 		t.Fatalf("unexpected wg: %+v", nodes[3])
 	}
 	if _, _, err := ParseSubscription([]byte(`{"outbounds":[{"type":"wireguard","server":"example.com","server_port":51820,"private_key":"priv","peer_public_key":"pub","local_address":["10.0.0.2/32"]}]}`)); err == nil {
@@ -376,16 +378,17 @@ func xhttpURI(extra string) string {
 }
 
 func TestWireGuardReserved(t *testing.T) {
-	n, err := ParseURI("wg://private@example.com:51820?publickey=public&address=10.0.0.2/32&reserved=1,2,3")
-	if err != nil || len(n.WireGuard.Reserved) != 3 || n.WireGuard.Reserved[0] != 1 || n.WireGuard.Reserved[1] != 2 || n.WireGuard.Reserved[2] != 3 {
-		t.Fatalf("unexpected wg: err=%v, reserved=%v", err, n.WireGuard.Reserved)
+	const uri = "wg://private@example.com:51820?publickey=public&address=10.0.0.2/32&reserved="
+	for encoded, want := range map[string][]byte{"1,2,3": {1, 2, 3}, "+wAA": {251, 0, 0}} {
+		n, err := ParseURI(uri + encoded)
+		var wg outbound.WireGuard
+		if err != nil || json.Unmarshal(n.WireGuard, &wg) != nil || !slices.Equal(wg.Reserved, want) {
+			t.Fatalf("reserved %q: err=%v, got %v, want %v", encoded, err, wg.Reserved, want)
+		}
 	}
-	n, err = ParseURI("wg://private@example.com:51820?publickey=public&address=10.0.0.2/32&reserved=+wAA")
-	if err != nil || !slices.Equal(n.WireGuard.Reserved, []byte{251, 0, 0}) {
-		t.Fatalf("unexpected base64 reserved: err=%v, reserved=%v", err, n.WireGuard.Reserved)
-	}
-	n, err = ParseURI("wireguard://example.com:51820?private_key=priv&public_key=pub&preshared_key=psk&address=10.0.0.2/32")
-	if err != nil || n.WireGuard.PeerPublicKey != "pub" || n.WireGuard.PreSharedKey != "psk" {
+	n, err := ParseURI("wireguard://example.com:51820?private_key=priv&public_key=pub&preshared_key=psk&address=10.0.0.2/32")
+	var wg outbound.WireGuard
+	if err != nil || json.Unmarshal(n.WireGuard, &wg) != nil || wg.PeerPublicKey != "pub" || wg.PreSharedKey != "psk" {
 		t.Fatalf("unexpected wg keys: err=%v, wg=%+v", err, n.WireGuard)
 	}
 }

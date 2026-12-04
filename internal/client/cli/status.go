@@ -65,7 +65,7 @@ func (a *app) status(cmd *cobra.Command, args []string) error {
 	if st.Error != "" {
 		return errors.New(st.Error)
 	}
-	headline(st)
+	a.headline(st)
 
 	if st.Connected {
 		a.details(st, snapshot.Nodes)

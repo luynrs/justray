@@ -106,18 +106,20 @@ func singboxWireGuard(entry singboxOutbound) (domain.Node, error) {
 		return domain.Node{}, errors.New("wireguard: missing peer")
 	}
 	peer := settings.Peers[0]
-	node := domain.Node{Name: cmp.Or(entry.Tag, peer.Address), Protocol: domain.WG, Server: peer.Address, Port: int(peer.Port), WireGuard: &domain.WireGuard{
+	w := outbound.WireGuard{
 		AmneziaWGOptions: settings.AmneziaWGOptions, PrivateKey: settings.PrivateKey, PeerPublicKey: peer.PublicKey, PreSharedKey: peer.PreSharedKey,
 		Reserved: peer.Reserved, MTU: settings.MTU,
-	}}
+	}
 	if peer.PersistentKeepaliveInterval != "" {
-		node.WireGuard.PersistentKeepaliveInterval = &peer.PersistentKeepaliveInterval
+		w.PersistentKeepaliveInterval = &peer.PersistentKeepaliveInterval
 	}
 	for _, address := range settings.Address {
-		node.WireGuard.Address = append(node.WireGuard.Address, address.String())
+		w.Address = append(w.Address, address.String())
 	}
 	endpoint.Tag = "node"
 	raw, err := SJSON.Marshal(&endpoint)
-	node.Native = []json.RawMessage{raw}
-	return node, err
+	if err != nil {
+		return domain.Node{}, err
+	}
+	return w.Node(domain.Node{Name: cmp.Or(entry.Tag, peer.Address), Server: peer.Address, Port: int(peer.Port), Native: []json.RawMessage{raw}})
 }

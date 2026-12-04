@@ -62,7 +62,7 @@ func (a *app) up(cmd *cobra.Command, args []string) error {
 			nodes = slices.DeleteFunc(nodes, func(node ipc.Node) bool { return node.SubscriptionID != snapshot.Selected.SubscriptionID })
 		}
 	}
-	node, err := match(key, "node", nodes, func(node ipc.Node) (string, string) { return node.NodeID, node.Name }, asRegex)
+	node, err := match(a.terminal, key, "node", nodes, func(node ipc.Node) (string, string) { return node.NodeID, node.Name }, asRegex)
 	if err != nil {
 		return err
 	}
@@ -83,7 +83,7 @@ func init() {
 }
 
 func (a *app) run(ctx context.Context, text string, op func() error, ref domain.NodeRef, want *bool) (ipc.Snapshot, error) {
-	stop := spin(text)
+	stop := a.spin(text)
 	err := op()
 	stop()
 	if err == nil {
@@ -97,7 +97,7 @@ func (a *app) run(ctx context.Context, text string, op func() error, ref domain.
 	if !errors.Is(err, ipc.ErrElevate) {
 		return ipc.Snapshot{}, err
 	}
-	stop = spin("Granting permissions")
+	stop = a.spin("Granting permissions")
 	defer stop()
 	if want == nil {
 		want = new(true)
@@ -106,6 +106,6 @@ func (a *app) run(ctx context.Context, text string, op func() error, ref domain.
 }
 
 func (a *app) report(snapshot ipc.Snapshot) {
-	headline(snapshot.Status)
+	a.headline(snapshot.Status)
 	a.details(snapshot.Status, snapshot.Nodes)
 }

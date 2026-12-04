@@ -45,17 +45,12 @@ func (fake *fakeEngine) Probe(context.Context, []domain.Node, domain.Settings, f
 
 func testService(t *testing.T, eng engine.Engine) *Service {
 	t.Helper()
-	return &Service{
-		ctx:       context.Background(),
-		eng:       eng,
-		newEngine: func(context.Context, string) engine.Engine { return eng },
-	}
+	return New(t.Context(), t.TempDir(), func(context.Context, string) engine.Engine { return eng })
 }
 
 func TestStartFailure(t *testing.T) {
 	eng := &fakeEngine{startErr: errors.New("start failed")}
-	s := testService(t, nil)
-	s.newEngine = func(context.Context, string) engine.Engine { return eng }
+	s := testService(t, eng)
 	settings, _ := domain.Settings{}.Normalize()
 	if err := s.apply(t.Context(), domain.Node{ID: "node"}, domain.NodeRef{NodeID: "node"}, settings, false, true); err == nil || eng.closeCalls != 1 {
 		t.Fatalf("start err=%v closeCalls=%d", err, eng.closeCalls)
@@ -65,8 +60,8 @@ func TestStartFailure(t *testing.T) {
 func TestStopError(t *testing.T) {
 	eng := &fakeEngine{closeErr: errors.New("close failed")}
 	s := testService(t, eng)
-	if err := s.stop(); err == nil || s.eng != nil || s.Status().Connected {
-		t.Fatalf("stop err=%v engine=%v status=%+v", err, s.eng, s.Status())
+	if err := s.stop(); err == nil || eng.Running() || s.Status().Connected {
+		t.Fatalf("stop err=%v running=%v status=%+v", err, eng.Running(), s.Status())
 	}
 }
 

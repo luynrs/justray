@@ -59,10 +59,7 @@ func newRuntime(ctx context.Context, router adapter.Router, logger log.ContextLo
 	}
 	if err == nil {
 		runtime.Outbound, _ = runtime.outbounds.Outbound(tag)
-		err = runtime.start(adapter.StartStateInitialize)
-	}
-	if err == nil {
-		err = ctx.Err()
+		err = cmp.Or(runtime.start(adapter.StartStateInitialize), ctx.Err())
 	}
 	if err != nil {
 		cancel()
@@ -75,10 +72,8 @@ func newRuntime(ctx context.Context, router adapter.Router, logger log.ContextLo
 
 func (runtime *nodeRuntime) start(stages ...adapter.StartStage) error {
 	for _, stage := range stages {
-		if stage != adapter.StartStateInitialize {
-			if err := runtime.ctx.Err(); err != nil {
-				return err
-			}
+		if err := runtime.ctx.Err(); stage != adapter.StartStateInitialize && err != nil {
+			return err
 		}
 		if err := runtime.scope.Start("outbound", runtime.outbounds, stage); err != nil {
 			return err
@@ -91,6 +86,9 @@ func (runtime *nodeRuntime) start(stages ...adapter.StartStage) error {
 }
 
 func (runtime *nodeRuntime) close() error {
+	if runtime == nil {
+		return nil
+	}
 	runtime.interrupt.Interrupt(true)
 	return runtime.scope.Close()
 }
@@ -112,17 +110,45 @@ func newProxy(_ context.Context, router adapter.Router, logger log.ContextLogger
 	}, nil
 }
 
-func (proxy *proxyOutbound) Network() []string                { return proxy.current.Load().Network() }
-func (proxy *proxyOutbound) All() []string                    { return []string{proxy.current.Load().Tag()} }
-func (proxy *proxyOutbound) Selected(string) adapter.Outbound { return proxy.current.Load().Outbound }
+func (proxy *proxyOutbound) Network() []string {
+	if runtime := proxy.current.Load(); runtime != nil {
+		return runtime.Network()
+	}
+	return nil
+}
+
+func (proxy *proxyOutbound) All() []string {
+	if runtime := proxy.current.Load(); runtime != nil {
+		return []string{runtime.Tag()}
+	}
+	return nil
+}
+
+func (proxy *proxyOutbound) Selected(string) adapter.Outbound {
+	if runtime := proxy.current.Load(); runtime != nil {
+		return runtime.Outbound
+	}
+	return nil
+}
+
 func (proxy *proxyOutbound) AttachConnection(c io.Closer) func() {
-	return proxy.current.Load().interrupt.Add(c, true)
+	if runtime := proxy.current.Load(); runtime != nil {
+		return runtime.interrupt.Add(c, true)
+	}
+	_ = c.Close()
+	return func() {}
 }
 func (proxy *proxyOutbound) DialContext(ctx context.Context, network string, dst M.Socksaddr) (net.Conn, error) {
-	return proxy.current.Load().DialContext(ctx, network, dst)
+	if runtime := proxy.current.Load(); runtime != nil {
+		return runtime.DialContext(ctx, network, dst)
+	}
+	return nil, net.ErrClosed
 }
 func (proxy *proxyOutbound) ListenPacket(ctx context.Context, dst M.Socksaddr) (net.PacketConn, error) {
-	return proxy.current.Load().ListenPacket(ctx, dst)
+	if runtime := proxy.current.Load(); runtime != nil {
+		return runtime.ListenPacket(ctx, dst)
+	}
+	return nil, net.ErrClosed
 }
 func (proxy *proxyOutbound) swap(ctx, lifetime context.Context, node domain.Node) error {
 	runtimeCtx, cancelRuntime := context.WithCancel(lifetime)
@@ -134,9 +160,7 @@ func (proxy *proxyOutbound) swap(ctx, lifetime context.Context, node domain.Node
 	}
 	if !stopSwap() || err != nil {
 		cancelRuntime()
-		if runtime != nil {
-			_ = runtime.close()
-		}
+		_ = runtime.close()
 		return cmp.Or(ctx.Err(), err)
 	}
 	_ = proxy.current.Swap(runtime).close()
@@ -149,10 +173,13 @@ func (proxy *proxyOutbound) Start(stage adapter.StartStage, scope *adapter.Scope
 			return err
 		}
 		proxy.current.Store(runtime)
-		scope.Add(func() error { return proxy.current.Load().close() })
+		scope.Add(func() error { return proxy.current.Swap(nil).close() })
 		return nil
 	}
-	return proxy.current.Load().start(stage)
+	if runtime := proxy.current.Load(); runtime != nil {
+		return runtime.start(stage)
+	}
+	return net.ErrClosed
 }
 
 func (proxy *proxyOutbound) InterfaceUpdated(ctx context.Context) {

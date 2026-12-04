@@ -14,14 +14,8 @@ import (
 )
 
 func ErrorText(err error) string {
-	if err == nil {
+	if err == nil || ipc.ErrorType(err) == "canceled" {
 		return ""
-	}
-	switch ipc.ErrorType(err) {
-	case "canceled":
-		return ""
-	case "timeout":
-		return "Error: operation timed out"
 	}
 	if msg := err.Error(); msg != "" {
 		return "Error: " + msg
@@ -60,7 +54,7 @@ func Fit(body string, n int) string {
 	return strings.Join(lines[:max(n, 0)], "\n")
 }
 
-func Sanitize(s string, emoji bool) string {
+func (t Terminal) Sanitize(s string, emoji bool) string {
 	return strings.TrimSpace(strings.Map(func(r rune) rune {
 		if r == '\n' || r == '\t' {
 			return ' '
@@ -68,7 +62,7 @@ func Sanitize(s string, emoji bool) string {
 		if unicode.IsControl(r) {
 			return -1
 		}
-		if !emoji || TTY {
+		if !emoji || bool(t) {
 			switch {
 			case r >= 0x1f000 && r <= 0x1ffff,
 				r >= 0x2600 && r <= 0x27bf,
@@ -140,22 +134,22 @@ func Expiry(t time.Time) string {
 	return duration(d) + " left"
 }
 
-func Usage(t domain.Traffic) string {
-	used := t.UploadBytes + t.DownloadBytes
+func (t Terminal) Usage(traffic domain.Traffic) string {
+	used := traffic.UploadBytes + traffic.DownloadBytes
 	var usage string
 	switch {
-	case t.TotalBytes > 0:
+	case traffic.TotalBytes > 0:
 		usage = fmt.Sprintf("%s %s %s",
 			Gray.Render(Bytes(used)),
-			Progress(float64(used)/float64(t.TotalBytes)),
-			Gray.Render(Bytes(t.TotalBytes)))
+			t.progress(float64(used)/float64(traffic.TotalBytes)),
+			Gray.Render(Bytes(traffic.TotalBytes)))
 	case used > 0:
 		usage = Gray.Render(Bytes(used) + " used")
 	default:
 		usage = Gray.Render("No data")
 	}
-	if !t.ExpiresAt.IsZero() {
-		usage += Gray.Render(" "+Sep()+" ") + Gray.Render(Expiry(t.ExpiresAt))
+	if !traffic.ExpiresAt.IsZero() {
+		usage += Gray.Render(" "+t.Sep()+" ") + Gray.Render(Expiry(traffic.ExpiresAt))
 	}
 	return usage
 }
