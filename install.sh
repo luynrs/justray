@@ -51,11 +51,9 @@ dir=$(cd "$dir" && pwd -P)
 
 tmp=$(mktemp -d "$dir/.justray.XXXXXXXX") || fail "Cannot create temporary directory in $dir"
 restart=0
-installed=""
 binaries="justrayd justray jray"
 
-start_daemon() {
-	log "Restarting daemon..."
+launch() {
 	nohup "$dir/justrayd" >/dev/null 2>&1 </dev/null &
 	deadline=$(($(date +%s) + 30))
 	until [ -n "$("$dir/justray" status --json 2>/dev/null)" ]; do
@@ -64,41 +62,14 @@ start_daemon() {
 	done
 }
 
-restore() {
-	if [ "$restart" -eq 1 ] && [ -x "$dir/justray" ]; then
-		"$dir/justray" stop >/dev/null 2>&1 || [ "$?" -eq 2 ] || return 1
-	fi
-	for binary in $installed; do
-		rm -f "$dir/$binary" || return 1
-	done
-	for binary in $binaries; do
-		if [ -e "$tmp/backup/$binary" ] || [ -L "$tmp/backup/$binary" ]; then
-			mv -f "$tmp/backup/$binary" "$dir/$binary" || return 1
-		fi
-	done
-	if [ "$restart" -eq 1 ] && [ -x "$dir/justrayd" ]; then
-		start_daemon || return 1
-	fi
-}
-
 cleanup() {
-	code=$?
-	trap - EXIT HUP INT TERM
-	if [ "$code" -ne 0 ] && [ -d "$tmp/backup" ]; then
-		log "Restoring previous installation..."
-		if ! restore; then
-			printf 'Rollback failed; backups kept in %s\n' "$tmp" >&2
-			exit 1
-		fi
-	fi
 	rm -rf "$tmp"
-	exit "$code"
 }
 
 trap cleanup EXIT
 trap 'exit 1' HUP INT TERM
 
-log "Fetching release..."
+log "Fetching..."
 
 checksums="$tmp/checksums.txt"
 curl -fsSL --retry 3 "$base/checksums.txt" -o "$checksums" 2>/dev/null || fail "Failed to fetch release metadata"
@@ -121,14 +92,11 @@ archive="$2"
 
 version=${archive#justray-}
 version=${version%-"$os-$arch.tar.gz"}
-# The checksum filename pins the archive to the same release, even if latest changes.
 base="$repo/releases/download/v$version"
 log "Found v$version for ${os}/${arch}"
 
-log "Downloading $archive..."
+log "Downloading..."
 curl -fsSL --retry 3 "$base/$archive" -o "$tmp/$archive" || fail "Failed to download $archive"
-
-log "Verifying checksum..."
 
 if command -v sha256sum >/dev/null 2>&1; then
 	actual=$(sha256sum < "$tmp/$archive" | awk '{print $1}')
@@ -153,10 +121,8 @@ for binary in $binaries; do
 	[ ! -d "$dir/$binary" ] || fail "$dir/$binary is a directory"
 done
 
-mkdir "$tmp/backup"
 if "$tmp/out/justray" stop >/dev/null; then
 	restart=1
-	log "Stopped daemon"
 else
 	[ "$?" -eq 2 ] || fail "Failed to stop daemon"
 fi
@@ -164,15 +130,11 @@ fi
 log "Installing..."
 
 for binary in $binaries; do
-	if [ -e "$dir/$binary" ] || [ -L "$dir/$binary" ]; then
-		mv "$dir/$binary" "$tmp/backup/$binary" || fail "Failed to back up $binary"
-	fi
 	mv -f "$tmp/out/$binary" "$dir/$binary" || fail "Failed to install $binary"
-	installed="$installed $binary"
 done
 
 if [ "$restart" -eq 1 ]; then
-	start_daemon || fail "Failed to restore daemon"
+	launch || fail "Failed to restore daemon"
 fi
 
 log "Installed to $dir"
