@@ -100,9 +100,11 @@ func Execute() int {
 			}
 		}
 		switch cmd {
-		case rootCmd, statusCmd, subListCmd, downCmd:
+		case rootCmd:
 			_, err := a.initClient()
 			return err
+		case statusCmd, subListCmd, downCmd:
+			return a.connect(cmd.Context(), false)
 		default:
 			return a.start(cmd.Context())
 		}
@@ -170,11 +172,19 @@ func (a *app) initClient() (string, error) {
 }
 
 func (a *app) start(ctx context.Context) error {
+	return a.connect(ctx, true)
+}
+
+func (a *app) connect(ctx context.Context, launch bool) error {
 	dir, err := a.initClient()
 	if err != nil {
 		return err
 	}
-	if err := ipc.EnsureDir(dir); err != nil {
+	if !launch {
+		if _, err := os.Stat(dir); errors.Is(err, os.ErrNotExist) {
+			return ctx.Err()
+		}
+	} else if err := ipc.EnsureDir(dir); err != nil {
 		return fmt.Errorf("cannot create config directory: %w", err)
 	}
 	socket := ipc.Socket(dir)
@@ -209,7 +219,9 @@ func (a *app) start(ctx context.Context) error {
 	case errors.Is(pingErr, context.DeadlineExceeded):
 		_, err := waitSnapshot(ctx, a.client)
 		return err
-	case !replacing && !errors.Is(pingErr, ipc.ErrNoDaemon):
+	case !launch && errors.Is(pingErr, ipc.ErrNoDaemon):
+		return nil
+	case !launch || !replacing && !errors.Is(pingErr, ipc.ErrNoDaemon):
 		return pingErr
 	}
 	bin, err := justrayd()
