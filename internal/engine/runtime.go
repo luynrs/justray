@@ -58,6 +58,9 @@ func newRuntime(ctx context.Context, router adapter.Router, logger log.ContextLo
 		err = runtime.outbounds.Create(ctx, router, logger, outbound.Tag, outbound.Type, outbound.Options)
 	}
 	if err == nil {
+		err = runtime.outbounds.Initialize(nil)
+	}
+	if err == nil {
 		runtime.Outbound, _ = runtime.outbounds.Outbound(tag)
 		err = cmp.Or(runtime.start(adapter.StartStateInitialize), ctx.Err())
 	}
