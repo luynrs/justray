@@ -35,12 +35,6 @@ func main() {
 		}
 	}
 
-	output := logWriter{os.Stderr}
-	factory := log.NewDefaultFactory(context.Background(), log.Formatter{
-		DisableColors: true, FullTimestamp: true, TimestampFormat: "-0700 2006-01-02 15:04:05",
-	}, &output, "", nil, false)
-	_ = factory.Start()
-	log.SetStdLogger(factory.NewLogger("daemon"))
 	dir, err := ipc.Dir()
 	if err != nil {
 		log.Fatal("cannot find config directory: ", err)
@@ -56,11 +50,22 @@ func main() {
 	}
 	defer func() { _ = logFile.Close() }()
 
-	output = logWriter{logFile}
+	output := logWriter{logFile}
 	stderrInfo, stderrErr := os.Stderr.Stat()
 	logInfo, logErr := logFile.Stat()
-	if stderrErr != nil || logErr != nil || !os.SameFile(stderrInfo, logInfo) {
+	mirror := stderrErr != nil || logErr != nil || !os.SameFile(stderrInfo, logInfo)
+	if mirror {
 		output = append(output, os.Stderr)
+	}
+	factory := log.NewDefaultFactory(context.Background(), log.Formatter{
+		DisableColors: true, FullTimestamp: true, TimestampFormat: "-0700 2006-01-02 15:04:05",
+	}, output, "", nil, false)
+	_ = factory.Start()
+	log.SetStdLogger(factory.NewLogger("daemon"))
+	if err := ipc.Chown(ipc.DaemonLog(dir), logFile); err != nil {
+		log.Warn("cannot chown daemon log: ", err)
+	}
+	if mirror {
 		if err := debug.SetCrashOutput(logFile, debug.CrashOptions{}); err != nil {
 			log.Warn("cannot configure crash output: ", err)
 		}
@@ -122,11 +127,13 @@ func main() {
 				lock.Close(reservation)
 				app.RestoreFailed(err)
 			} else {
+				cancel()
+				app.Shutdown()
 				_ = listener.Close()
 				unlock()
-				cancel()
+				client := ipc.New(socket)
 				ready, finish := context.WithTimeout(context.Background(), 30*time.Second)
-				for ipc.New(socket).Ping(ready) != nil && ready.Err() == nil {
+				for client.Ping(ready) != nil && ready.Err() == nil {
 					time.Sleep(ipc.Retry)
 				}
 				if err := ready.Err(); err != nil {
@@ -173,10 +180,14 @@ func main() {
 			app.Shutdown()
 			close(cleaned)
 		}()
-		select {
-		case <-cleaned:
-		case <-time.After(3 * time.Second):
-			log.Warn("shutdown timed out")
+		if restart {
+			<-cleaned
+		} else {
+			select {
+			case <-cleaned:
+			case <-time.After(3 * time.Second):
+				log.Warn("shutdown timed out")
+			}
 		}
 		unlock()
 
@@ -191,11 +202,11 @@ func main() {
 
 type logWriter []*os.File
 
-func (writer *logWriter) Write(data []byte) (int, error) {
+func (writer logWriter) Write(data []byte) (int, error) {
 	record := strconv.Quote(strings.TrimSuffix(string(data), "\n"))
 	record = record[1:len(record)-1] + "\n"
 	var writeErr error
-	for _, file := range *writer {
+	for _, file := range writer {
 		_, err := file.WriteString(record)
 		writeErr = errors.Join(writeErr, err)
 	}

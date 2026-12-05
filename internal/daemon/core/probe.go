@@ -55,7 +55,7 @@ func (c *Core) Probe(ctx context.Context, sub, id string) error {
 	ctx, cancel := c.context(ctx)
 	defer cancel()
 	c.stMu.Lock()
-	if err := ctx.Err(); err != nil {
+	if err := cmp.Or(c.ctx.Err(), ctx.Err()); err != nil {
 		c.stMu.Unlock()
 		return err
 	}

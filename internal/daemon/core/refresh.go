@@ -1,6 +1,7 @@
 package core
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -91,10 +92,11 @@ func (c *Core) sanitizeRefs(state *store.State, updated store.Subscription) bool
 func (c *Core) refresh(ctx context.Context, sub store.Subscription) error {
 	var call *refreshCall
 	for {
-		if err := ctx.Err(); err != nil {
+		c.stMu.Lock()
+		if err := cmp.Or(c.ctx.Err(), ctx.Err()); err != nil {
+			c.stMu.Unlock()
 			return err
 		}
-		c.stMu.Lock()
 		call = c.refreshes[sub.ID]
 		if call != nil && call.ctx.Err() != nil {
 			c.stMu.Unlock()

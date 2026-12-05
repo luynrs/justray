@@ -29,7 +29,8 @@ func (c *Core) Restore() error {
 				return err
 			}
 		}
-		if state.Settings.Autostart == "on" && !c.conn.Status().Connected && state.Active.NodeID != "" {
+		status := c.conn.Status()
+		if state.Settings.Autostart == "on" && !status.Connected && status.Error == "" && state.Active.NodeID != "" {
 			if node, ref, err := find(state.Subscriptions, state.Active); err == nil {
 				if err := c.external(func() error { return c.conn.Restore(node, ref, state.Settings, state.Tun) }); errors.Is(err, ipc.ErrElevate) {
 					return err

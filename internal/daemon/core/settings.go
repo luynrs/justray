@@ -17,9 +17,10 @@ func (c *Core) SetSettings(ctx context.Context, expected, settings domain.Settin
 			return err
 		}
 		previous := c.current()
-		previous.Settings.Autostart, err = c.readAutostart(ctx, nil)
-		if err != nil {
-			return err
+		if current, autostartErr := c.readAutostart(ctx, nil); autostartErr == nil {
+			previous.Settings.Autostart = current
+		} else if settings.Autostart != "" && settings.Autostart != previous.Settings.Autostart {
+			return autostartErr
 		}
 		if settings.Autostart == "" {
 			settings.Autostart = previous.Settings.Autostart

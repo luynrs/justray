@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"slices"
+	"strings"
 
 	"github.com/luynrs/justray/internal/daemon/store"
 	"github.com/luynrs/justray/internal/domain"
@@ -15,7 +16,7 @@ import (
 func (c *Core) AddSubscription(ctx context.Context, rawURL string) (ipc.Subscription, error) {
 	ctx, cancel := c.context(ctx)
 	defer cancel()
-	sub, err := c.subs.PrepareAdd(ctx, rawURL)
+	sub, err := c.subs.Refresh(ctx, store.Subscription{ID: store.NewID(), URL: strings.TrimSpace(rawURL)})
 	if err != nil {
 		return ipc.Subscription{}, err
 	}

@@ -1,6 +1,7 @@
 package subscription
 
 import (
+	"cmp"
 	"context"
 	"encoding/base64"
 	"errors"
@@ -57,6 +58,7 @@ func (s *Service) Refresh(ctx context.Context, sub store.Subscription) (store.Su
 			if len(via) >= 10 {
 				return errors.New("too many subscription redirects: 10")
 			}
+			// net/http copies headers from the original request on every hop.
 			if r.URL.Host != via[0].URL.Host {
 				for k := range s.device {
 					r.Header.Del(k)
@@ -100,9 +102,7 @@ func (s *Service) Refresh(ctx context.Context, sub store.Subscription) (store.Su
 	}
 	sub.Nodes, sub.Traffic, sub.Warning = nodes, usage(resp.Header), warning
 	sub.UpdatedAt = time.Now().UTC()
-	if name := title(resp.Header); name != "" { // change name if it changed on server
-		sub.Name = name
-	}
+	sub.Name = cmp.Or(title(resp.Header), sub.Name, req.URL.Host)
 	return sub, nil
 }
 

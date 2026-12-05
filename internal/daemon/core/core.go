@@ -3,6 +3,7 @@ package core
 import (
 	"context"
 	"fmt"
+	"maps"
 	"slices"
 	"sync"
 	"sync/atomic"
@@ -73,22 +74,27 @@ func New(ctx context.Context, st store.Disk, conn *connection.Service, subs *sub
 
 func (c *Core) Shutdown() {
 	c.cancel()
+	c.stMu.Lock()
+	probes := c.stopProbes()
+	refreshes := slices.Collect(maps.Values(c.refreshes))
+	c.stMu.Unlock()
+	for probe := range probes {
+		<-probe.done
+	}
+	for _, r := range refreshes {
+		<-r.done
+	}
+
 	c.opMu.Lock()
+	defer c.opMu.Unlock()
 	if c.changing != nil {
 		finished := c.changing.done
 		c.opMu.Unlock()
 		<-finished
 		c.opMu.Lock()
 	}
-	c.stMu.Lock()
-	probes := c.stopProbes()
-	c.stMu.Unlock()
-	for probe := range probes {
-		<-probe.done
-	}
 	c.conn.Shutdown()
 	c.publish()
-	c.opMu.Unlock()
 }
 
 func (c *Core) current() store.State {

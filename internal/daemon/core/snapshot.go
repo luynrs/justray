@@ -62,7 +62,7 @@ func (c *Core) publishLocked() {
 		case <-ch:
 		default:
 		}
-		ch <- *snapshot
+		ch <- clone(*snapshot)
 	}
 }
 
