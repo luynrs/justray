@@ -4,6 +4,7 @@ package autostart
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/xml"
 	"errors"
@@ -72,7 +73,7 @@ func enabled(ctx context.Context) (bool, error) {
 
 func guiDomain() string {
 	if os.Geteuid() == 0 {
-		return "gui/" + os.Getenv("JUSTRAY_UID")
+		return "gui/" + cmp.Or(os.Getenv("JUSTRAY_UID"), strconv.Itoa(os.Getuid()))
 	}
 	return "gui/" + strconv.Itoa(os.Getuid())
 }
@@ -85,6 +86,9 @@ func enable(ctx context.Context) error {
 	bin, err := os.Executable()
 	if err != nil {
 		return err
+	}
+	if bin == "/Library/PrivilegedHelperTools/justrayd" {
+		bin = cmp.Or(os.Getenv("JUSTRAY_DAEMON_PATH"), bin)
 	}
 	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
 		return err

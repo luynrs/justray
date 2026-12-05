@@ -33,7 +33,7 @@ func (c *Client) open(ctx context.Context, req Request) (net.Conn, func(), error
 	case errors.Is(err, context.DeadlineExceeded):
 		return nil, nil, err
 	case errors.Is(err, os.ErrPermission):
-		return nil, nil, errors.New("cannot access daemon: permission denied")
+		return nil, nil, fmt.Errorf("cannot access daemon: %w", err)
 	case err != nil:
 		return nil, nil, ErrNoDaemon
 	}

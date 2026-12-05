@@ -197,7 +197,7 @@ func (a *app) connect(ctx context.Context, startMissing bool) error {
 			return err
 		}
 		if a.client.Ping(ctx) == nil {
-			return nil
+			return wait(ctx, a.client)
 		}
 		select {
 		case <-ctx.Done():
@@ -211,11 +211,11 @@ func (a *app) connect(ctx context.Context, startMissing bool) error {
 	}
 	replacing := errors.Is(pingErr, ipc.ErrVersion)
 	if pingErr != nil {
-		if !replacing && !errors.Is(pingErr, ipc.ErrNoDaemon) {
+		switch {
+		case !startMissing && errors.Is(pingErr, ipc.ErrNoDaemon):
+			return caller.Err()
+		case !startMissing || !replacing && !errors.Is(pingErr, ipc.ErrNoDaemon):
 			return pingErr
-		}
-		if !startMissing && !replacing {
-			return nil
 		}
 		bin, err := justrayd()
 		if err != nil {
@@ -225,12 +225,11 @@ func (a *app) connect(ctx context.Context, startMissing bool) error {
 			if err := ctx.Err(); err != nil {
 				return err
 			}
-			var finish context.CancelFunc
 			deadline, _ := ctx.Deadline()
-			ctx, finish = context.WithDeadline(context.WithoutCancel(ctx), deadline)
+			stopCtx, finish := context.WithDeadline(context.WithoutCancel(ctx), deadline)
 			defer finish()
-			_ = a.client.Shutdown(ctx)
-			if err := waitStopped(ctx, ipc.Socket(dir), ipc.Stop); err != nil {
+			_ = a.client.Shutdown(stopCtx)
+			if err := waitStopped(stopCtx, ipc.Socket(dir), ipc.Stop); err != nil {
 				return fmt.Errorf("cannot restart daemon: %w", err)
 			}
 		}
@@ -331,6 +330,9 @@ var errNotFound = errors.New("not found")
 
 func match[T any](terminal style.Terminal, key, noun string, items []T, idName func(T) (id, name string), regex ...bool) (T, error) {
 	var zero T
+	if key == "" && (len(regex) == 0 || !regex[0]) {
+		return zero, fmt.Errorf("%s %w: %s", noun, errNotFound, key)
+	}
 	var re *regexp.Regexp
 	if len(regex) > 0 && regex[0] {
 		pattern := key

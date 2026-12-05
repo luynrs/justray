@@ -28,7 +28,7 @@ func (a *app) stop(cmd *cobra.Command, args []string) error {
 	ctx := cmd.Context()
 	client := ipc.New(socket)
 	if err := client.Ping(ctx); err != nil {
-		if !errors.Is(err, ipc.ErrNoDaemon) && !errors.Is(err, ipc.ErrVersion) {
+		if !errors.Is(err, ipc.ErrNoDaemon) && !errors.Is(err, ipc.ErrVersion) && !errors.Is(err, context.DeadlineExceeded) {
 			return err
 		}
 		if err := ctx.Err(); err != nil {

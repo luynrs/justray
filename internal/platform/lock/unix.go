@@ -7,6 +7,8 @@ import (
 	"os"
 
 	"golang.org/x/sys/unix"
+
+	"github.com/luynrs/justray/internal/ipc"
 )
 
 func Open(path string) (*os.File, error) {
@@ -21,6 +23,7 @@ func Open(path string) (*os.File, error) {
 		}
 		return nil, err
 	}
+	_ = ipc.Chown(path, file)
 	return file, nil
 }
 

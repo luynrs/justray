@@ -28,7 +28,8 @@ func Restart(_ string, _ *os.File) error {
 	if err != nil {
 		return err
 	}
-	command := "HOME=" + quote(home) + " JUSTRAY_UID=" + strconv.Itoa(os.Getuid()) + " JUSTRAY_GID=" + strconv.Itoa(os.Getgid()) + " " + quote(helper)
+	command := "HOME=" + quote(home) + " JUSTRAY_UID=" + strconv.Itoa(os.Getuid()) + " JUSTRAY_GID=" + strconv.Itoa(os.Getgid()) +
+		" JUSTRAY_DAEMON_PATH=" + quote(self) + " " + quote(helper)
 	for _, arg := range os.Args[1:] {
 		command += " " + quote(arg)
 	}
@@ -55,14 +56,17 @@ func Restart(_ string, _ *os.File) error {
 func TakeReservation(string) (*os.File, error) { return nil, nil }
 
 func sameHelper(source string) bool {
-	sourceSum, sourceErr := hash(source)
-	helperSum, helperErr := hash(helper)
-	info, err := os.Stat(helper)
-	if sourceErr != nil || helperErr != nil || err != nil {
+	info, err := os.Lstat(helper)
+	if err != nil || !info.Mode().IsRegular() {
 		return false
 	}
 	stat, ok := info.Sys().(*syscall.Stat_t)
-	return ok && stat.Uid == 0 && info.Mode().Perm()&0o111 != 0 && info.Mode().Perm()&0o022 == 0 && sourceSum == helperSum
+	if !ok || stat.Uid != 0 || info.Mode().Perm()&0o111 == 0 || info.Mode().Perm()&0o022 != 0 {
+		return false
+	}
+	sourceSum, sourceErr := hash(source)
+	helperSum, helperErr := hash(helper)
+	return sourceErr == nil && helperErr == nil && sourceSum == helperSum
 }
 
 func quote(s string) string { return "'" + strings.ReplaceAll(s, "'", "'\\''") + "'" }

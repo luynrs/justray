@@ -173,8 +173,12 @@ func (m *Model) updateSnapshot(msg pushed) tea.Cmd {
 		if !initial {
 			m.setErr(subWarning(m.snapshot.Subscriptions, msg.snapshot.Subscriptions))
 		}
-		if msg.snapshot.Status.Error != m.snapshot.Status.Error {
-			m.setErr(msg.snapshot.Status.Error)
+		if previous, current := m.snapshot.Status.Error, msg.snapshot.Status.Error; current != previous {
+			if current != "" {
+				m.setErr("Error: " + current)
+			} else if m.err == "Error: "+previous {
+				m.err = ""
+			}
 		}
 		m.snapshot = msg.snapshot
 		m.groups = tree.Groups(m.snapshot.Subscriptions, m.snapshot.Nodes)

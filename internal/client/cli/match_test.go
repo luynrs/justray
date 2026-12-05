@@ -43,8 +43,10 @@ func TestMatch(t *testing.T) {
 		t.Errorf("shared id: got %q, %v; want the first hit, nil", got.name, err)
 	}
 
-	if _, err := match(false, "zzz", "node", items, idName); !errors.Is(err, errNotFound) {
-		t.Errorf("match(zzz): want notFoundError, got %v", err)
+	for _, key := range []string{"", "zzz"} {
+		if _, err := match(false, key, "node", items, idName); !errors.Is(err, errNotFound) {
+			t.Errorf("match(%q): want notFoundError, got %v", key, err)
+		}
 	}
 	if _, err := match(false, "frankfurt", "node", items, idName); errors.Is(err, errNotFound) {
 		t.Errorf("match(frankfurt): want ambiguity error, got %v", err)

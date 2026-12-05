@@ -3,6 +3,7 @@ package tui
 import (
 	"context"
 	"errors"
+	"os"
 	"time"
 
 	tea "charm.land/bubbletea/v2"
@@ -52,7 +53,7 @@ func watch(ctx context.Context, c *ipc.Client, ch chan<- pushed) tea.Cmd {
 				case <-ctx.Done():
 				}
 			})
-			if !errors.Is(err, ipc.ErrVersion) {
+			if !errors.Is(err, ipc.ErrVersion) && !errors.Is(err, os.ErrPermission) {
 				err = nil
 			}
 			select {

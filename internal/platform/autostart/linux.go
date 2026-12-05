@@ -91,7 +91,6 @@ func enable(ctx context.Context) error {
 	if err := os.WriteFile(path, fmt.Appendf(nil, unit, strings.NewReplacer(`\`, `\\`, `"`, `\"`, "%", "%%").Replace(bin)), 0o600); err != nil {
 		return err
 	}
-
 	if _, err := run(ctx, exec.CommandContext(ctx, "systemctl", "--user", "daemon-reload")); err != nil {
 		return err
 	}
@@ -108,6 +107,9 @@ func disable(ctx context.Context) error {
 		return fmt.Errorf("%s is managed elsewhere", path)
 	}
 
+	if _, err := os.Lstat(path); errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
 	if _, err := run(ctx, exec.CommandContext(ctx, "systemctl", "--user", "disable", "justrayd.service")); err != nil {
 		return err
 	}

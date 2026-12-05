@@ -22,7 +22,7 @@ const task = `<Task version="1.2" xmlns="http://schemas.microsoft.com/windows/20
 	<Triggers><LogonTrigger><Enabled>true</Enabled></LogonTrigger></Triggers>
 	<Principals><Principal id="Author">
 		<LogonType>InteractiveToken</LogonType>
-		<RunLevel>HighestAvailable</RunLevel>
+		<RunLevel>LeastPrivilege</RunLevel>
 	</Principal></Principals>
 	<Settings>
 		<DisallowStartIfOnBatteries>false</DisallowStartIfOnBatteries>

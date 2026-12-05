@@ -84,11 +84,12 @@ func followLog(ctx context.Context, path string, out io.Writer) error {
 			select {
 			case <-ctx.Done():
 				return nil
-			case <-w.Events:
-			case err := <-w.Errors:
-				if err != nil {
-					return err
+			case _, ok := <-w.Events:
+				if !ok {
+					return nil
 				}
+			case err := <-w.Errors:
+				return err
 			}
 		}
 	}
@@ -123,13 +124,11 @@ func followFile(ctx context.Context, w *fsnotify.Watcher, path string, out io.Wr
 				return nil
 			}
 			if filepath.Clean(ev.Name) == path && (ev.Has(fsnotify.Remove) || ev.Has(fsnotify.Rename)) {
-				_, _ = io.Copy(out, f)
-				return nil
-			}
-		case err := <-w.Errors:
-			if err != nil {
+				_, err := io.Copy(out, f)
 				return err
 			}
+		case err := <-w.Errors:
+			return err
 		}
 	}
 }

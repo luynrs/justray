@@ -39,7 +39,7 @@ func (d Data) header(s ipc.Subscription, collapsed, selected bool) string {
 func (d Data) meta(s ipc.Subscription) string {
 	age := "never updated"
 	switch {
-	case s.Refreshing:
+	case d.Live && s.Refreshing:
 		age = "updated " + d.Spinner + " ago"
 	case !s.UpdatedAt.IsZero():
 		age = "updated " + style.Since(s.UpdatedAt)
@@ -87,7 +87,7 @@ func (d Data) info(node ipc.Node) string {
 
 func (d Data) dot(n ipc.Node, active bool) string {
 	switch {
-	case n.Probing:
+	case d.Live && n.Probing:
 		return style.Yellow.Render(d.Spinner)
 	case active:
 		return style.Green.Render(d.Terminal.Dot(true))

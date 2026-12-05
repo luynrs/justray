@@ -50,7 +50,7 @@ func (m *Model) probe() tea.Cmd {
 	}
 	var nodeID string
 	if row.Node != nil {
-		if row.Node.Probing {
+		if m.live && row.Node.Probing {
 			return nil
 		}
 		nodeID = row.Node.NodeID
@@ -81,14 +81,14 @@ func (m *Model) reorder(dir int) tea.Cmd {
 }
 
 func (m *Model) setTun(enable bool) tea.Cmd {
-	if m.connecting {
+	if m.connecting || m.snapshot.Settings.Port == 0 {
 		return nil
 	}
 	m.err = ""
-	m.connecting = m.connected()
-	selected := m.snapshot.Selected
-	return action(m.connecting, m.start, func() error {
-		return m.await(m.client.SetTun(m.watch, enable), selected, enable)
+	m.connecting = true
+	ref := m.snapshot.Status.NodeRef
+	return action(true, m.start, func() error {
+		return m.await(m.client.SetTun(m.watch, enable), ref, enable)
 	})
 }
 
