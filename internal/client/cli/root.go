@@ -70,6 +70,7 @@ Use "{{.CommandPath}} <command> --help" for more information about a command.{{e
 `
 
 func init() {
+	cobra.MousetrapHelpText = "" // allow launch tui directly
 	cobra.EnableCommandSorting = false
 	cobra.AddTemplateFunc("bold", style.Bold.Render)
 	cobra.AddTemplateFunc("cmdLine", cmdLine)

@@ -1,29 +1,58 @@
 version: 2
 project_name: justray
 
+before:
+  hooks:
+    - go run github.com/tc-hib/go-winres@v0.3.3 simply --icon .github/assets/justray.png --arch amd64,arm64 --out cmd/justray/rsrc --product-name JustRay --file-description JustRay --original-filename justray.exe --product-version {{ .Version }} --file-version {{ .Version }}
+    - go run github.com/tc-hib/go-winres@v0.3.3 simply --icon .github/assets/justray.png --arch amd64,arm64 --out cmd/justrayd/rsrc --product-name JustRay --file-description "JustRay Daemon" --original-filename justrayd.exe --product-version {{ .Version }} --file-version {{ .Version }}
+
 builds:
   - &common_build
-    id: justray
+    id: justray-linux
     main: ./cmd/justray
     binary: justray
     env: [CGO_ENABLED=0]
     tags: [with_quic, with_utls, with_gvisor, with_grpc, with_xhttp, with_awg, badlinkname]
     ldflags: ["-s -w -X github.com/luynrs/justray/internal/version.Version={{ .Version }}"]
-    goos: [linux, darwin, windows]
+    goos: [linux]
     goarch: [amd64, arm64]
 
   - <<: *common_build
-    id: justrayd
+    id: justray
+    goos: [darwin, windows]
+
+  - &daemon_build
+    <<: *common_build
+    id: justrayd-linux
     main: ./cmd/justrayd
     binary: justrayd
     ldflags: ['-s -w {{ if eq .Os "windows" }}-H windowsgui {{ end }}-X github.com/luynrs/justray/internal/version.Version={{ .Version }}']
 
+  - <<: *daemon_build
+    id: justrayd
+    goos: [darwin, windows]
+
 archives:
-  - name_template: 'justray-{{ .Version }}-{{ if eq .Os "darwin" }}macos{{ else }}{{ .Os }}{{ end }}-{{ .Arch }}'
+  - id: linux
+    ids: [justray-linux, justrayd-linux]
+    name_template: 'justray-{{ .Version }}-{{ .Os }}-{{ .Arch }}'
+    formats: [tar.gz]
+    files:
+      - LICENSE
+      - src: .github/assets/justray.desktop
+        strip_parent: true
+      - src: .github/assets/justray.png
+        strip_parent: true
+
+  - id: default
+    ids: [justray, justrayd]
+    name_template: 'justray-{{ .Version }}-{{ if eq .Os "darwin" }}macos{{ else }}{{ .Os }}{{ end }}-{{ .Arch }}'
     formats: [tar.gz]
     format_overrides:
       - goos: windows
         formats: [zip]
+    files:
+      - LICENSE
 
 checksum:
   name_template: checksums.txt
@@ -38,6 +67,12 @@ nfpms:
     contents:
       - src: LICENSE
         dst: /usr/share/doc/justray/LICENSE
+        file_info: { mode: 0644 }
+      - src: .github/assets/justray.desktop
+        dst: /usr/share/applications/justray.desktop
+        file_info: { mode: 0644 }
+      - src: .github/assets/justray.png
+        dst: /usr/share/icons/hicolor/256x256/apps/justray.png
         file_info: { mode: 0644 }
       - src: /usr/bin/justray
         dst: /usr/bin/jray
@@ -72,6 +107,7 @@ changelog:
 
 homebrew_casks:
   - name: justray
+    ids: [default]
     binaries: [justray, justrayd]
     repository:
       owner: luynrs
@@ -91,6 +127,7 @@ homebrew_casks:
 
 winget:
   - name: justray
+    ids: [default]
     publisher: luynrs
     package_identifier: luynrs.justray
     package_name: JustRay
@@ -116,6 +153,7 @@ winget:
 
 aurs:
   - name: justray-bin
+    ids: [linux]
     homepage: *url
     description: *desc
     license: *lic
@@ -129,6 +167,8 @@ aurs:
       install -Dm755 "./justray" "${pkgdir}/usr/bin/justray"
       install -Dm755 "./justrayd" "${pkgdir}/usr/bin/justrayd"
       ln -s justray "${pkgdir}/usr/bin/jray"
+      install -Dm644 "./justray.desktop" "${pkgdir}/usr/share/applications/justray.desktop"
+      install -Dm644 "./justray.png" "${pkgdir}/usr/share/icons/hicolor/256x256/apps/justray.png"
 
 release:
   name_template: "{{ .Version }}"

@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="../assets/logotype.png" width="480" alt="justray">
+  <img src="../assets/text.png" width="480" alt="justray">
 </p>
 
 <p align="center">

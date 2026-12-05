@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Version=1.0
+Name=JustRay
+GenericName=VPN Client
+Comment=Access the safe Internet
+Icon=justray
+Exec=justray
+Terminal=true
+Categories=Network;ConsoleOnly;
+Keywords=vpn;proxy;sing-box;xray;tunnel;

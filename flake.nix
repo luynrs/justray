@@ -56,6 +56,8 @@
             fileset = lib.fileset.unions [
               ./go.mod
               ./go.sum
+              ./.github/assets/justray.png
+              ./.github/assets/justray.desktop
               ./cmd
               ./internal
               ./LICENSE
@@ -89,6 +91,10 @@
           postInstall =
             ''
               ln -s justray $out/bin/jray
+            ''
+            + lib.optionalString stdenv.hostPlatform.isLinux ''
+              install -Dm644 .github/assets/justray.desktop "$out/share/applications/justray.desktop"
+              install -Dm644 .github/assets/justray.png "$out/share/icons/hicolor/256x256/apps/justray.png"
             ''
             + lib.optionalString (stdenv.buildPlatform.canExecute stdenv.hostPlatform) ''
               for cmd in justray jray; do
