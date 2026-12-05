@@ -110,7 +110,7 @@ func (m *Model) footer() string {
 			icon, iconStyle = m.spin.View(), style.Yellow
 		}
 		status = iconStyle.Render(icon) + " " + m.terminal.Sanitize(m.snapshot.Status.NodeName, m.emoji()) + " " + style.Gray.Render(m.terminal.Sep()) + " " + style.Uptime(m.snapshot.Status.Uptime())
-	case m.startup != nil:
+	case m.starting:
 		status = style.Yellow.Render(m.spin.View()) + " " + style.Gray.Render("starting daemon")
 	case busy:
 		status = style.Yellow.Render(m.spin.View()) + " " + style.Gray.Render("connecting")

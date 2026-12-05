@@ -10,18 +10,12 @@ import (
 	"github.com/luynrs/justray/internal/client/tui/style"
 )
 
-func (m *Model) openHelp(msg tea.Msg) bool {
-	switch msg := msg.(type) {
-	case tea.KeyPressMsg:
-		return msg.String() == "?"
-	case tea.MouseClickMsg:
-		if msg.Button != tea.MouseLeft || !m.hasBody() || msg.Y != m.h-2 || msg.X >= m.w {
-			return false
-		}
-		hint := m.helpHint()
-		return msg.X >= m.w-lipgloss.Width(hint) && strings.HasSuffix(m.footerHint(), hint)
+func (m *Model) helpAt(click tea.MouseClickMsg) bool {
+	if click.Button != tea.MouseLeft || !m.hasBody() || click.Y != m.h-2 || click.X >= m.w {
+		return false
 	}
-	return false
+	hint := m.helpHint()
+	return click.X >= m.w-lipgloss.Width(hint) && strings.HasSuffix(m.footerHint(), hint)
 }
 
 func (m *Model) shortcuts(width int) string {

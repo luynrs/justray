@@ -23,29 +23,33 @@ const (
 	modalDelete
 )
 
-func (m *Model) layout() (bounds, body image.Rectangle) {
+func (m *Model) resizeModal() {
+	if m.activeModal == modalNone {
+		return
+	}
 	width, height := min(max(m.w-4, 1), 60), min(max(m.h, 1), 9)
 	if m.w < 28 {
 		width = max(m.w, 1)
 	}
 	if m.activeModal == modalHelp {
-		height = min(max(m.h-2, 1), lipgloss.Height(m.shortcuts(max(width-6, 1)))+4)
+		height = max(m.h-2, 1)
+	}
+	insetX, insetY := 0, 0
+	if width >= 4 && height >= 3 {
+		insetX = 1 + min(2, (width-3)/2)
+	}
+	var shortcuts string
+	if m.activeModal == modalHelp {
+		shortcuts = m.shortcuts(width - 2*insetX)
+		height = min(height, lipgloss.Height(shortcuts)+4)
+	}
+	if insetX > 0 {
+		insetY = 1 + min(1, (height-3)/2)
 	}
 	left, top := max((m.w-width)/2, 0), max((m.h-height)/2, 0)
-	bounds = image.Rect(left, top, left+width, top+height)
-	body = bounds
-	if width >= 4 && height >= 3 {
-		paddingX, paddingY := min(2, (width-3)/2), min(1, (height-3)/2)
-		body = image.Rect(left+1+paddingX, top+1+paddingY, left+width-1-paddingX, top+height-1-paddingY)
-	}
-	return bounds, body
-}
-
-func (m *Model) resizeModal() {
-	if m.activeModal == modalNone {
-		return
-	}
-	_, body := m.layout()
+	m.modalBounds = image.Rect(left, top, left+width, top+height)
+	body := image.Rect(left+insetX, top+insetY, left+width-insetX, top+height-insetY)
+	m.modalBody = body
 	switch m.activeModal {
 	case modalAdd:
 		m.editor.SetWidth(body.Dx())
@@ -53,7 +57,7 @@ func (m *Model) resizeModal() {
 	case modalHelp:
 		m.help.SetWidth(body.Dx())
 		m.help.SetHeight(body.Dy())
-		m.help.SetContent(m.shortcuts(body.Dx()))
+		m.help.SetContent(shortcuts)
 	}
 }
 
@@ -65,14 +69,28 @@ func (m *Model) closeModal() {
 }
 
 func (m *Model) updateModal(msg tea.Msg) tea.Cmd {
-	switch msg := msg.(type) {
-	case tea.KeyPressMsg:
-		key := msg.String()
+	var key string
+	if pressed, ok := msg.(tea.KeyPressMsg); ok {
+		key = pressed.String()
 		if key == "esc" || (key == "?" && m.activeModal == modalHelp) {
 			m.closeModal()
 			return nil
 		}
-		if m.activeModal == modalHelp {
+	}
+	if event, ok := msg.(tea.MouseMsg); ok {
+		m.navigation.Reset()
+		if m.activeModal != modalHelp {
+			return nil
+		}
+		mouse := event.Mouse()
+		if !image.Pt(mouse.X, mouse.Y).In(m.modalBody) {
+			return nil
+		}
+	}
+	var cmd tea.Cmd
+	switch m.activeModal {
+	case modalHelp:
+		if key != "" {
 			if len(key) == 1 && key[0] >= '0' && key[0] <= '9' {
 				m.navigation.Reset()
 				return nil
@@ -89,7 +107,9 @@ func (m *Model) updateModal(msg tea.Msg) tea.Cmd {
 				return nil
 			}
 		}
-		if key == "enter" && m.activeModal == modalAdd {
+		m.help, cmd = m.help.Update(msg)
+	case modalAdd:
+		if key == "enter" {
 			url := strings.TrimSpace(m.editor.Value())
 			m.closeModal()
 			if url == "" {
@@ -100,7 +120,9 @@ func (m *Model) updateModal(msg tea.Msg) tea.Cmd {
 				return err
 			})
 		}
-		if key == "enter" && m.activeModal == modalDelete {
+		m.editor, cmd = m.editor.Update(msg)
+	case modalDelete:
+		if key == "enter" {
 			target := m.deleteTarget
 			m.closeModal()
 			return action(false, m.start, func() error {
@@ -110,26 +132,12 @@ func (m *Model) updateModal(msg tea.Msg) tea.Cmd {
 				return m.client.RemoveNode(m.watch, target.Node.Ref())
 			})
 		}
-	case tea.MouseMsg:
-		m.navigation.Reset()
-		_, body := m.layout()
-		mouse := msg.Mouse()
-		if m.activeModal != modalHelp || !image.Pt(mouse.X, mouse.Y).In(body) {
-			return nil
-		}
-	}
-	var cmd tea.Cmd
-	switch m.activeModal {
-	case modalAdd:
-		m.editor, cmd = m.editor.Update(msg)
-	case modalHelp:
-		m.help, cmd = m.help.Update(msg)
 	}
 	return cmd
 }
 
 func (m *Model) modal(background string) string {
-	bounds, body := m.layout()
+	bounds, body := m.modalBounds, m.modalBody
 	var title, content string
 	switch m.activeModal {
 	case modalAdd:

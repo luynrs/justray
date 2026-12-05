@@ -205,7 +205,7 @@ func (s *Model) Update(msg tea.Msg) (closed bool, cmd tea.Cmd) {
 		case "enter":
 			if s.assign(s.at(), s.input.Value()) {
 				s.input.Blur()
-				s.move(0)
+				s.reveal()
 			}
 			return false, nil
 		}
@@ -256,7 +256,7 @@ func (s *Model) key(key string) (bool, tea.Cmd) {
 
 	case "d":
 		if f := s.at(); f.removable() && s.assign(f, "") {
-			s.move(0)
+			s.reveal()
 		}
 	}
 	return false, nil
@@ -489,40 +489,24 @@ func (s *Model) at() field { return s.rows[s.cursor] }
 
 func (s *Model) navigate(motion navigation.Motion) {
 	switch motion.Action {
-	case navigation.Move:
-		s.move(motion.Distance(s.height, len(s.editable)))
+	case 0:
+		return
 	case navigation.Reorder:
 		s.reorder(motion.Direction)
-	case navigation.Line:
-		s.focus(s.editable[min(motion.Count-1, len(s.editable)-1)])
-		s.reveal()
-	case navigation.Last:
-		s.focus(s.editable[len(s.editable)-1])
-		s.reveal()
-	case navigation.Page, navigation.HalfPage:
-		extra := s.extra()
-		delta := motion.Distance(s.height, s.total(extra))
-		target := s.layout[s.cursor].start + delta
-		index := sort.Search(len(s.editable), func(i int) bool { return s.bounds(s.editable[i], extra).start >= target })
-		if delta < 0 && (index == len(s.editable) || s.bounds(s.editable[index], extra).start != target) {
-			index--
-		}
-		s.focus(s.editable[min(max(index, 0), len(s.editable)-1)])
-		s.scroll += delta
-		s.reveal()
 	case navigation.Scroll:
 		s.scrollBy(motion.Distance(s.height, s.total(s.extra())))
+	default:
+		extra := s.extra()
+		index, _ := slices.BinarySearch(s.editable, s.cursor)
+		index, scroll := motion.Selection(index, len(s.editable), s.height, s.total(extra), func(i int) int {
+			return s.bounds(s.editable[i], extra).start
+		})
+		if motion.Action != navigation.Move || s.editable[index] != s.cursor {
+			s.focus(s.editable[index])
+		}
+		s.scroll += scroll
+		s.reveal()
 	}
-}
-
-// move skips list headings
-func (s *Model) move(delta int) {
-	cursor, _ := slices.BinarySearch(s.editable, s.cursor)
-	cursor = s.editable[min(max(cursor+delta, 0), len(s.editable)-1)]
-	if cursor != s.cursor {
-		s.focus(cursor)
-	}
-	s.reveal()
 }
 
 func (s *Model) switchTab(delta int) {

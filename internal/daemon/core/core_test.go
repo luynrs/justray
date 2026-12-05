@@ -100,8 +100,11 @@ func TestConnection(t *testing.T) {
 func TestRestore(t *testing.T) {
 	fake := &fakeEngine{}
 	app := testCore(t, fake, store.State{
-		Active:        domain.NodeRef{SubscriptionID: "sub", NodeID: "node"},
-		Subscriptions: []store.Subscription{{ID: "sub", Nodes: []domain.Node{{ID: "node"}}}},
+		Active:  domain.NodeRef{SubscriptionID: "sub", NodeID: "node"},
+		Pending: &store.Pending{Ref: domain.NodeRef{SubscriptionID: "sub", NodeID: "pending"}, Tun: true},
+		Subscriptions: []store.Subscription{{ID: "sub", Nodes: []domain.Node{
+			{ID: "node"}, {ID: "pending", TLS: &domain.TLS{Insecure: true}},
+		}}},
 	})
 	app.stMu.Lock()
 	app.state.Settings.Autostart = "on"
@@ -109,12 +112,12 @@ func TestRestore(t *testing.T) {
 	if err := app.Restore(); err != nil {
 		t.Fatal(err)
 	}
-	if !app.Snapshot().Status.Connected || fake.spec.Node.ID != "node" {
-		t.Fatalf("saved connection was not restored: %+v", app.Snapshot().Status)
+	if status := app.Snapshot().Status; !status.Connected || status.Tun || fake.spec.Node.ID != "node" || status.Error != "insecure TLS is not supported" {
+		t.Fatalf("expected the saved connection and the pending TUN error, got %+v", status)
 	}
 	app.Shutdown()
 	state, err := app.store.Load()
-	if err != nil || app.Snapshot().Status.Connected || !fake.stopped || state.Active.NodeID != "node" {
+	if err != nil || app.Snapshot().Status.Connected || !fake.stopped || state.Active.NodeID != "node" || state.Pending != nil {
 		t.Fatalf("shutdown lost saved connection: %+v, %v", state, err)
 	}
 }

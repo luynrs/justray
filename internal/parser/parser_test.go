@@ -36,7 +36,7 @@ func TestParseURI(t *testing.T) {
 		"socks alias": {"socks://user:pass@example.com:1080#node", domain.SOCKS, "example.com", 1080},
 		"wireguard":   {"wireguard://priv%2Fkey@example.com:51820?publickey=pub%2Bkey&address=10.0.0.2%2F32#node", domain.WG, "example.com", 51820},
 		"wg alias":    {"wg://priv@example.com:51820?publickey=pub&address=10.0.0.2%2F32#node", domain.WG, "example.com", 51820},
-		"shadowtls":   {"shadowtls://:secret@example.com:443?version=3&sni=cloud.example#node", domain.Shadow, "example.com", 443},
+		"shadowtls":   {"shadowtls://:secret@example.com:443?version=0&sni=cloud.example#node", domain.Shadow, "example.com", 443},
 		"stls alias":  {"shadow-tls://secret@example.com:443#node", domain.Shadow, "example.com", 443},
 		"stls":        {"stls://secret@example.com:443#node", domain.Shadow, "example.com", 443},
 		"http":        {"http://user:pass@example.com:80#node", domain.HTTP, "example.com", 80},
@@ -57,6 +57,9 @@ func TestParseURI(t *testing.T) {
 			}
 			if testCase.protocol == domain.WG && len(node.WireGuard) == 0 {
 				t.Fatal("missing WireGuard settings")
+			}
+			if testCase.protocol == domain.Shadow && (node.ShadowTLS == nil || node.ShadowTLS.Version != 3) {
+				t.Fatalf("expected ShadowTLS v3, got %+v", node.ShadowTLS)
 			}
 			if node.Obfs != "" || node.ObfsPassword != "" {
 				t.Fatal("unexpected obfuscation")

@@ -1,6 +1,9 @@
 package navigation
 
-import "math"
+import (
+	"math"
+	"sort"
+)
 
 type Action uint8
 
@@ -95,4 +98,24 @@ func (motion Motion) Distance(height, limit int) int {
 		return motion.Direction * limit
 	}
 	return motion.Direction * max(motion.Count, 1) * step
+}
+
+func (motion Motion) Selection(cursor, count, height, lines int, position func(int) int) (int, int) {
+	var scroll int
+	switch motion.Action {
+	case Move:
+		cursor += motion.Distance(height, count)
+	case Line:
+		cursor = motion.Count - 1
+	case Last:
+		cursor = count - 1
+	case Page, HalfPage:
+		scroll = motion.Distance(height, lines)
+		target := position(cursor) + scroll
+		cursor = sort.Search(count, func(i int) bool { return position(i) >= target })
+		if scroll < 0 && (cursor == count || position(cursor) != target) {
+			cursor--
+		}
+	}
+	return min(max(cursor, 0), count-1), scroll
 }

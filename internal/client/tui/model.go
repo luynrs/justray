@@ -2,6 +2,7 @@ package tui
 
 import (
 	"context"
+	"image"
 	"image/color"
 	"time"
 
@@ -45,15 +46,17 @@ type Model struct {
 	filter       textinput.Model
 	help         viewport.Model
 	activeModal  modalKind
+	modalBounds  image.Rectangle
+	modalBody    image.Rectangle
 	dimmedColors map[color.Color]color.Color
 
 	live       bool
 	updates    chan pushed
 	watch      context.Context
 	stop       context.CancelFunc
+	starting   bool
 	connecting bool
 	start      func() error
-	startup    tea.Cmd
 
 	err     string
 	errAt   time.Time
@@ -92,14 +95,16 @@ func New(c *ipc.Client, start func(context.Context) error) *Model {
 	m.help.SoftWrap = true
 	if start != nil {
 		m.start = func() error { return start(watch) }
-		m.startup = func() tea.Msg { return started{err: start(watch)} }
+		m.starting = true
 	}
 	return m
 }
 
 func (m *Model) Init() tea.Cmd {
-	start := m.startup
-	if start == nil {
+	var start tea.Cmd
+	if m.starting {
+		start = func() tea.Msg { return started{err: m.start()} }
+	} else {
 		start = watch(m.watch, m.client, m.updates)
 	}
 	var spin tea.Cmd
@@ -110,7 +115,7 @@ func (m *Model) Init() tea.Cmd {
 }
 
 func (m *Model) needsSpinner() bool {
-	return m.connecting || m.startup != nil || m.live && m.busy
+	return m.connecting || m.starting || m.live && m.busy
 }
 
 func (m *Model) syncTTY() {

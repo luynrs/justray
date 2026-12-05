@@ -14,14 +14,15 @@ import (
 func (c *Core) Restore() error {
 	return c.change(c.ctx, false, func(ctx context.Context) error {
 		state := c.current()
-		if state.Pending != nil {
-			if node, ref, err := find(state.Subscriptions, state.Pending.Ref); err == nil {
-				if err := c.external(func() error { return c.conn.Restore(node, ref, state.Settings, state.Pending.Tun) }); errors.Is(err, ipc.ErrElevate) {
-					return err
-				}
-				if status := c.conn.Status(); status.Connected && status.NodeRef == ref && status.Tun == state.Pending.Tun {
-					state.Active, state.Last, state.Tun = ref, ref, state.Pending.Tun
-				}
+		var restoreErr error
+		if pending := state.Pending; pending != nil {
+			ref, err := c.restoreSaved(ctx, state, pending.Ref, pending.Tun)
+			if errors.Is(err, ipc.ErrElevate) {
+				return err
+			}
+			restoreErr = err
+			if err == nil && ref.NodeID != "" {
+				state.Active, state.Last, state.Tun = ref, ref, pending.Tun
 			}
 			state.Pending = nil
 			state.Collapsed = c.current().Collapsed
@@ -29,33 +30,42 @@ func (c *Core) Restore() error {
 				return err
 			}
 		}
-		status := c.conn.Status()
-		if state.Settings.Autostart == "on" && !status.Connected && status.Error == "" && state.Active.NodeID != "" {
-			if node, ref, err := find(state.Subscriptions, state.Active); err == nil {
-				if err := c.external(func() error { return c.conn.Restore(node, ref, state.Settings, state.Tun) }); errors.Is(err, ipc.ErrElevate) {
-					return err
-				}
+		if state.Settings.Autostart == "on" && !c.conn.Status().Connected {
+			_, err := c.restoreSaved(ctx, state, state.Active, state.Tun)
+			if errors.Is(err, ipc.ErrElevate) {
+				return err
 			}
+			restoreErr = errors.Join(restoreErr, err)
+		}
+		if restoreErr != nil {
+			c.conn.SetError(restoreErr)
 		}
 		return nil
 	})
 }
 
 func (c *Core) RestoreFailed(err error) {
-	_ = c.change(c.ctx, false, func(context.Context) error {
+	_ = c.change(c.ctx, false, func(ctx context.Context) error {
 		state := c.current()
 		if state.Pending != nil {
 			state.Pending = nil
 			err = errors.Join(err, c.commit(state))
-			if !state.Tun && state.Active.NodeID != "" {
-				if node, ref, findErr := find(state.Subscriptions, state.Active); findErr == nil {
-					err = errors.Join(err, c.external(func() error { return c.conn.Restore(node, ref, state.Settings, false) }))
-				}
+			if !state.Tun {
+				_, restoreErr := c.restoreSaved(ctx, state, state.Active, false)
+				err = errors.Join(err, restoreErr)
 			}
 		}
 		c.conn.SetError(err)
 		return nil
 	})
+}
+
+func (c *Core) restoreSaved(ctx context.Context, state store.State, saved domain.NodeRef, tun bool) (domain.NodeRef, error) {
+	node, ref, err := find(state.Subscriptions, saved)
+	if err != nil {
+		return domain.NodeRef{}, nil
+	}
+	return ref, c.external(func() error { return c.conn.Connect(ctx, node, ref, state.Settings, tun) })
 }
 
 func (c *Core) RestartRequested() <-chan struct{} { return c.restart }

@@ -115,6 +115,7 @@ func main() {
 			if !errors.Is(err, ipc.ErrElevate) {
 				log.Fatal("cannot restore state: ", err)
 			}
+			log.Info("restoring TUN requires elevation")
 			reservation, err := lock.Open(socket + ".elevation.lock")
 			for deadline := time.Now().Add(30 * time.Second); errors.Is(err, lock.ErrLocked) && time.Now().Before(deadline); {
 				time.Sleep(ipc.Retry)

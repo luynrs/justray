@@ -17,7 +17,6 @@ import (
 )
 
 type Service struct {
-	ctx     context.Context
 	logPath string
 
 	mu     sync.RWMutex
@@ -30,7 +29,7 @@ func New(ctx context.Context, dir string, newEngine func(context.Context, string
 		newEngine = engine.New
 	}
 	path := ipc.EngineLog(dir)
-	return &Service{ctx: ctx, logPath: path, eng: newEngine(ctx, path)}
+	return &Service{logPath: path, eng: newEngine(ctx, path)}
 }
 
 func (s *Service) Connect(ctx context.Context, n domain.Node, ref domain.NodeRef, settings domain.Settings, tun bool) error {
@@ -53,18 +52,6 @@ func (s *Service) Disconnect(ctx context.Context) error {
 		log.Info("disconnected from ", name)
 	}
 	return nil
-}
-
-func (s *Service) Restore(n domain.Node, ref domain.NodeRef, settings domain.Settings, tun bool) error {
-	err := s.apply(s.ctx, n, ref, settings, tun, true)
-	if errors.Is(err, ipc.ErrElevate) {
-		log.Info("restoring TUN requires elevation")
-		return err
-	}
-	if err != nil {
-		s.SetError(err)
-	}
-	return err
 }
 
 func (s *Service) SetError(err error) {

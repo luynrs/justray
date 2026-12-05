@@ -88,13 +88,11 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.syncTTY()
 
 	case started:
-		if m.startup != nil {
-			m.startup = nil
-			if m.watch.Err() == nil {
-				m.setErr(style.ErrorText(msg.err))
-				cmd = watch(m.watch, m.client, m.updates)
-			}
+		if m.starting && m.watch.Err() == nil {
+			m.setErr(style.ErrorText(msg.err))
+			cmd = watch(m.watch, m.client, m.updates)
 		}
+		m.starting = false
 
 	case tea.FocusMsg:
 		m.focused = time.Now()
@@ -112,19 +110,18 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 }
 
 func (m *Model) updateInput(msg tea.Msg) tea.Cmd {
-	if key, ok := msg.(tea.KeyPressMsg); ok && key.String() == "ctrl+c" {
+	key, keyPressed := msg.(tea.KeyPressMsg)
+	if keyPressed && key.String() == "ctrl+c" {
 		return m.quit()
 	}
-	if m.saving {
-		return nil
-	}
-	if _, ok := msg.(tea.MouseClickMsg); ok && time.Since(m.focused) < ipc.Retry {
+	click, clicked := msg.(tea.MouseClickMsg)
+	if m.saving || clicked && time.Since(m.focused) < ipc.Retry {
 		return nil
 	}
 	if m.activeModal != modalNone {
 		return m.updateModal(msg)
 	}
-	if !m.editing() && m.openHelp(msg) {
+	if !m.editing() && (keyPressed && key.String() == "?" || clicked && m.helpAt(click)) {
 		m.navigation.Reset()
 		if m.dialog != nil {
 			m.dialog.CancelNavigation()
@@ -137,15 +134,14 @@ func (m *Model) updateInput(msg tea.Msg) tea.Cmd {
 	if m.dialog != nil {
 		return m.updateSettings(msg)
 	}
-	switch msg := msg.(type) {
-	case tea.KeyPressMsg:
-		return m.key(msg)
-	case tea.MouseMsg:
-		return m.mouse(msg)
-	default:
-		if m.filter.Focused() {
-			return m.updateFilter(msg)
-		}
+	if keyPressed {
+		return m.key(key)
+	}
+	if mouse, ok := msg.(tea.MouseMsg); ok {
+		return m.mouse(mouse)
+	}
+	if m.filter.Focused() {
+		return m.updateFilter(msg)
 	}
 	return nil
 }
@@ -158,7 +154,7 @@ func (m *Model) setErr(text string) {
 
 func (m *Model) updateSnapshot(msg pushed) tea.Cmd {
 	if !msg.live {
-		if m.startup == nil && !m.connecting {
+		if !m.starting && !m.connecting {
 			m.setErr(style.ErrorText(msg.err))
 		}
 		if !m.live {
@@ -324,25 +320,12 @@ func (m *Model) navigate(motion navigation.Motion) tea.Cmd {
 	switch motion.Action {
 	case navigation.Reorder:
 		return m.reorder(motion.Direction)
-	case navigation.Move:
-		m.cursor += motion.Distance(height, count)
-	case navigation.Page, navigation.HalfPage:
-		delta := motion.Distance(height, rows)
-		cursor, exact := slices.BinarySearch(m.list.Selectable, m.list.Selectable[m.cursor]+delta)
-		if delta < 0 && !exact {
-			cursor--
-		}
-		m.cursor, m.scroll = m.list.Reveal(cursor, m.scroll+delta, height)
-		return nil
 	case navigation.Scroll:
 		m.cursor, m.scroll = m.list.Clamp(m.cursor, m.scroll+motion.Distance(height, rows), height)
-		return nil
-	case navigation.Line:
-		m.cursor = motion.Count - 1
-	case navigation.Last:
-		m.cursor = count - 1
+	default:
+		cursor, scroll := motion.Selection(m.cursor, count, height, rows, m.list.Position)
+		m.cursor, m.scroll = m.list.Reveal(cursor, m.scroll+scroll, height)
 	}
-	m.cursor, m.scroll = m.list.Reveal(m.cursor, m.scroll, height)
 	return nil
 }
 

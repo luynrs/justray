@@ -1,15 +1,11 @@
 package connection
 
 import (
-	"bytes"
 	"context"
 	"errors"
 	"os"
-	"strings"
 	"testing"
 	"time"
-
-	"github.com/sagernet/sing-box/log"
 
 	"github.com/luynrs/justray/internal/domain"
 	"github.com/luynrs/justray/internal/engine"
@@ -17,30 +13,21 @@ import (
 	"github.com/luynrs/justray/internal/platform/elevate"
 )
 
-func TestRestoreFallback(t *testing.T) {
+func TestConnectRequiresElevation(t *testing.T) {
 	permission := errors.Join(os.ErrPermission, errors.New("operation not permitted"))
 	if !elevate.Needed(permission) {
 		t.Skip("requires a process without TUN privileges")
 	}
-	var logs bytes.Buffer
-	factory := log.NewDefaultFactory(t.Context(), log.Formatter{}, &logs, "", nil, false)
-	_ = factory.Start()
-	t.Cleanup(func() { _ = factory.Close() })
-	defer log.SetStdLogger(log.StdLogger())
-	log.SetStdLogger(factory.Logger())
 	fake := &fakeEngine{tunErr: permission}
 	service := New(t.Context(), t.TempDir(), func(context.Context, string) engine.Engine { return fake })
 	settings, _ := (domain.Settings{}).Normalize()
 	reference := domain.NodeRef{NodeID: "node"}
-	if err := service.Restore(domain.Node{ID: "node"}, reference, settings, true); !errors.Is(err, ipc.ErrElevate) {
-		t.Fatalf("restore elevation: %v", err)
+	if err := service.Connect(t.Context(), domain.Node{ID: "node"}, reference, settings, true); !errors.Is(err, ipc.ErrElevate) {
+		t.Fatalf("expected elevation requirement, got %v", err)
 	}
 	status := service.Status()
 	if status.Connected {
 		t.Fatalf("expected disconnected when TUN needs elevation, got status=%+v", status)
-	}
-	if !strings.Contains(logs.String(), "TUN requires elevation") {
-		t.Fatalf("elevation requirement was not logged: %s", logs.String())
 	}
 }
 

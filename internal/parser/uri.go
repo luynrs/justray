@@ -115,16 +115,16 @@ func link(uri string, protocol domain.Proto) (domain.Node, error) {
 		node.UDPRelayMode = cmp.Or(query.Get("udp_relay_mode"), query.Get("udp-relay-mode"), "native")
 	case domain.Shadow:
 		// shadowtls://password@host:port?version=3&sni=example.com#remark
-		version := 3
+		var version int
 		if value := strings.TrimSpace(query.Get("version")); value != "" {
 			version, err = strconv.Atoi(value)
-			if err != nil || version < 1 || version > 3 {
+			if err != nil || version < 0 || version > 3 {
 				return domain.Node{}, errors.New("shadowtls: invalid version")
 			}
 		}
 		node.TLS = tls(query, cmp.Or(query.Get("host"), host))
 		node.ShadowTLS = &domain.ShadowTLS{
-			Version:  version,
+			Version:  cmp.Or(version, 3),
 			Password: cmp.Or(password(parsedURL), query.Get("password"), query.Get("auth")),
 			SNI:      node.TLS.SNI,
 		}

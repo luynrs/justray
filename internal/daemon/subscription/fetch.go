@@ -58,7 +58,7 @@ func (s *Service) Refresh(ctx context.Context, sub store.Subscription) (store.Su
 			if len(via) >= 10 {
 				return errors.New("too many subscription redirects: 10")
 			}
-			// net/http copies headers from the original request on every hop.
+			// net/http copies headers from original req
 			if r.URL.Host != via[0].URL.Host {
 				for k := range s.device {
 					r.Header.Del(k)
