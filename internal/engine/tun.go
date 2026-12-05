@@ -2,6 +2,7 @@ package engine
 
 import (
 	"context"
+	"net"
 	"sync"
 
 	"github.com/sagernet/sing-box/adapter"
@@ -64,6 +65,9 @@ func (inbound *managedTun) Start(stage adapter.StartStage, scope *adapter.Scope)
 	inbound.access.Lock()
 	defer inbound.access.Unlock()
 	runtime := inbound.current
+	if runtime == nil {
+		return net.ErrClosed
+	}
 	return runtime.inbound.Start(stage, runtime.scope)
 }
 

@@ -25,8 +25,8 @@ func TestParseURI(t *testing.T) {
 		"vless":       {"vless://11111111-1111-1111-1111-111111111111@example.com:443?security=tls&sni=example.com#node", domain.VLESS, "example.com", 443},
 		"trojan":      {"trojan://secret@example.com:443#node", domain.Trojan, "example.com", 443},
 		"shadowsocks": {"ss://YWVzLTI1Ni1nY206cGFzcw==@example.com:8388#node", domain.SS, "example.com", 8388},
-		"hysteria":    {"hysteria://example.com:443?auth=secret&upmbps=50&downmbps=200#node", domain.HY1, "example.com", 443},
-		"hysteria2":   {"hysteria2://user:pass@example.com:443#node", domain.HY2, "example.com", 443},
+		"hysteria":    {"hysteria://example.com:443?auth=secret&upmbps=50&downmbps=200&obfs=none&obfsParam=ignored#node", domain.HY1, "example.com", 443},
+		"hysteria2":   {"hysteria2://user:pass@example.com:443?obfs=none&obfs-password=ignored#node", domain.HY2, "example.com", 443},
 		"hy2 alias":   {"hy2://user:pass@example.com:443#node", domain.HY2, "example.com", 443},
 		"tuic":        {"tuic://11111111-1111-1111-1111-111111111111:pass@example.com:443#node", domain.TUIC, "example.com", 443},
 		"tuic5":       {"tuic5://11111111-1111-1111-1111-111111111111:pass@example.com:443#node", domain.TUIC, "example.com", 443},
@@ -58,6 +58,9 @@ func TestParseURI(t *testing.T) {
 			if testCase.protocol == domain.WG && len(node.WireGuard) == 0 {
 				t.Fatal("missing WireGuard settings")
 			}
+			if node.Obfs != "" || node.ObfsPassword != "" {
+				t.Fatal("unexpected obfuscation")
+			}
 		})
 	}
 }
@@ -72,6 +75,7 @@ func TestParseURIRejects(t *testing.T) {
 		"ss://not-base64-and-no-at@x:1",     // undecodable
 		"vmess://not-base64-json",           // undecodable
 		"hysteria2://user:pass@example.com", // missing port
+		"ss://YWVzLTI1Ni1nY206cGFzcw@example.com:8388/?plugin=shadow-tls;version=0;password=p",
 		"vless://11111111-1111-1111-1111-111111111111@example.com:443?security=invalid",
 		"vmess://" + base64.StdEncoding.EncodeToString([]byte(`{"add":"example.com","port":443,"id":"11111111-1111-1111-1111-111111111111","tls":{}}`)),
 	}
@@ -106,7 +110,8 @@ func TestParseSubscriptionXray(t *testing.T) {
 			{"tag": "proxy", "protocol": "vless",
 			 "settings": {"vnext": [{"address": "1.2.3.4", "port": 443, "users": [{"id": "uuid", "flow": "xtls-rprx-vision"}]}]},
 			 "streamSettings": {"security": "reality", "realitySettings": {"publicKey": "pubkey", "shortId": "shortid"}}},
-			{"protocol": "vmess", "settings": {"vnext": [{"address": "1.2.3.4", "port": 443, "users": [{"id": "uuid"}]}]}},
+			{"protocol": "vmess", "settings": {"vnext": [{"address": "1.2.3.4", "port": 443, "users": [{"id": "uuid", "security": "AES-128-GCM"}]}]},
+			 "streamSettings": {"network": "ws", "wsSettings": {"headers": {"host": "cdn.example"}}}},
 			{"tag": "direct", "protocol": "freedom"}
 		]
 	}]`))
@@ -122,6 +127,9 @@ func TestParseSubscriptionXray(t *testing.T) {
 	}
 	if node.Auth.Flow != "xtls-rprx-vision" {
 		t.Fatalf("unexpected flow: %q", node.Auth.Flow)
+	}
+	if node := nodes[1]; node.Auth.Method != "aes-128-gcm" || node.Transport.Host != "cdn.example" {
+		t.Fatalf("unexpected vmess: %+v", node)
 	}
 }
 
@@ -165,8 +173,9 @@ func TestParseClashProtocols(t *testing.T) {
     server: 1.1.1.1
     port: 443
     auth-str: pass
-    up: "100 Mbps"
+    up: 100Mbps
     down: "200 Mbps"
+    obfs: none
   - name: tc
     type: tuic
     server: 1.1.1.1
@@ -204,7 +213,7 @@ func TestParseClashProtocols(t *testing.T) {
 	if nodes[3].Protocol != domain.HY2 || nodes[3].Obfs != "salamander" {
 		t.Fatalf("unexpected hy2: %+v", nodes[3])
 	}
-	if nodes[4].Protocol != domain.HY1 || nodes[4].UpMbps != 100 || nodes[4].DownMbps != 200 {
+	if nodes[4].Protocol != domain.HY1 || nodes[4].UpMbps != 100 || nodes[4].DownMbps != 200 || nodes[4].ObfsPassword != "" {
 		t.Fatalf("unexpected hy1: %+v", nodes[4])
 	}
 	if nodes[5].Protocol != domain.TUIC || nodes[5].Auth.UUID == "" {
@@ -251,7 +260,7 @@ func TestParseSingBox(t *testing.T) {
 		{"type":"hysteria2","tag":"hy2","server":"example.com","server_port":443,"password":"p",
 		 "obfs":{"type":"salamander","password":"obfs"}}
 	],"endpoints":[
-		{"type":"wireguard","tag":"wg","private_key":"priv","address":["10.0.0.2/32"],
+		{"type":"WireGuard","tag":"wg","private_key":"priv","address":["10.0.0.2/32"],
 		 "peers":[{"address":"example.com","port":51820,"public_key":"pub","reserved":[1,2,3]}]}
 	]}`
 	nodes, _, err := ParseSubscription([]byte(raw))
@@ -386,10 +395,13 @@ func TestWireGuardReserved(t *testing.T) {
 			t.Fatalf("reserved %q: err=%v, got %v, want %v", encoded, err, wg.Reserved, want)
 		}
 	}
-	n, err := ParseURI("wireguard://example.com:51820?private_key=priv&public_key=pub&preshared_key=psk&address=10.0.0.2/32")
+	n, err := ParseURI("wireguard://example.com:51820?private_key=priv&public_key=pub&preshared_key=psk&address=10.0.0.2/32&i1=<b+0xf6>&header_protection_key=abc+def;ghi=")
 	var wg outbound.WireGuard
 	if err != nil || json.Unmarshal(n.WireGuard, &wg) != nil || wg.PeerPublicKey != "pub" || wg.PreSharedKey != "psk" {
 		t.Fatalf("unexpected wg keys: err=%v, wg=%+v", err, n.WireGuard)
+	}
+	if wg.I1 != "<b 0xf6>" || wg.HeaderProtectionKey != "abc+def;ghi=" {
+		t.Fatalf("unexpected AWG fields: %+v", wg)
 	}
 }
 
@@ -422,15 +434,25 @@ func TestParseClashFingerprints(t *testing.T) {
 		"  - {name: cert, type: trojan, server: example.com, port: 443, password: p, fingerprint: " + strings.Repeat("a", 64) + "}\n" +
 		"  - {name: utls, type: trojan, server: example.com, port: 443, password: p, client-fingerprint: firefox, fingerprint: " + strings.Repeat("a", 64) + "}\n" +
 		"  - {name: stls, type: shadow-tls, server: example.com, port: 443, password: p, server_name: cloud.example}\n" +
-		"  - {name: wg, type: wg, server: example.com, port: 51820, private-key: priv, public-key: pub, address: 10.0.0.2/32}\n"
+		"  - {name: wg, type: wg, server: example.com, port: 51820, private-key: priv, public-key: pub, address: 10.0.0.2/32, reserved: '1,2,3'}\n"
 	nodes, warning, err := ParseSubscription([]byte(yaml))
 	if err != nil || len(nodes) != 2 || nodes[0].Protocol != domain.Shadow || nodes[1].Protocol != domain.WG || warning != "skipped nodes: 2 (insecure TLS is not supported: 2)" {
 		t.Fatalf("unexpected nodes: %v, err=%v", nodes, err)
+	}
+	var wg outbound.WireGuard
+	if err := json.Unmarshal(nodes[1].WireGuard, &wg); err != nil || !slices.Equal(wg.Reserved, []byte{1, 2, 3}) {
+		t.Fatalf("unexpected reserved bytes: %v, err=%v", wg.Reserved, err)
 	}
 }
 
 func TestSubscriptionGarbage(t *testing.T) {
 	if _, _, err := ParseSubscription([]byte("nothing here parses as anything\nnor does this")); err == nil {
 		t.Fatal("want error, got none")
+	}
+}
+
+func TestUpgradePath(t *testing.T) {
+	if got := upgradePath("/my%20ws?foo=bar&ed=2048"); got != "/my%20ws?foo=bar" {
+		t.Fatalf("upgradePath = %q, want %q", got, "/my%20ws?foo=bar")
 	}
 }

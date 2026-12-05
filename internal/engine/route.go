@@ -40,10 +40,10 @@ func match(list []string, action option.RuleAction) []option.Rule {
 }
 
 // #SC .srs
-func ruleSets(s domain.Settings) []option.RuleSet {
+func ruleSets(s domain.Settings, directDownload bool) []option.RuleSet {
 	downloadDetour := final(s)
-	if downloadDetour == "direct" {
-		downloadDetour = ""
+	if directDownload {
+		downloadDetour = "direct"
 	}
 	var sets []option.RuleSet
 	seen := make(map[string]bool)
@@ -58,8 +58,11 @@ func ruleSets(s domain.Settings) []option.RuleSet {
 			sets = append(sets, option.RuleSet{
 				Type: C.RuleSetTypeRemote, Tag: []string{tag}, Format: C.RuleSetFormatBinary,
 				RemoteOptions: option.RemoteRuleSet{
-					URL:        "https://raw.githubusercontent.com/SagerNet/sing-" + kind + "/rule-set/" + tag + ".srs",
-					HTTPClient: &option.HTTPClientOptions{DialerOptions: option.DialerOptions{Detour: downloadDetour}},
+					URL: "https://raw.githubusercontent.com/SagerNet/sing-" + kind + "/rule-set/" + tag + ".srs",
+					HTTPClient: &option.HTTPClientOptions{
+						DialerOptions:           option.DialerOptions{Detour: downloadDetour},
+						DisableEmptyDirectCheck: downloadDetour == "direct",
+					},
 				},
 			})
 		}

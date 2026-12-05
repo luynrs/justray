@@ -74,10 +74,7 @@ func link(uri string, protocol domain.Proto) (domain.Node, error) {
 	case domain.HY1:
 		node.Auth.Password = cmp.Or(password(parsedURL), query.Get("auth"), query.Get("auth_str"), query.Get("password"))
 		node.TLS = tls(query, host)
-		node.ObfsPassword = cmp.Or(query.Get("obfsParam"), query.Get("obfs_param"), query.Get("obfs-param"))
-		if node.ObfsPassword == "" && query.Get("obfs") != "xplus" {
-			node.ObfsPassword = query.Get("obfs")
-		}
+		node.ObfsPassword = hysteriaObfs(query.Get("obfs"), cmp.Or(query.Get("obfsParam"), query.Get("obfs_param"), query.Get("obfs-param")))
 		for _, bandwidth := range []struct {
 			field string
 			value *int
@@ -94,11 +91,8 @@ func link(uri string, protocol domain.Proto) (domain.Node, error) {
 		auth, _ := url.PathUnescape(strings.TrimPrefix(parsedURL.User.String(), ":"))
 		node.Auth.Password = cmp.Or(auth, query.Get("auth"), query.Get("password"))
 		node.TLS = tls(query, host)
-		node.ObfsPassword = cmp.Or(query.Get("obfs-password"), query.Get("obfs_password"), query.Get("obfs-param"), query.Get("obfsparam"))
-		node.Obfs = query.Get("obfs")
-		if node.Obfs == "" && node.ObfsPassword != "" {
-			node.Obfs = "salamander"
-		}
+		password := cmp.Or(query.Get("obfs-password"), query.Get("obfs_password"), query.Get("obfs-param"), query.Get("obfsparam"))
+		node.Obfs, node.ObfsPassword = hysteria2Obfs(query.Get("obfs"), password)
 	case domain.HTTP, domain.SOCKS:
 		node.Auth.Username = parsedURL.User.Username()
 		node.Auth.Password, _ = parsedURL.User.Password()
@@ -124,16 +118,37 @@ func link(uri string, protocol domain.Proto) (domain.Node, error) {
 		version := 3
 		if value := strings.TrimSpace(query.Get("version")); value != "" {
 			version, err = strconv.Atoi(value)
-			if err != nil {
+			if err != nil || version < 1 || version > 3 {
 				return domain.Node{}, errors.New("shadowtls: invalid version")
 			}
 		}
 		node.TLS = tls(query, cmp.Or(query.Get("host"), host))
 		node.ShadowTLS = &domain.ShadowTLS{
-			Version:  cmp.Or(version, 3),
+			Version:  version,
 			Password: cmp.Or(password(parsedURL), query.Get("password"), query.Get("auth")),
 			SNI:      node.TLS.SNI,
 		}
 	}
 	return node, nil
+}
+
+func hysteriaObfs(kind, password string) string {
+	switch strings.ToLower(kind) {
+	case "none":
+		return ""
+	case "xplus":
+		return password
+	default:
+		return cmp.Or(password, kind)
+	}
+}
+
+func hysteria2Obfs(kind, password string) (string, string) {
+	if strings.EqualFold(kind, "none") {
+		return "", ""
+	}
+	if kind == "" && password != "" {
+		kind = "salamander"
+	}
+	return kind, password
 }

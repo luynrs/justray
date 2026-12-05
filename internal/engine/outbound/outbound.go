@@ -309,6 +309,9 @@ func validate(options any) error {
 	case *option.ShadowsocksOutboundOptions:
 		valid, message = settings.Method != "" && settings.Password != "", "shadowsocks: missing method or password"
 	case *option.ShadowTLSOutboundOptions:
+		if settings.Version < 0 || settings.Version > 3 {
+			return errors.New("shadowtls: invalid version")
+		}
 		valid, message = settings.Password != "", "shadowtls: missing password"
 	}
 	if !valid {
@@ -384,12 +387,22 @@ func keyDefaults(options any) {
 
 func native(node domain.Node, tag string) (*option.Endpoint, []option.Outbound, error) {
 	if node.Protocol == domain.WG {
+		if len(node.Native) != 1 {
+			return nil, nil, errors.New("wireguard: expected single native endpoint")
+		}
 		var endpoint option.Endpoint
 		if err := SJSON.UnmarshalContext(Context, node.Native[0], &endpoint); err != nil {
 			return nil, nil, err
 		}
+		wg, ok := endpoint.Options.(*option.WireGuardEndpointOptions)
+		if !ok {
+			return nil, nil, errors.New("wireguard: invalid native endpoint")
+		}
+		if wg.Detour != "" {
+			return nil, nil, errors.New("unsupported native endpoint detour")
+		}
 		endpoint.Tag = tag
-		return &endpoint, nil, validate(endpoint.Options)
+		return &endpoint, nil, validate(wg)
 	}
 	outbounds := make([]option.Outbound, len(node.Native))
 	for index, raw := range node.Native {

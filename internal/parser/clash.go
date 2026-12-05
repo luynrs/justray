@@ -224,11 +224,7 @@ func clash(p clashProxy) (domain.Node, error) {
 		n.Auth = domain.Auth{Password: p.Password}
 		n.UpMbps, n.DownMbps = int(p.Up), int(p.Down)
 		n.TLS = tls
-		n.Obfs = p.Obfs
-		n.ObfsPassword = cmp.Or(p.ObfsPassword, p.ObfsParam)
-		if n.Obfs == "" && n.ObfsPassword != "" {
-			n.Obfs = "salamander"
-		}
+		n.Obfs, n.ObfsPassword = hysteria2Obfs(p.Obfs, cmp.Or(p.ObfsPassword, p.ObfsParam))
 
 	case "hysteria", "hy", "hy1":
 		auth := cmp.Or(p.AuthStr, p.Password)
@@ -238,7 +234,7 @@ func clash(p clashProxy) (domain.Node, error) {
 		n.Protocol = domain.HY1
 		n.Auth = domain.Auth{Password: auth}
 		n.TLS = tls
-		n.ObfsPassword = cmp.Or(p.ObfsPassword, p.Obfs)
+		n.ObfsPassword = hysteriaObfs(p.Obfs, cmp.Or(p.ObfsPassword, p.ObfsParam))
 		n.UpMbps, n.DownMbps = cmp.Or(int(p.Up), 100), cmp.Or(int(p.Down), 100)
 
 	case "tuic", "tuic5", "tuic-v5", "tuicv5":
@@ -301,9 +297,9 @@ func clash(p clashProxy) (domain.Node, error) {
 type mbps int
 
 func (bandwidth *mbps) UnmarshalYAML(node *yaml.Node) error {
-	value, _, _ := strings.Cut(strings.TrimSpace(node.Value), " ")
-	parsed, err := strconv.Atoi(value)
-	if err != nil {
+	value, _, _ := strings.Cut(strings.ToLower(strings.TrimSpace(node.Value)), " ")
+	parsed, err := strconv.Atoi(strings.TrimSpace(strings.TrimSuffix(value, "mbps")))
+	if err != nil || parsed < 0 {
 		return errors.New("invalid bandwidth")
 	}
 	*bandwidth = mbps(parsed)
@@ -314,14 +310,12 @@ type reserved []uint8
 
 func (value *reserved) UnmarshalYAML(node *yaml.Node) error {
 	var data []uint8
-	var err error
 	if node.Kind == yaml.SequenceNode {
-		err = node.Decode(&data)
+		if err := node.Decode(&data); err != nil {
+			return err
+		}
 	} else {
-		data, err = decode(node.Value)
-	}
-	if err != nil {
-		return err
+		data = parseReserved(node.Value)
 	}
 	if len(data) != 3 {
 		return fmt.Errorf("invalid reserved bytes (expected 3): %d", len(data))

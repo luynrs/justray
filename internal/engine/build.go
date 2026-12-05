@@ -1,6 +1,7 @@
 package engine
 
 import (
+	"cmp"
 	"net/netip"
 	"net/url"
 	"path/filepath"
@@ -45,12 +46,12 @@ func build(n domain.Node, s domain.Settings, logPath string, tun bool) *option.O
 		Route: &option.RouteOptions{
 			Final:                 final(s),
 			AutoDetectInterface:   true,
-			DefaultDomainResolver: &option.DomainResolveOptions{Server: "remote", Strategy: option.DomainStrategy(C.DomainStrategyPreferIPv4)},
+			DefaultDomainResolver: &option.DomainResolveOptions{Server: "remote", Strategy: cmp.Or(dnsStrategy[s.IPVersion], option.DomainStrategy(C.DomainStrategyPreferIPv4))},
 			Rules:                 rules(s),
-			RuleSet:               ruleSets(s),
+			RuleSet:               ruleSets(s, n.Protocol == domain.WG),
 		},
 	}
-	if len(options.Route.RuleSet) > 0 {
+	if len(options.Route.RuleSet) > 0 && logPath != "" {
 		options.Experimental = &option.ExperimentalOptions{CacheFile: &option.CacheFileOptions{
 			Enabled: true, Path: filepath.Join(filepath.Dir(filepath.Dir(logPath)), "cache.db"),
 		}}
@@ -70,7 +71,7 @@ func probeConfig(s domain.Settings) *option.Options {
 		Log: &option.LogOptions{Disabled: true},
 		Route: &option.RouteOptions{
 			AutoDetectInterface:   true,
-			DefaultDomainResolver: &option.DomainResolveOptions{Server: "remote", Strategy: option.DomainStrategy(C.DomainStrategyPreferIPv4)},
+			DefaultDomainResolver: &option.DomainResolveOptions{Server: "remote", Strategy: cmp.Or(dnsStrategy[s.IPVersion], option.DomainStrategy(C.DomainStrategyPreferIPv4))},
 		},
 		Outbounds: []option.Outbound{{Type: C.TypeDirect, Tag: "direct", Options: &option.DirectOutboundOptions{}}},
 		DNS: &option.DNSOptions{RawDNSOptions: option.RawDNSOptions{

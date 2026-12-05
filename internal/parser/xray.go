@@ -136,7 +136,7 @@ func (result *parseResult) xray(outbound xrayOutbound, remarks string, count int
 			node := domain.Node{Name: name, Server: next.Address, Port: next.Port}
 			switch protocol {
 			case "vmess":
-				node.Protocol, node.Auth = domain.VMess, domain.Auth{UUID: user.ID, AlterID: user.AlterID, Method: cmp.Or(user.Security, "auto")}
+				node.Protocol, node.Auth = domain.VMess, domain.Auth{UUID: user.ID, AlterID: user.AlterID, Method: strings.ToLower(cmp.Or(user.Security, "auto"))}
 			case "vless":
 				node.Protocol, node.Auth = domain.VLESS, domain.Auth{UUID: user.ID, Flow: user.Flow}
 			case "trojan":
@@ -180,13 +180,13 @@ func xrayTransport(s xrayStreamSettings) (domain.Transport, error) {
 		}
 		return domain.Transport{Network: "tcp", Mode: strings.ToLower(s.TCPSettings.Header.Type)}, nil
 	case "ws":
-		return domain.Transport{Network: network, Path: s.WSSettings.Path, Host: cmp.Or(s.WSSettings.Host, s.WSSettings.Headers["Host"])}, nil
+		return domain.Transport{Network: network, Path: s.WSSettings.Path, Host: cmp.Or(s.WSSettings.Host, xrayHostHeader(s.WSSettings.Headers))}, nil
 	case "httpupgrade":
-		transport := domain.Transport{Network: network, Path: upgradePath(s.HTTPUpgradeSettings.Path), Host: s.HTTPUpgradeSettings.Host}
-		headers := maps.Clone(s.HTTPUpgradeSettings.Headers)
-		for name, value := range headers {
+		settings := s.HTTPUpgradeSettings
+		transport := domain.Transport{Network: network, Path: upgradePath(settings.Path), Host: cmp.Or(settings.Host, xrayHostHeader(settings.Headers))}
+		headers := maps.Clone(settings.Headers)
+		for name := range headers {
 			if strings.EqualFold(name, "Host") {
-				transport.Host = cmp.Or(transport.Host, value)
 				delete(headers, name)
 			}
 		}
@@ -201,7 +201,7 @@ func xrayTransport(s xrayStreamSettings) (domain.Transport, error) {
 		transport := domain.Transport{Network: "http", Path: s.HTTPSettings.Path}
 		if len(s.HTTPSettings.Host) > 0 {
 			transport.Host = s.HTTPSettings.Host[0]
-		} else if hosts := s.HTTPSettings.Headers["Host"]; len(hosts) > 0 {
+		} else if hosts := xrayHostHeader(s.HTTPSettings.Headers); len(hosts) > 0 {
 			transport.Host = hosts[0]
 		}
 		return transport, nil
@@ -210,4 +210,17 @@ func xrayTransport(s xrayStreamSettings) (domain.Transport, error) {
 	default:
 		return domain.Transport{}, fmt.Errorf("unsupported xray transport: %s", network)
 	}
+}
+
+func xrayHostHeader[V any](headers map[string]V) V {
+	if host, ok := headers["Host"]; ok {
+		return host
+	}
+	for name, host := range headers {
+		if strings.EqualFold(name, "Host") {
+			return host
+		}
+	}
+	var zero V
+	return zero
 }

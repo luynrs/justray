@@ -25,8 +25,9 @@ func wireguard(uri string) (domain.Node, error) {
 	if err != nil {
 		return domain.Node{}, fmt.Errorf("wireguard: %w", err)
 	}
+	u.RawQuery = strings.ReplaceAll(u.RawQuery, ";", "%3B")
 	q := u.Query()
-	raw, _ := url.ParseQuery(strings.ReplaceAll(strings.ReplaceAll(u.RawQuery, "+", "%2B"), ";", "%3B"))
+	raw, _ := url.ParseQuery(strings.ReplaceAll(u.RawQuery, "+", "%2B"))
 	privateKey := u.User.Username()
 	if privateKey == "" {
 		privateKey = query(raw, q, "privatekey", "private_key", "private-key", "privkey")

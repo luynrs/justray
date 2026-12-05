@@ -72,6 +72,14 @@ func TestNodeSwitch(t *testing.T) {
 	if err := box.Apply(t.Context(), Spec{Node: first, Settings: settings}); err != nil {
 		t.Fatal(err)
 	}
+	pending := settings
+	pending.DNSHijack = "off"
+	if err := box.Apply(t.Context(), Spec{Node: first, Settings: pending}); err != nil {
+		t.Fatal(err)
+	}
+	if !rebuilds(box.settings, pending, true) {
+		t.Fatal("enabling TUN would reuse stale DNS hijack rules")
+	}
 	client := &http.Client{Transport: &http.Transport{
 		Proxy:             http.ProxyURL(&url.URL{Scheme: "http", Host: net.JoinHostPort("127.0.0.1", strconv.Itoa(settings.Port))}),
 		DisableKeepAlives: true,
@@ -239,6 +247,21 @@ func TestProbeEngine(t *testing.T) {
 	for _, id := range []string{"valid", "invalid", "wireguard"} {
 		if results[id].Alive || results[id].Duration != 0 || results[id].Failure == "" || results[id].Error == "" {
 			t.Errorf("failed node %s: %+v", id, results[id])
+		}
+	}
+}
+
+func TestWireGuardRuleSetDirectDetour(t *testing.T) {
+	settings, _ := (domain.Settings{}).Normalize()
+	settings.Direct = []string{"geoip:private"}
+
+	for proto, want := range map[domain.Proto]string{domain.WG: "direct", domain.HTTP: "proxy"} {
+		options := build(domain.Node{Protocol: proto}, settings, "", false)
+		if options.Experimental != nil || len(options.Route.RuleSet) != 1 {
+			t.Fatalf("%s: expected one remote rule-set without a disk cache", proto)
+		}
+		if got := options.Route.RuleSet[0].RemoteOptions.HTTPClient.Detour; got != want {
+			t.Errorf("%s rule-set detour = %q, want %q", proto, got, want)
 		}
 	}
 }

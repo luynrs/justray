@@ -29,7 +29,7 @@ type box struct {
 	lifetime   context.Context
 	runtime    context.Context
 	cancel     context.CancelFunc
-	settings   domain.Settings
+	settings   domain.Settings // settings used to build the running instance
 	logPath    string
 	probeSlots chan struct{}
 
@@ -55,8 +55,11 @@ func (e *box) Apply(ctx context.Context, spec Spec) error {
 	}
 	nodeChanged := e.node.ID != spec.Node.ID || outbound.ConfigKey(e.node) != outbound.ConfigKey(spec.Node)
 	tunChanged := spec.Tun != e.tun
+	wasWG, isWG := e.node.Protocol == domain.WG, spec.Node.Protocol == domain.WG
+	ruleSetDetourChanged := wasWG != isWG && final(spec.Settings) == "proxy" && len(ruleSets(spec.Settings, isWG)) > 0
 
 	if rebuilds(e.settings, spec.Settings, spec.Tun) || nodeChanged && tunChanged ||
+		spec.Tun && nodeChanged && (wasWG || isWG) || ruleSetDetourChanged ||
 		(e.systemProxy != nil) != (!spec.Tun && spec.Settings.ProxyType == "system") {
 		if err := e.Stop(); err != nil {
 			return err
@@ -68,7 +71,7 @@ func (e *box) Apply(ctx context.Context, spec Spec) error {
 	}
 	if tunChanged {
 		if spec.Tun {
-			return e.tunAdd()
+			return e.tunAdd(ctx)
 		}
 		return e.tunRemove()
 	}
@@ -167,7 +170,7 @@ func (e *box) swap(ctx context.Context, n domain.Node) error {
 	return nil
 }
 
-func (e *box) tunAdd() error {
+func (e *box) tunAdd(ctx context.Context) error {
 	logger := e.inst.LogFactory().NewLogger("inbound/tun[tun-in]")
 	inbound, loaded := e.inst.Inbound().Get("tun-in")
 	if !loaded {
@@ -178,11 +181,17 @@ func (e *box) tunAdd() error {
 	}
 	managed := inbound.(*managedTun)
 	for attempt := 0; ; attempt++ {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
 		err := managed.initialize(e.runtime)
 		for _, stage := range adapter.ListStartStages[1:] {
 			if err == nil {
 				err = managed.Start(stage, nil)
 			}
+		}
+		if err == nil {
+			err = ctx.Err()
 		}
 		if err == nil {
 			e.tun = true

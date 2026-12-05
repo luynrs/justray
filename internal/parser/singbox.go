@@ -4,9 +4,11 @@ import (
 	"cmp"
 	"encoding/json"
 	"errors"
+	"strings"
 
 	"github.com/sagernet/sing-box/option"
 	SJSON "github.com/sagernet/sing/common/json"
+	"github.com/sagernet/sing/common/json/badjson"
 
 	"github.com/luynrs/justray/internal/domain"
 	"github.com/luynrs/justray/internal/engine/outbound"
@@ -20,7 +22,7 @@ type singboxOutbound struct {
 }
 
 func singbox(entry singboxOutbound, companions map[string]singboxOutbound) (domain.Node, error) {
-	if entry.Type == "wireguard" {
+	if strings.EqualFold(entry.Type, "wireguard") {
 		return singboxWireGuard(entry)
 	}
 	var options option.Outbound
@@ -96,12 +98,10 @@ func singboxWireGuard(entry singboxOutbound) (domain.Node, error) {
 	if entry.Detour != "" {
 		return domain.Node{}, errors.New("unsupported native endpoint detour")
 	}
-	var endpoint option.Endpoint
-	err := SJSON.UnmarshalContext(outbound.Context, entry.raw, &endpoint)
-	if err != nil {
+	var settings option.WireGuardEndpointOptions
+	if err := badjson.UnmarshallExcludedContext(outbound.Context, entry.raw, entry, &settings); err != nil {
 		return domain.Node{}, err
 	}
-	settings := endpoint.Options.(*option.WireGuardEndpointOptions)
 	if len(settings.Peers) == 0 {
 		return domain.Node{}, errors.New("wireguard: missing peer")
 	}
@@ -116,7 +116,7 @@ func singboxWireGuard(entry singboxOutbound) (domain.Node, error) {
 	for _, address := range settings.Address {
 		w.Address = append(w.Address, address.String())
 	}
-	endpoint.Tag = "node"
+	endpoint := option.Endpoint{Type: "wireguard", Tag: "node", Options: &settings}
 	raw, err := SJSON.Marshal(&endpoint)
 	if err != nil {
 		return domain.Node{}, err

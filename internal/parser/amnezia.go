@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"math"
 	"slices"
 	"strconv"
 	"strings"
@@ -108,11 +109,15 @@ func amnezia(uri string) (domain.Node, error) {
 		PublicKey    string   `json:"server_pub_key"`
 		PreSharedKey string   `json:"psk_key"`
 		Address      string   `json:"client_ip"`
-		MTU          string   `json:"mtu"`
-		Keepalive    string   `json:"persistent_keep_alive"`
+
+		MTU       flexInt         `json:"mtu"`
+		Keepalive option.AWGRange `json:"persistent_keep_alive"`
 	}
 	if json.Unmarshal([]byte(selected.LastConfig), &client) != nil {
 		return domain.Node{}, errors.New("amnezia: invalid last_config client fields")
+	}
+	if client.MTU < 0 || uint64(client.MTU) > math.MaxUint32 {
+		return domain.Node{}, errors.New("amnezia: invalid mtu")
 	}
 	var fields map[string]any
 	if json.Unmarshal([]byte(selected.LastConfig), &fields) != nil {
@@ -127,25 +132,21 @@ func amnezia(uri string) (domain.Node, error) {
 	if err != nil {
 		return domain.Node{}, err
 	}
-	mtu, err := strconv.ParseUint(cmp.Or(client.MTU, "0"), 10, 32)
-	if err != nil {
-		return domain.Node{}, errors.New("amnezia: invalid mtu")
-	}
 	w := outbound.WireGuard{
 		AmneziaWGOptions: amnezia,
 		PrivateKey:       client.PrivateKey,
 		PeerPublicKey:    client.PublicKey,
 		PreSharedKey:     client.PreSharedKey,
 		Address:          addresses(client.Address, ""),
-		MTU:              uint32(mtu),
+		MTU:              uint32(client.MTU),
 	}
 	node := domain.Node{Server: strings.Trim(cmp.Or(client.HostName, profile.HostName), "[]"), Port: int(selected.Port)}
 	node.Name = cmp.Or(profile.Description, node.Server)
 	if client.Port != nil {
 		node.Port = int(*client.Port)
 	}
-	if keepalive := option.AWGRange(client.Keepalive); keepalive != "" {
-		w.PersistentKeepaliveInterval = &keepalive
+	if client.Keepalive != "" {
+		w.PersistentKeepaliveInterval = &client.Keepalive
 	}
 	return w.Node(node)
 }

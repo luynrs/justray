@@ -57,8 +57,7 @@ func xhttp(transport domain.Transport) (option.V2RayXHTTPOptions, error) {
 		if err := json.Unmarshal(value, &interval); err != nil {
 			return option.V2RayXHTTPOptions{}, fmt.Errorf("xhttp: invalid %s: expected integer or range", name)
 		}
-		// Xray's zero values select defaults for these fields.
-		if (interval == "0" || interval == "0-0") && (name == "x_padding_bytes" || name == "sc_max_each_post_bytes" || name == "sc_min_posts_interval_ms") {
+		if interval == "0" || interval == "0-0" {
 			interval = ""
 		}
 		fields[name], _ = json.Marshal(interval)

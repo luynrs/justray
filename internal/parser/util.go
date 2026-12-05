@@ -108,8 +108,8 @@ func upgradePath(path string) string {
 		if query := parsed.Query(); query.Get("ed") != "" {
 			query.Del("ed")
 			parsed.RawQuery = query.Encode()
-			path = parsed.String()
 		}
+		return parsed.String()
 	}
 	return (&url.URL{Path: path}).EscapedPath()
 }
