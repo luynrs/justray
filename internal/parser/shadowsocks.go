@@ -114,7 +114,7 @@ func shadowTLS(raw, host string) (*domain.ShadowTLS, error) {
 			stls.Password = value
 		case "version":
 			version, err := strconv.Atoi(strings.TrimSpace(value))
-			if err != nil || version < 1 || version > 3 {
+			if err != nil || version < 0 || version > 3 {
 				return nil, errors.New("shadowtls: invalid version")
 			}
 			stls.Version = version

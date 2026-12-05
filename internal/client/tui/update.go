@@ -169,10 +169,14 @@ func (m *Model) updateSnapshot(msg pushed) tea.Cmd {
 		if !initial {
 			m.setErr(subWarning(m.snapshot.Subscriptions, msg.snapshot.Subscriptions))
 		}
-		if previous, current := m.snapshot.Status.Error, msg.snapshot.Status.Error; current != previous {
-			if current != "" {
-				m.setErr("Error: " + current)
-			} else if m.err == "Error: "+previous {
+		previous, current := m.snapshot.Status, msg.snapshot.Status
+		if current.Error != previous.Error || current.Error != "" && current.Connected != previous.Connected {
+			switch {
+			case current.Error != "" && current.Connected:
+				m.setErr("Warning: " + current.Error)
+			case current.Error != "":
+				m.setErr("Error: " + current.Error)
+			case m.err == "Error: "+previous.Error || m.err == "Warning: "+previous.Error:
 				m.err = ""
 			}
 		}

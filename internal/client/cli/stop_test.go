@@ -143,7 +143,7 @@ func TestConnectLocked(t *testing.T) {
 	}
 	t.Cleanup(unlock)
 	startTestDaemon(t, dir, errors.New("restore failed"))
-	if err := (&app{}).start(t.Context()); err != nil {
+	if err := (&app{}).connect(t.Context(), true, nil); err != nil {
 		t.Fatalf("available daemon with a restore error: %v", err)
 	}
 }

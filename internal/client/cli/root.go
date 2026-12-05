@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"os/exec"
 	"os/signal"
@@ -99,18 +100,17 @@ func Execute() int {
 				return nil
 			}
 		}
-		switch cmd {
-		case rootCmd:
+		if cmd == rootCmd {
 			_, err := a.initClient()
 			return err
-		case statusCmd, subListCmd, downCmd:
-			return a.connect(cmd.Context(), false)
-		default:
-			return a.start(cmd.Context())
 		}
+		launch := cmd != statusCmd && cmd != subListCmd && cmd != downCmd
+		return a.connect(cmd.Context(), launch, cmd.ErrOrStderr())
 	}
 	rootCmd.RunE = func(cmd *cobra.Command, args []string) error {
-		return tui.Run(a.client, a.start)
+		return tui.Run(a.client, func(ctx context.Context) error {
+			return a.connect(ctx, true, nil)
+		})
 	}
 	upCmd.RunE = a.up
 	downCmd.RunE = a.down
@@ -171,16 +171,12 @@ func (a *app) initClient() (string, error) {
 	return dir, nil
 }
 
-func (a *app) start(ctx context.Context) error {
-	return a.connect(ctx, true)
-}
-
-func (a *app) connect(ctx context.Context, launch bool) error {
+func (a *app) connect(ctx context.Context, startMissing bool, warnings io.Writer) error {
 	dir, err := a.initClient()
 	if err != nil {
 		return err
 	}
-	if !launch {
+	if !startMissing {
 		if _, err := os.Stat(dir); errors.Is(err, os.ErrNotExist) {
 			return ctx.Err()
 		}
@@ -212,16 +208,15 @@ func (a *app) connect(ctx context.Context, launch bool) error {
 		}
 	}
 	pingErr := a.client.Ping(ctx)
+	if errors.Is(pingErr, context.DeadlineExceeded) {
+		pingErr = a.waitForDaemon(ctx, warnings, startMissing)
+	}
 	replacing := errors.Is(pingErr, ipc.ErrVersion)
+	missing := errors.Is(pingErr, ipc.ErrNoDaemon)
 	switch {
-	case pingErr == nil:
+	case pingErr == nil || missing && !startMissing:
 		return nil
-	case errors.Is(pingErr, context.DeadlineExceeded):
-		_, err := waitSnapshot(ctx, a.client)
-		return err
-	case !launch && errors.Is(pingErr, ipc.ErrNoDaemon):
-		return nil
-	case !launch || !replacing && !errors.Is(pingErr, ipc.ErrNoDaemon):
+	case !missing && !replacing:
 		return pingErr
 	}
 	bin, err := justrayd()
@@ -243,12 +238,8 @@ func (a *app) connect(ctx context.Context, launch bool) error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
-	if err := spawn(bin, dir); err != nil {
-		return fmt.Errorf("cannot start daemon: %w", err)
-	}
-	snapshot, err := waitSnapshot(ctx, a.client)
-	if err == nil && snapshot.Status.Error != "" {
-		err = errors.New(snapshot.Status.Error)
+	if err = spawn(bin, dir); err == nil {
+		err = a.waitForDaemon(ctx, warnings, true)
 	}
 	if err != nil && !errors.Is(err, context.Canceled) {
 		return fmt.Errorf("cannot start daemon: %w", err)
@@ -274,43 +265,39 @@ func spawn(bin, dir string) error {
 }
 
 func justrayd() (string, error) {
-	if bin := sibling("justrayd"); bin != "" {
-		return bin, nil
+	name := "justrayd"
+	if runtime.GOOS == "windows" {
+		name += ".exe"
 	}
-	if path, err := exec.LookPath(exeName("justrayd")); err == nil {
+	if self, err := os.Executable(); err == nil {
+		path := filepath.Join(filepath.Dir(self), name)
+		if _, err := os.Stat(path); err == nil {
+			return path, nil
+		}
+	}
+	if path, err := exec.LookPath(name); err == nil {
 		return path, nil
 	}
 	return "", errors.New("justrayd not found")
 }
 
-func exeName(name string) string {
-	if runtime.GOOS == "windows" {
-		return name + ".exe"
-	}
-	return name
-}
-
-func sibling(name string) string {
-	self, err := os.Executable()
-	if err != nil {
-		return ""
-	}
-	path := filepath.Join(filepath.Dir(self), exeName(name))
-	if _, err := os.Stat(path); err != nil {
-		return ""
-	}
-	return path
-}
-
-func waitSnapshot(ctx context.Context, c *ipc.Client) (ipc.Snapshot, error) {
+func (a *app) waitForDaemon(ctx context.Context, warnings io.Writer, checkStatus bool) error {
 	for {
-		snapshot, err := c.Snapshot(ctx)
+		snapshot, err := a.client.Snapshot(ctx)
+		if status := snapshot.Status; checkStatus && err == nil && status.Error != "" {
+			if !status.Connected {
+				return errors.New(status.Error)
+			}
+			if warnings != nil {
+				_, _ = lipgloss.Fprintln(warnings, style.Yellow.Render("Warning: "+a.clean(status.Error)))
+			}
+		}
 		if err == nil || errors.Is(err, ipc.ErrVersion) || errors.Is(err, os.ErrPermission) {
-			return snapshot, err
+			return err
 		}
 		select {
 		case <-ctx.Done():
-			return ipc.Snapshot{}, ctx.Err()
+			return ctx.Err()
 		case <-time.After(ipc.Retry):
 		}
 	}

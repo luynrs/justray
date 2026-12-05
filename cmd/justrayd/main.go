@@ -111,6 +111,25 @@ func main() {
 			log.Fatal("cannot start: ", err)
 		}
 		srv := server.New(ctx, app)
+		shutdown := func(restart bool) {
+			cancel()
+			done := make(chan struct{})
+			go func() {
+				_ = listener.Close()
+				srv.Shutdown()
+				app.Shutdown()
+				close(done)
+			}()
+			select {
+			case <-done:
+			case <-time.After(3 * time.Second):
+				if restart {
+					log.Fatal("shutdown timed out during elevation")
+				}
+				log.Warn("shutdown timed out")
+			}
+			unlock()
+		}
 		if err := app.Restore(); err != nil {
 			if !errors.Is(err, ipc.ErrElevate) {
 				log.Fatal("cannot restore state: ", err)
@@ -128,13 +147,9 @@ func main() {
 				lock.Close(reservation)
 				app.RestoreFailed(err)
 			} else {
-				cancel()
-				app.Shutdown()
-				_ = listener.Close()
-				unlock()
-				client := ipc.New(socket)
+				shutdown(true)
 				ready, finish := context.WithTimeout(context.Background(), 30*time.Second)
-				for client.Ping(ready) != nil && ready.Err() == nil {
+				for client := ipc.New(socket); client.Ping(ready) != nil && ready.Err() == nil; {
 					time.Sleep(ipc.Retry)
 				}
 				if err := ready.Err(); err != nil {
@@ -153,10 +168,7 @@ func main() {
 		go srv.AutoRefresh()
 
 		served := make(chan error, 1)
-		go func() {
-			served <- srv.Serve(listener)
-			close(served)
-		}()
+		go func() { served <- srv.Serve(listener) }()
 
 		restart := false
 		var serveErr error
@@ -172,25 +184,7 @@ func main() {
 			log.Error("listener failed: ", serveErr)
 		}
 		signal.Stop(sig)
-		cancel()
-
-		cleaned := make(chan struct{})
-		go func() {
-			for range served {
-			}
-			app.Shutdown()
-			close(cleaned)
-		}()
-		if restart {
-			<-cleaned
-		} else {
-			select {
-			case <-cleaned:
-			case <-time.After(3 * time.Second):
-				log.Warn("shutdown timed out")
-			}
-		}
-		unlock()
+		shutdown(restart)
 
 		if serveErr != nil {
 			os.Exit(1)

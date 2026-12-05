@@ -25,6 +25,7 @@ func TestParseURI(t *testing.T) {
 		"vless":       {"vless://11111111-1111-1111-1111-111111111111@example.com:443?security=tls&sni=example.com#node", domain.VLESS, "example.com", 443},
 		"trojan":      {"trojan://secret@example.com:443#node", domain.Trojan, "example.com", 443},
 		"shadowsocks": {"ss://YWVzLTI1Ni1nY206cGFzcw==@example.com:8388#node", domain.SS, "example.com", 8388},
+		"ss stls":     {"ss://YWVzLTI1Ni1nY206cGFzcw@example.com:8388/?plugin=shadow-tls;version=0;password=p", domain.SS, "example.com", 8388},
 		"hysteria":    {"hysteria://example.com:443?auth=secret&upmbps=50&downmbps=200&obfs=none&obfsParam=ignored#node", domain.HY1, "example.com", 443},
 		"hysteria2":   {"hysteria2://user:pass@example.com:443?obfs=none&obfs-password=ignored#node", domain.HY2, "example.com", 443},
 		"hy2 alias":   {"hy2://user:pass@example.com:443#node", domain.HY2, "example.com", 443},
@@ -55,13 +56,14 @@ func TestParseURI(t *testing.T) {
 			if node.Protocol != testCase.protocol || node.Server != testCase.server || node.Port != testCase.port {
 				t.Fatalf("got %s %s:%d, want %s %s:%d", node.Protocol, node.Server, node.Port, testCase.protocol, testCase.server, testCase.port)
 			}
-			if testCase.protocol == domain.WG && len(node.WireGuard) == 0 {
+			switch {
+			case testCase.protocol == domain.WG && len(node.WireGuard) == 0:
 				t.Fatal("missing WireGuard settings")
-			}
-			if testCase.protocol == domain.Shadow && (node.ShadowTLS == nil || node.ShadowTLS.Version != 3) {
+			case testCase.protocol == domain.Shadow && (node.ShadowTLS == nil || node.ShadowTLS.Version != 3):
 				t.Fatalf("expected ShadowTLS v3, got %+v", node.ShadowTLS)
-			}
-			if node.Obfs != "" || node.ObfsPassword != "" {
+			case name == "ss stls" && (node.ShadowTLS == nil || node.ShadowTLS.Version != 0):
+				t.Fatalf("expected explicit version 0, got %+v", node.ShadowTLS)
+			case node.Obfs != "" || node.ObfsPassword != "":
 				t.Fatal("unexpected obfuscation")
 			}
 		})
@@ -78,7 +80,7 @@ func TestParseURIRejects(t *testing.T) {
 		"ss://not-base64-and-no-at@x:1",     // undecodable
 		"vmess://not-base64-json",           // undecodable
 		"hysteria2://user:pass@example.com", // missing port
-		"ss://YWVzLTI1Ni1nY206cGFzcw@example.com:8388/?plugin=shadow-tls;version=0;password=p",
+		"ss://YWVzLTI1Ni1nY206cGFzcw@example.com:8388/?plugin=shadow-tls;version=4;password=p",
 		"vless://11111111-1111-1111-1111-111111111111@example.com:443?security=invalid",
 		"vmess://" + base64.StdEncoding.EncodeToString([]byte(`{"add":"example.com","port":443,"id":"11111111-1111-1111-1111-111111111111","tls":{}}`)),
 	}
