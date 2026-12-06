@@ -198,7 +198,7 @@ func (c *Client) Watch(ctx context.Context, onUpdate func(Snapshot)) error {
 	for {
 		snapshot, err := receive[Snapshot](dec)
 		if err != nil {
-			return fmt.Errorf("watch: %w", transportError(ctx, err))
+			return transportError(ctx, err)
 		}
 		onUpdate(snapshot)
 	}

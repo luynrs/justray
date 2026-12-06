@@ -56,6 +56,7 @@ type Model struct {
 	stop       context.CancelFunc
 	starting   bool
 	connecting bool
+	importing  int
 	start      func() error
 
 	err     string
@@ -115,7 +116,7 @@ func (m *Model) Init() tea.Cmd {
 }
 
 func (m *Model) needsSpinner() bool {
-	return m.connecting || m.starting || m.live && m.busy
+	return m.connecting || m.starting || m.importing > 0 || m.live && m.busy
 }
 
 func (m *Model) syncTTY() {

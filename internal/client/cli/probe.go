@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -69,7 +70,7 @@ func (a *app) probe(cmd *cobra.Command, args []string) error {
 
 	snapshot, err = a.client.Snapshot(cmd.Context())
 	if err != nil {
-		return errors.Join(probeErr, err)
+		return cmp.Or(probeErr, err)
 	}
 	if probeErr != nil {
 		out(style.Gray.Render("Last known results"))

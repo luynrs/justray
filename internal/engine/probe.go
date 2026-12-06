@@ -179,6 +179,9 @@ func delay(ctx context.Context, dialer adapter.Outbound, probeURL string) (int, 
 	started := time.Now()
 	resp, err := client.Do(req)
 	if err != nil {
+		if cause := errors.Unwrap(err); cause != nil {
+			return 0, cause
+		}
 		return 0, err
 	}
 	_ = resp.Body.Close()

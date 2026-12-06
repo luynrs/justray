@@ -7,6 +7,8 @@ import (
 	"fmt"
 	"time"
 
+	"github.com/sagernet/sing-box/log"
+
 	"github.com/luynrs/justray/internal/daemon/store"
 	"github.com/luynrs/justray/internal/domain"
 	"github.com/luynrs/justray/internal/engine"
@@ -118,10 +120,10 @@ func (c *Core) Probe(ctx context.Context, subID, nodeID string) error {
 		case <-node.done:
 			err = cmp.Or(err, node.err)
 		case <-ctx.Done():
-			return errors.Join(err, ctx.Err())
+			return cmp.Or(err, ctx.Err())
 		}
 	}
-	return errors.Join(err, ctx.Err())
+	return cmp.Or(err, ctx.Err())
 }
 
 func (c *Core) runProbe(call *probeCall, nodes []domain.Node, settings domain.Settings) {
@@ -141,19 +143,24 @@ func (c *Core) runProbe(call *probeCall, nodes []domain.Node, settings domain.Se
 	go func() {
 		done <- c.conn.Probe(call.ctx, nodes, settings, func(index int, result engine.Result) {
 			c.stMu.Lock()
-			defer c.stMu.Unlock()
 			node := call.pending[index]
 			if call.ctx.Err() != nil || node == nil {
+				c.stMu.Unlock()
 				return
 			}
 			call.pending[index] = nil
-			if c.probing[node.ref] == node {
+			accepted := c.probing[node.ref] == node
+			if accepted {
 				c.probes[node.ref] = result
 				delete(c.probing, node.ref)
 			}
 			ready = append(ready, node)
 			if !call.waiting() {
 				call.cancel()
+			}
+			c.stMu.Unlock()
+			if accepted && result.Failure == "failed" && result.Error != "" {
+				log.Warn(fmt.Sprintf("probe failed for %q: %q", nodes[index].Name, result.Error))
 			}
 		})
 	}()
@@ -167,6 +174,9 @@ func (c *Core) runProbe(call *probeCall, nodes []domain.Node, settings domain.Se
 			c.stMu.Unlock()
 		case err := <-done:
 			call.cancel()
+			if err != nil && !errors.Is(err, context.Canceled) {
+				log.Error("probe failed: ", err)
+			}
 			c.stMu.Lock()
 			for _, node := range call.pending {
 				if node == nil {

@@ -106,7 +106,7 @@ func (a *app) spin(text string) func() {
 	go func() {
 		defer close(stopped)
 		for i := 0; ; i++ {
-			_, _ = lipgloss.Printf("\r%s %s", style.Cyan.Render(s.Frames[i%len(s.Frames)]), text)
+			_, _ = lipgloss.Printf("\r%s %s", style.Yellow.Render(s.Frames[i%len(s.Frames)]), text)
 			select {
 			case <-quit:
 				return

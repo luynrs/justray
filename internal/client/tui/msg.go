@@ -20,6 +20,8 @@ type started struct{ err error }
 
 type settingsSaved struct{ err error }
 
+type imported struct{ err error }
+
 type pushed struct {
 	snapshot ipc.Snapshot
 	live     bool

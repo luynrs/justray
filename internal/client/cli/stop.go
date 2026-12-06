@@ -3,6 +3,7 @@ package cli
 import (
 	"context"
 	"errors"
+	"fmt"
 	"os"
 	"time"
 
@@ -47,10 +48,10 @@ func (a *app) stop(cmd *cobra.Command, args []string) error {
 	err = waitStopped(ctx, socket, ipc.Wait)
 	stop()
 	if err != nil {
-		if errors.Is(err, context.Canceled) {
-			return err
+		if shutdownErr != nil && !errors.Is(err, context.Canceled) {
+			return fmt.Errorf("%w (shutdown request: %v)", err, shutdownErr)
 		}
-		return errors.Join(shutdownErr, err)
+		return err
 	}
 	a.done("Daemon stopped")
 	return nil

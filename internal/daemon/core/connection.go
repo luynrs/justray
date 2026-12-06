@@ -6,6 +6,8 @@ import (
 	"fmt"
 	"strings"
 
+	"github.com/sagernet/sing-box/log"
+
 	"github.com/luynrs/justray/internal/daemon/store"
 	"github.com/luynrs/justray/internal/domain"
 	"github.com/luynrs/justray/internal/ipc"
@@ -63,6 +65,9 @@ func (c *Core) RestoreFailed(err error) {
 func (c *Core) restoreSaved(ctx context.Context, state store.State, saved domain.NodeRef, tun bool) (domain.NodeRef, error) {
 	node, ref, err := find(state.Subscriptions, saved)
 	if err != nil {
+		if saved.NodeID != "" {
+			log.Warn("cannot restore saved node ", saved.NodeID, ": ", err)
+		}
 		return domain.NodeRef{}, nil
 	}
 	return ref, c.external(func() error { return c.conn.Connect(ctx, node, ref, state.Settings, tun) })
@@ -176,22 +181,25 @@ func (c *Core) finishConnection(ctx context.Context, previous, next store.State,
 	}
 	switch {
 	case err == nil:
-		if saveErr := c.commit(next); saveErr != nil {
-			err = errors.Join(saveErr, c.restore(ctx, previous, before))
+		if err = c.commit(next); err == nil {
+			c.conn.SetError(nil)
+			return nil
 		}
 	case errors.Is(err, ipc.ErrElevate):
 		previous.Pending = &store.Pending{Ref: next.Active, Tun: next.Tun}
-		if saveErr := c.commit(previous); saveErr != nil {
-			err = errors.Join(saveErr, c.restore(ctx, previous, before))
-		} else {
-			err = &elevationRequest{previous.Pending}
+		if err = c.commit(previous); err == nil {
+			c.conn.SetError(nil)
+			return &elevationRequest{previous.Pending}
 		}
 	default:
-		saveErr := c.commit(previous)
-		err = errors.Join(err, saveErr, c.restore(ctx, previous, before))
+		if saveErr := c.commit(previous); saveErr != nil {
+			log.Error("cannot roll back state: ", saveErr)
+			err = fmt.Errorf("%w; cannot roll back state: %w", err, saveErr)
+		}
 	}
-	if err == nil || errors.Is(err, ipc.ErrElevate) {
-		c.conn.SetError(nil)
+	if restoreErr := c.restore(ctx, previous, before); restoreErr != nil {
+		c.conn.SetError(restoreErr)
+		return fmt.Errorf("%w; cannot restore connection: %w", err, restoreErr)
 	}
 	return err
 }
