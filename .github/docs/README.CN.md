@@ -132,4 +132,4 @@ nix run github:luynrs/justray
 
 ### 许可证
 
-[GPL-3.0-or-later](../../LICENSE)
+[GPL-3.0](../../LICENSE)

@@ -131,4 +131,4 @@ Package manager (except WinGet) and script installations also provide `jray` as 
 | ![JustRay (TTY)](.github/assets/screenshots/tty.png) | ![JustRay (Settings)](.github/assets/screenshots/settings.png) |
 
 ### License
-[GPL-3.0-or-later](LICENSE)
+[GPL-3.0](LICENSE)
