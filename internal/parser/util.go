@@ -77,6 +77,9 @@ func normalize(list []string) []string {
 
 func transport(q url.Values) domain.Transport {
 	network := strings.ToLower(cmp.Or(q.Get("type"), q.Get("net"), q.Get("network"), "tcp"))
+	if network == "h2" {
+		network = "http"
+	}
 	svc := cmp.Or(q.Get("serviceName"), q.Get("service_name"))
 	if network == "grpc" && svc == "" {
 		svc = strings.TrimPrefix(q.Get("path"), "/")
@@ -94,9 +97,9 @@ func transport(q url.Values) domain.Transport {
 	if network == "xhttp" || network == "splithttp" {
 		t.Network, t.Host, t.Mode, t.Extra = "xhttp", q.Get("host"), q.Get("mode"), q.Get("extra")
 		if t.Mode == "" {
-			switch q.Get("headerType") {
+			switch headerType := q.Get("headerType"); headerType {
 			case "auto", "packet-up", "stream-up", "stream-one":
-				t.Mode = q.Get("headerType")
+				t.Mode = headerType
 			}
 		}
 	}
@@ -130,7 +133,7 @@ func truthy(s string) bool {
 	return v || strings.EqualFold(strings.TrimSpace(s), "yes")
 }
 
-func insecure(q url.Values) bool {
+func insecureTLS(q url.Values) bool {
 	return truthy(q.Get("allowInsecure")) || truthy(q.Get("insecure")) || truthy(q.Get("allow_insecure")) ||
 		truthy(q.Get("skip-cert-verify")) || truthy(q.Get("skip_cert_verify")) || truthy(q.Get("skipCertVerify"))
 }
@@ -146,9 +149,9 @@ func fingerprint(fp string, insecure bool) (string, bool) {
 	return fp, insecure
 }
 
-// TLS block shared by vless/trojan/anytls links
+// TLS block built from link query parameters
 func tls(q url.Values, host string) *domain.TLS {
-	fp, insecure := fingerprint(cmp.Or(q.Get("fp"), q.Get("fingerprint")), insecure(q) || cmp.Or(q.Get("pinSHA256"), q.Get("pinsha256")) != "")
+	fp, insecure := fingerprint(cmp.Or(q.Get("fp"), q.Get("fingerprint")), insecureTLS(q) || cmp.Or(q.Get("pinSHA256"), q.Get("pinsha256")) != "")
 	return &domain.TLS{
 		SNI:         cmp.Or(q.Get("sni"), q.Get("peer"), q.Get("server_name"), q.Get("serverName"), host),
 		ALPN:        split(q.Get("alpn")),

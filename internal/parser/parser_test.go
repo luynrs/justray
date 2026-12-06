@@ -61,8 +61,8 @@ func TestParseURI(t *testing.T) {
 				t.Fatal("missing WireGuard settings")
 			case testCase.protocol == domain.Shadow && (node.ShadowTLS == nil || node.ShadowTLS.Version != 3):
 				t.Fatalf("expected ShadowTLS v3, got %+v", node.ShadowTLS)
-			case name == "ss stls" && (node.ShadowTLS == nil || node.ShadowTLS.Version != 0):
-				t.Fatalf("expected explicit version 0, got %+v", node.ShadowTLS)
+			case name == "ss stls" && (node.ShadowTLS == nil || node.ShadowTLS.Version != 3):
+				t.Fatalf("expected default ShadowTLS v3, got %+v", node.ShadowTLS)
 			case node.Obfs != "" || node.ObfsPassword != "":
 				t.Fatal("unexpected obfuscation")
 			}
@@ -372,6 +372,28 @@ func TestParseXHTTPExtra(t *testing.T) {
 	}
 	if n.Transport.Extra != raw {
 		t.Fatalf("unexpected Extra: got %q, want %q", n.Transport.Extra, raw)
+	}
+}
+
+func TestParseH2Transport(t *testing.T) {
+	yaml := "proxies: [{name: h2, type: vmess, server: 1.1.1.1, port: 443, uuid: 11111111-1111-1111-1111-111111111111, cipher: auto, network: h2, h2-opts: {host: [h2.example], path: /h2}}]"
+	for name, parse := range map[string]func() ([]domain.Node, error){
+		"uri": func() ([]domain.Node, error) {
+			n, err := ParseURI("vless://11111111-1111-1111-1111-111111111111@example.com:443?type=h2&host=h2.example&path=/h2")
+			return []domain.Node{n}, err
+		},
+		"clash": func() ([]domain.Node, error) {
+			nodes, _, err := ParseSubscription([]byte(yaml))
+			return nodes, err
+		},
+	} {
+		nodes, err := parse()
+		if err != nil || len(nodes) != 1 {
+			t.Fatalf("%s: err=%v nodes=%+v", name, err, nodes)
+		}
+		if tr := nodes[0].Transport; tr.Network != "http" || tr.Host != "h2.example" || tr.Path != "/h2" {
+			t.Fatalf("%s: unexpected transport: %+v", name, tr)
+		}
 	}
 }
 

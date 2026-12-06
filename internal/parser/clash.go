@@ -69,6 +69,10 @@ type clashProxy struct {
 	GRPCOpts *struct {
 		ServiceName string `yaml:"service-name"`
 	} `yaml:"grpc-opts"`
+	H2Opts struct {
+		Host []string `yaml:"host"`
+		Path string   `yaml:"path"`
+	} `yaml:"h2-opts"`
 	XHTTPOpts   xhttpYAML `yaml:"xhttp-opts"`
 	RealityOpts *struct {
 		PublicKey   string `yaml:"public-key"`
@@ -210,13 +214,12 @@ func clash(p clashProxy) (domain.Node, error) {
 		}
 
 	case "shadow-tls", "shadowtls", "stls":
-		pw := cmp.Or(p.Password, p.AuthStr)
 		n.Protocol = domain.Shadow
 		n.TLS = tls
 		n.ShadowTLS = &domain.ShadowTLS{
 			Version:  cmp.Or(p.Version, 3),
-			Password: pw,
-			SNI:      cmp.Or(p.SNI, p.ServerName, p.Server),
+			Password: cmp.Or(p.Password, p.AuthStr),
+			SNI:      tls.SNI,
 		}
 
 	case "hysteria2", "hy2":
@@ -349,6 +352,8 @@ func clashTransport(p clashProxy) domain.Transport {
 		if p.GRPCOpts != nil {
 			t.ServiceName = p.GRPCOpts.ServiceName
 		}
+	case "h2", "http":
+		t.Network, t.Path, t.Host = "http", p.H2Opts.Path, cmp.Or(p.H2Opts.Host...)
 	case "xhttp", "splithttp":
 		t.Network, t.Extra = "xhttp", string(p.XHTTPOpts)
 	}
