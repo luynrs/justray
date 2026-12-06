@@ -184,7 +184,7 @@ func (a *app) connect(ctx context.Context, startMissing bool, warnings io.Writer
 		return fmt.Errorf("cannot create config directory: %w", err)
 	}
 	socket := ipc.Socket(dir)
-	ctx, cancel := context.WithTimeout(ctx, ipc.Timeout)
+	ctx, cancel := context.WithTimeout(ctx, ipc.Wait)
 	defer cancel()
 	for {
 		if err := ctx.Err(); err != nil {

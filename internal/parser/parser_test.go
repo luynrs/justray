@@ -376,18 +376,8 @@ func TestParseXHTTPExtra(t *testing.T) {
 }
 
 func TestParseH2Transport(t *testing.T) {
-	yaml := "proxies: [{name: h2, type: vmess, server: 1.1.1.1, port: 443, uuid: 11111111-1111-1111-1111-111111111111, cipher: auto, network: h2, h2-opts: {host: [h2.example], path: /h2}}]"
-	for name, parse := range map[string]func() ([]domain.Node, error){
-		"uri": func() ([]domain.Node, error) {
-			n, err := ParseURI("vless://11111111-1111-1111-1111-111111111111@example.com:443?type=h2&host=h2.example&path=/h2")
-			return []domain.Node{n}, err
-		},
-		"clash": func() ([]domain.Node, error) {
-			nodes, _, err := ParseSubscription([]byte(yaml))
-			return nodes, err
-		},
-	} {
-		nodes, err := parse()
+	check := func(name string, nodes []domain.Node, err error) {
+		t.Helper()
 		if err != nil || len(nodes) != 1 {
 			t.Fatalf("%s: err=%v nodes=%+v", name, err, nodes)
 		}
@@ -395,6 +385,13 @@ func TestParseH2Transport(t *testing.T) {
 			t.Fatalf("%s: unexpected transport: %+v", name, tr)
 		}
 	}
+	for _, query := range []string{"type=h2", "net=h2", "network=h2"} {
+		n, err := ParseURI("vless://11111111-1111-1111-1111-111111111111@example.com:443?" + query + "&host=h2.example&path=/h2")
+		check(query, []domain.Node{n}, err)
+	}
+	const yaml = "proxies: [{name: h2, type: vmess, server: 1.1.1.1, port: 443, uuid: 11111111-1111-1111-1111-111111111111, cipher: auto, network: h2, h2-opts: {host: [h2.example], path: /h2}}]"
+	nodes, _, err := ParseSubscription([]byte(yaml))
+	check("clash", nodes, err)
 }
 
 func TestParseVMessXHTTPExtra(t *testing.T) {

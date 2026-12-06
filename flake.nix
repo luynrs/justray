@@ -108,7 +108,7 @@
           meta = {
             description = "A modern VPN client that lives in your terminal";
             homepage = "https://github.com/luynrs/justray";
-            license = lib.licenses.gpl3Plus;
+            license = lib.licenses.gpl3Only;
             mainProgram = "justray";
             platforms = lib.platforms.unix;
           };

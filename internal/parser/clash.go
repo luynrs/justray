@@ -352,7 +352,7 @@ func clashTransport(p clashProxy) domain.Transport {
 		if p.GRPCOpts != nil {
 			t.ServiceName = p.GRPCOpts.ServiceName
 		}
-	case "h2", "http":
+	case "h2": // sing-box names the HTTP/2 transport "http"
 		t.Network, t.Path, t.Host = "http", p.H2Opts.Path, cmp.Or(p.H2Opts.Host...)
 	case "xhttp", "splithttp":
 		t.Network, t.Extra = "xhttp", string(p.XHTTPOpts)

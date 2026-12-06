@@ -63,7 +63,7 @@ nfpms:
     homepage: &url https://github.com/luynrs/justray
     maintainer: luynrs <157303229+luynrs@users.noreply.github.com>
     description: &desc A modern VPN client that lives in your terminal
-    license: &lic GPL-3.0-or-later
+    license: &lic GPL-3.0-only
     contents:
       - src: LICENSE
         dst: /usr/share/doc/justray/LICENSE
