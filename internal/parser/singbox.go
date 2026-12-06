@@ -45,22 +45,22 @@ func singbox(entry singboxOutbound, companions map[string]singboxOutbound) (doma
 		if !ok || options.Type != "shadowsocks" {
 			return domain.Node{}, errors.New("unsupported native outbound detour")
 		}
-		var tls option.Outbound
-		err := SJSON.UnmarshalContext(outbound.Context, companion.raw, &tls)
+		var stls option.Outbound
+		err := SJSON.UnmarshalContext(outbound.Context, companion.raw, &stls)
 		if err != nil {
 			return domain.Node{}, err
 		}
 		if companion.Detour != "" {
 			return domain.Node{}, errors.New("unsupported native outbound detour")
 		}
-		tls.Tag = "node-stls"
+		stls.Tag = "node-stls"
 		wrapper := options.Options.(option.DialerOptionsWrapper)
 		dialer := wrapper.TakeDialerOptions()
-		dialer.Detour = tls.Tag
+		dialer.Detour = stls.Tag
 		wrapper.ReplaceDialerOptions(dialer)
-		settings := tls.Options.(*option.ShadowTLSOutboundOptions)
+		settings := stls.Options.(*option.ShadowTLSOutboundOptions)
 		node.Server, node.Port = settings.Server, int(settings.ServerPort)
-		raw, err := SJSON.Marshal(&tls)
+		raw, err := SJSON.Marshal(&stls)
 		if err != nil {
 			return domain.Node{}, err
 		}

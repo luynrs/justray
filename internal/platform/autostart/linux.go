@@ -34,7 +34,7 @@ func path() (string, error) {
 	return filepath.Join(dir, "systemd", "user", "justrayd.service"), nil
 }
 
-// Enabled counts foreign units as enabled too
+// enabled counts foreign units as enabled too
 func enabled(ctx context.Context) (bool, error) {
 	path, err := path()
 	if err != nil {

@@ -20,7 +20,7 @@ type Client struct {
 	QuickTimeout time.Duration // dial, Ping and Snapshot
 }
 
-func New(socket string) *Client { return &Client{socket: socket, QuickTimeout: 500 * time.Millisecond} }
+func New(socket string) *Client { return &Client{socket: socket, QuickTimeout: Check} }
 
 var ErrNoDaemon = errors.New("daemon is not running")
 
@@ -111,7 +111,7 @@ func (c *Client) Snapshot(ctx context.Context) (Snapshot, error) {
 	return call[Snapshot](ctx, c, "Snapshot", Arguments{})
 }
 
-func (c *Client) AwaitConnection(ctx context.Context, ref domain.NodeRef, want *bool) (Snapshot, error) {
+func (c *Client) AwaitConnection(ctx context.Context, ref domain.NodeRef, mode *bool) (Snapshot, error) {
 	ctx, cancel := context.WithTimeout(ctx, Timeout)
 	defer cancel()
 	pending := false
@@ -125,7 +125,7 @@ func (c *Client) AwaitConnection(ctx context.Context, ref domain.NodeRef, want *
 			pending = pending || errors.Is(err, ErrNoDaemon)
 		case status.Error != "":
 			return snapshot, errors.New(status.Error)
-		case status.Connected && status.NodeRef == ref && (want == nil || status.Tun == *want):
+		case status.Connected && status.NodeRef == ref && (mode == nil || status.Tun == *mode):
 			return snapshot, nil
 		case pending:
 			return snapshot, errors.New("daemon restarted without requested connection")
@@ -139,7 +139,7 @@ func (c *Client) AwaitConnection(ctx context.Context, ref domain.NodeRef, want *
 				return Snapshot{}, fmt.Errorf("waiting for connection: %w", ctx.Err())
 			}
 			return Snapshot{}, ctx.Err()
-		case <-time.After(Retry):
+		case <-time.After(Poll):
 		}
 	}
 }
@@ -165,8 +165,8 @@ func (c *Client) Disconnect(ctx context.Context) error {
 	return c.command(ctx, "Disconnect", Arguments{})
 }
 
-func (c *Client) Probe(ctx context.Context, sub, id string) error {
-	return c.command(ctx, "Probe", Arguments{SubscriptionID: sub, NodeID: id})
+func (c *Client) Probe(ctx context.Context, subID, nodeID string) error {
+	return c.command(ctx, "Probe", Arguments{SubscriptionID: subID, NodeID: nodeID})
 }
 
 func (c *Client) SetTun(ctx context.Context, enable bool) error {

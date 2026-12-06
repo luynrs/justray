@@ -10,9 +10,10 @@ import (
 	"os/exec"
 	"strconv"
 	"syscall"
-	"time"
 
 	"golang.org/x/sys/unix"
+
+	"github.com/luynrs/justray/internal/ipc"
 )
 
 func Needed(err error) bool {
@@ -42,7 +43,7 @@ func Restart(dir string, reservation *os.File) error {
 		if _, err := exec.LookPath(elevate); err != nil {
 			elevate = "sudo"
 		}
-		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+		ctx, cancel := context.WithTimeout(context.Background(), ipc.Timeout)
 		defer cancel()
 		if err := exec.CommandContext(ctx, elevate, "setcap", "cap_net_admin+ep", target).Run(); err != nil {
 			if ctx.Err() != nil {

@@ -62,7 +62,7 @@ func watch(ctx context.Context, c *ipc.Client, ch chan<- pushed) tea.Cmd {
 				return nil
 			}
 			select {
-			case <-time.After(ipc.Retry):
+			case <-time.After(ipc.Poll):
 			case <-ctx.Done():
 				return nil
 			}

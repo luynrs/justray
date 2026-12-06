@@ -41,8 +41,8 @@ func wireguard(uri string) (domain.Node, error) {
 		return domain.Node{}, errors.New("wireguard: invalid reserved bytes")
 	}
 	var mtu uint64
-	if q.Get("mtu") != "" {
-		mtu, err = strconv.ParseUint(q.Get("mtu"), 10, 32)
+	if value := q.Get("mtu"); value != "" {
+		mtu, err = strconv.ParseUint(value, 10, 32)
 		if err != nil {
 			return domain.Node{}, errors.New("wireguard: invalid mtu")
 		}

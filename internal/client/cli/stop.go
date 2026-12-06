@@ -35,7 +35,7 @@ func (a *app) stop(cmd *cobra.Command, args []string) error {
 			return err
 		}
 		if errors.Is(err, ipc.ErrNoDaemon) {
-			if err := waitStopped(ctx, socket, ipc.Stop); err != nil {
+			if err := waitStopped(ctx, socket, ipc.Wait); err != nil {
 				return err
 			}
 			a.done("Daemon is not running")
@@ -44,7 +44,7 @@ func (a *app) stop(cmd *cobra.Command, args []string) error {
 	}
 	stop := a.spin("Stopping daemon")
 	shutdownErr := client.Shutdown(ctx)
-	err = waitStopped(ctx, socket, ipc.Stop)
+	err = waitStopped(ctx, socket, ipc.Wait)
 	stop()
 	if err != nil {
 		if errors.Is(err, context.Canceled) {
@@ -78,7 +78,7 @@ func waitStopped(ctx context.Context, socket string, timeout time.Duration) erro
 				return errors.New("daemon stop timed out")
 			}
 			return ctx.Err()
-		case <-time.After(ipc.Retry):
+		case <-time.After(ipc.Poll):
 		}
 	}
 }

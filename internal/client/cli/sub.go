@@ -80,12 +80,12 @@ func (a *app) remove(cmd *cobra.Command, args []string) error {
 		return subErr
 	}
 
-	direct := make(map[string]bool, len(snapshot.Subscriptions))
+	manual := make(map[string]bool, len(snapshot.Subscriptions))
 	for _, sub := range snapshot.Subscriptions {
-		direct[sub.SubscriptionID] = !sub.Refreshable
+		manual[sub.SubscriptionID] = !sub.Refreshable
 	}
-	directNodes := slices.DeleteFunc(snapshot.Nodes, func(node ipc.Node) bool { return !direct[node.SubscriptionID] })
-	node, nodeErr := match(a.terminal, args[0], "node", directNodes, func(n ipc.Node) (string, string) { return n.NodeID, n.Name })
+	manualNodes := slices.DeleteFunc(snapshot.Nodes, func(node ipc.Node) bool { return !manual[node.SubscriptionID] })
+	node, nodeErr := match(a.terminal, args[0], "node", manualNodes, func(n ipc.Node) (string, string) { return n.NodeID, n.Name })
 	if nodeErr == nil {
 		stop := a.spin("Removing " + a.clean(node.Name))
 		removeErr := a.client.RemoveNode(cmd.Context(), node.Ref())

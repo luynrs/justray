@@ -20,6 +20,7 @@ import (
 
 	"github.com/luynrs/justray/internal/domain"
 	"github.com/luynrs/justray/internal/engine/outbound"
+	"github.com/luynrs/justray/internal/ipc"
 )
 
 func (e *box) Probe(ctx context.Context, nodes []domain.Node, settings domain.Settings, onResult func(int, Result)) error {
@@ -36,7 +37,7 @@ func (e *box) Probe(ctx context.Context, nodes []domain.Node, settings domain.Se
 	var current adapter.Outbound
 	activeKey := ""
 	if e.inst != nil && e.node.Protocol == domain.WG {
-		managed, _ := e.inst.Outbound().Outbound("proxy")
+		managed, _ := e.inst.Outbound().Outbound(tagProxy)
 		if runtime := managed.(*proxyOutbound).current.Load(); runtime != nil {
 			current = runtime
 			activeKey = outbound.ConfigKey(e.node)
@@ -54,7 +55,7 @@ func (e *box) Probe(ctx context.Context, nodes []domain.Node, settings domain.Se
 	defer cancel()
 	var instance *sbox.Box
 	if len(groups) != 1 || groups[activeKey] == nil {
-		startup := time.AfterFunc(4*time.Second, cancel)
+		startup := time.AfterFunc(ipc.Wait, cancel)
 		instance, err = sbox.New(sbox.Options{Options: *probeConfig(settings), Context: runtimeCtx})
 		if instance != nil {
 			defer func() { _ = instance.Close() }()
@@ -119,7 +120,7 @@ func probe(ctx context.Context, node domain.Node, instance *sbox.Box, tag, probe
 	if err := ctx.Err(); err != nil {
 		return Result{}, err
 	}
-	requestCtx, cancel := context.WithTimeout(ctx, 4*time.Second)
+	requestCtx, cancel := context.WithTimeout(ctx, ipc.Wait)
 	defer cancel()
 	if dialer != nil {
 		tag = dialer.Tag()

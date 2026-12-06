@@ -58,7 +58,6 @@ func New(ctx context.Context, st store.Disk, conn *connection.Service, subs *sub
 		watchers:  map[chan ipc.Snapshot]struct{}{},
 		restart:   make(chan struct{}, 1),
 	}
-	c.publish()
 	c.opMu.Lock()
 	value, err := c.readAutostart(ctx, nil)
 	c.stMu.Lock()

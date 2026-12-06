@@ -51,7 +51,7 @@ func (c *Core) stopProbes() map[*probeCall]struct{} {
 	return probes
 }
 
-func (c *Core) Probe(ctx context.Context, sub, id string) error {
+func (c *Core) Probe(ctx context.Context, subID, nodeID string) error {
 	ctx, cancel := c.context(ctx)
 	defer cancel()
 	c.stMu.Lock()
@@ -63,7 +63,7 @@ func (c *Core) Probe(ctx context.Context, sub, id string) error {
 		c.stMu.Unlock()
 		return errChanging
 	}
-	refs, nodes, err := probeTargets(c.state.Subscriptions, sub, id)
+	refs, nodes, err := probeTargets(c.state.Subscriptions, subID, nodeID)
 	if err != nil {
 		c.stMu.Unlock()
 		return err
@@ -103,9 +103,9 @@ func (c *Core) Probe(ctx context.Context, sub, id string) error {
 		cancelled := false
 		for _, node := range wait {
 			node.waiters--
-			call := node.call
-			if node.waiters == 0 && call.ctx.Err() == nil && !call.waiting() {
-				call.cancel()
+			owner := node.call
+			if node.waiters == 0 && owner.ctx.Err() == nil && !owner.waiting() {
+				owner.cancel()
 				cancelled = true
 			}
 		}

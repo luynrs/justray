@@ -212,28 +212,28 @@ func (c *Core) restore(ctx context.Context, state store.State, before ipc.Status
 	return c.external(func() error { return c.conn.Connect(ctx, node, ref, state.Settings, before.Tun) })
 }
 
-func find(subs []store.Subscription, query domain.NodeRef) (domain.Node, domain.NodeRef, error) {
-	if query.NodeID == "" {
+func find(subs []store.Subscription, target domain.NodeRef) (domain.Node, domain.NodeRef, error) {
+	if target.NodeID == "" {
 		return domain.Node{}, domain.NodeRef{}, errors.New("node not found")
 	}
 	var node domain.Node
 	var ref domain.NodeRef
 	for _, sub := range subs {
-		if query.SubscriptionID != "" && sub.ID != query.SubscriptionID {
+		if target.SubscriptionID != "" && sub.ID != target.SubscriptionID {
 			continue
 		}
 		for _, n := range sub.Nodes {
-			if !strings.HasPrefix(n.ID, query.NodeID) {
+			if !strings.HasPrefix(n.ID, target.NodeID) {
 				continue
 			}
 			if ref.NodeID != "" && ref != (domain.NodeRef{SubscriptionID: sub.ID, NodeID: n.ID}) {
-				return domain.Node{}, domain.NodeRef{}, fmt.Errorf("ambiguous node ID: %s", query.NodeID)
+				return domain.Node{}, domain.NodeRef{}, fmt.Errorf("ambiguous node ID: %s", target.NodeID)
 			}
 			node, ref = n, domain.NodeRef{SubscriptionID: sub.ID, NodeID: n.ID}
 		}
 	}
 	if ref.NodeID == "" {
-		return domain.Node{}, domain.NodeRef{}, fmt.Errorf("node not found: %s", query.NodeID)
+		return domain.Node{}, domain.NodeRef{}, fmt.Errorf("node not found: %s", target.NodeID)
 	}
 	return node, ref, nil
 }

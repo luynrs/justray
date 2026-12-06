@@ -276,14 +276,14 @@ func ParseRule(raw string) (string, error) {
 	return rule, nil
 }
 
-func SplitRules(list []string) (cidrs, domains, keywords, names, paths, sets []string) {
+func SplitRules(list []string) (cidrs, domains, keywords, processNames, processPaths, sets []string) {
 	for _, rule := range list {
 		kind, rule := classify(rule)
 		switch kind {
 		case ruleCIDR:
 			cidrs = append(cidrs, rule)
 		case rulePath:
-			paths = append(paths, rule)
+			processPaths = append(processPaths, rule)
 		case ruleSet:
 			sets = append(sets, strings.Replace(rule, ":", "-", 1))
 		case ruleKeyword:
@@ -291,10 +291,10 @@ func SplitRules(list []string) (cidrs, domains, keywords, names, paths, sets []s
 		case ruleDomain:
 			domains = append(domains, strings.TrimPrefix(rule, "*"))
 		case ruleProcess:
-			names = append(names, rule)
+			processNames = append(processNames, rule)
 		}
 	}
-	return cidrs, domains, keywords, names, paths, sets
+	return cidrs, domains, keywords, processNames, processPaths, sets
 }
 
 func classify(rule string) (routingRuleKind, string) {

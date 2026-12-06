@@ -16,16 +16,16 @@ var (
 		Action:        C.RuleActionTypeReject,
 		RejectOptions: option.RejectActionOptions{Method: C.RuleActionRejectMethodDefault},
 	}
-	toDirect = option.RuleAction{Action: C.RuleActionTypeRoute, RouteOptions: option.RouteActionOptions{Outbound: "direct"}}
-	toProxy  = option.RuleAction{Action: C.RuleActionTypeRoute, RouteOptions: option.RouteActionOptions{Outbound: "proxy"}}
+	toDirect = option.RuleAction{Action: C.RuleActionTypeRoute, RouteOptions: option.RouteActionOptions{Outbound: tagDirect}}
+	toProxy  = option.RuleAction{Action: C.RuleActionTypeRoute, RouteOptions: option.RouteActionOptions{Outbound: tagProxy}}
 )
 
 func match(list []string, action option.RuleAction) []option.Rule {
-	cidrs, domains, keywords, names, paths, sets := domain.SplitRules(list)
+	cidrs, domains, keywords, processNames, processPaths, sets := domain.SplitRules(list)
 
 	var out []option.Rule
 	for _, m := range []option.RawDefaultRule{
-		{ProcessName: names}, {ProcessPath: paths},
+		{ProcessName: processNames}, {ProcessPath: processPaths},
 		{IPCIDR: cidrs}, {DomainSuffix: domains}, {DomainKeyword: keywords}, {RuleSet: sets},
 	} {
 		if len(m.ProcessName)+len(m.ProcessPath)+len(m.IPCIDR)+len(m.DomainSuffix)+len(m.DomainKeyword)+len(m.RuleSet) == 0 {
@@ -39,11 +39,10 @@ func match(list []string, action option.RuleAction) []option.Rule {
 	return out
 }
 
-// #SC .srs
 func ruleSets(s domain.Settings, directDownload bool) []option.RuleSet {
 	downloadDetour := final(s)
 	if directDownload {
-		downloadDetour = "direct"
+		downloadDetour = tagDirect
 	}
 	var sets []option.RuleSet
 	seen := make(map[string]bool)
@@ -61,7 +60,7 @@ func ruleSets(s domain.Settings, directDownload bool) []option.RuleSet {
 					URL: "https://raw.githubusercontent.com/SagerNet/sing-" + kind + "/rule-set/" + tag + ".srs",
 					HTTPClient: &option.HTTPClientOptions{
 						DialerOptions:           option.DialerOptions{Detour: downloadDetour},
-						DisableEmptyDirectCheck: downloadDetour == "direct",
+						DisableEmptyDirectCheck: downloadDetour == tagDirect,
 					},
 				},
 			})
@@ -74,12 +73,12 @@ func rules(s domain.Settings) []option.Rule {
 	var out []option.Rule
 	if s.DNSHijack == "on" {
 		out = append(out, option.Rule{Type: C.RuleTypeDefault, DefaultOptions: option.DefaultRule{
-			RawDefaultRule: option.RawDefaultRule{Inbound: []string{"tun-in"}, Port: []uint16{53}},
+			RawDefaultRule: option.RawDefaultRule{Inbound: []string{tagTun}, Port: []uint16{53}},
 			RuleAction:     option.RuleAction{Action: C.RuleActionTypeHijackDNS},
 		}})
 	}
 	out = append(out, option.Rule{Type: C.RuleTypeDefault, DefaultOptions: option.DefaultRule{
-		RawDefaultRule: option.RawDefaultRule{Inbound: []string{"tun-in"}},
+		RawDefaultRule: option.RawDefaultRule{Inbound: []string{tagTun}},
 		RuleAction:     option.RuleAction{Action: C.RuleActionTypeSniff},
 	}})
 	if s.BlockQUIC == "on" {
@@ -119,12 +118,12 @@ func tunInbound(s domain.Settings) option.Inbound {
 	if s.IPVersion != "ipv4" {
 		tunOpts.Address = append(tunOpts.Address, netip.MustParsePrefix("fdfe:dcba:9876::1/126"))
 	}
-	return option.Inbound{Type: C.TypeTun, Tag: "tun-in", Options: tunOpts}
+	return option.Inbound{Type: C.TypeTun, Tag: tagTun, Options: tunOpts}
 }
 
 func final(s domain.Settings) string {
 	if s.Mode == "direct all" {
-		return "direct"
+		return tagDirect
 	}
-	return "proxy"
+	return tagProxy
 }

@@ -9,7 +9,8 @@ import (
 	"os/exec"
 	"runtime"
 	"strings"
-	"time"
+
+	"github.com/luynrs/justray/internal/ipc"
 )
 
 func Info(ctx context.Context) (osName, hwid, ver, model string) {
@@ -40,7 +41,7 @@ func read(path string) string {
 }
 
 func run(ctx context.Context, name string, args ...string) string {
-	ctx, cancel := context.WithTimeout(ctx, 3*time.Second)
+	ctx, cancel := context.WithTimeout(ctx, ipc.Wait)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, name, args...)
 	out, _ := cmd.Output()

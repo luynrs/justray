@@ -56,7 +56,7 @@ func (e *box) Apply(ctx context.Context, spec Spec) error {
 	nodeChanged := e.node.ID != spec.Node.ID || outbound.ConfigKey(e.node) != outbound.ConfigKey(spec.Node)
 	tunChanged := spec.Tun != e.tun
 	wasWG, isWG := e.node.Protocol == domain.WG, spec.Node.Protocol == domain.WG
-	ruleSetDetourChanged := wasWG != isWG && final(spec.Settings) == "proxy" && len(ruleSets(spec.Settings, isWG)) > 0
+	ruleSetDetourChanged := wasWG != isWG && final(spec.Settings) == tagProxy && len(ruleSets(spec.Settings, isWG)) > 0
 
 	if rebuilds(e.settings, spec.Settings, spec.Tun) || nodeChanged && tunChanged ||
 		spec.Tun && nodeChanged && (wasWG || isWG) || ruleSetDetourChanged ||
@@ -151,7 +151,7 @@ func (e *box) swap(ctx context.Context, n domain.Node) error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
-	managed, _ := e.inst.Outbound().Outbound("proxy")
+	managed, _ := e.inst.Outbound().Outbound(tagProxy)
 	if err := managed.(*proxyOutbound).swap(ctx, e.runtime, n); err != nil {
 		return err
 	}
@@ -160,7 +160,7 @@ func (e *box) swap(ctx context.Context, n domain.Node) error {
 	}
 	if detour(e.settings) != "" {
 		for _, transport := range service.FromContext[adapter.DNSTransportManager](e.runtime).Transports() {
-			if transport.OutboundTag() == "proxy" {
+			if transport.OutboundTag() == tagProxy {
 				transport.Reset()
 			}
 		}
@@ -172,12 +172,12 @@ func (e *box) swap(ctx context.Context, n domain.Node) error {
 
 func (e *box) tunAdd(ctx context.Context) error {
 	logger := e.inst.LogFactory().NewLogger("inbound/tun[tun-in]")
-	inbound, loaded := e.inst.Inbound().Get("tun-in")
+	inbound, loaded := e.inst.Inbound().Get(tagTun)
 	if !loaded {
-		if err := e.inst.Inbound().Create(e.runtime, e.inst.Router(), logger, "tun-in", C.TypeTun, tunInbound(e.settings).Options); err != nil {
+		if err := e.inst.Inbound().Create(e.runtime, e.inst.Router(), logger, tagTun, C.TypeTun, tunInbound(e.settings).Options); err != nil {
 			return err
 		}
-		inbound, _ = e.inst.Inbound().Get("tun-in")
+		inbound, _ = e.inst.Inbound().Get(tagTun)
 	}
 	managed := inbound.(*managedTun)
 	for attempt := 0; ; attempt++ {
@@ -206,7 +206,7 @@ func (e *box) tunAdd(ctx context.Context) error {
 }
 
 func (e *box) tunRemove() error {
-	inbound, _ := e.inst.Inbound().Get("tun-in")
+	inbound, _ := e.inst.Inbound().Get(tagTun)
 	if err := inbound.(*managedTun).stop(); err != nil {
 		return err
 	}
@@ -233,7 +233,7 @@ func (e *box) Stop() error {
 		err = errors.Join(e.systemProxy.Disable(), e.systemProxy.Close())
 		e.systemProxy = nil
 	}
-	if inbound, loaded := inst.Inbound().Get("tun-in"); loaded {
+	if inbound, loaded := inst.Inbound().Get(tagTun); loaded {
 		err = errors.Join(err, inbound.(*managedTun).stop())
 	}
 	err = errors.Join(err, inst.Close())

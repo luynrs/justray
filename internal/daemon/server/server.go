@@ -39,7 +39,7 @@ func New(ctx context.Context, app *core.Core) *Server {
 }
 
 func Listen(socket string) (net.Listener, func(), error) {
-	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	ctx, cancel := context.WithTimeout(context.Background(), ipc.Timeout)
 	defer cancel()
 	reservation, err := elevate.TakeReservation(socket + ".elevation.lock")
 	if err != nil {
@@ -63,16 +63,14 @@ func Listen(socket string) (net.Listener, func(), error) {
 		if !errors.Is(err, lock.ErrLocked) {
 			break
 		}
-		check, finish := context.WithTimeout(ctx, 100*time.Millisecond)
-		pingErr := ipc.New(socket).Ping(check)
-		finish()
+		pingErr := ipc.New(socket).Ping(ctx)
 		if pingErr == nil || errors.Is(pingErr, ipc.ErrVersion) {
 			return nil, nil, ErrRunning
 		}
 		select {
 		case <-ctx.Done():
 			return nil, nil, ctx.Err()
-		case <-time.After(ipc.Retry):
+		case <-time.After(ipc.Poll):
 		}
 	}
 
@@ -80,7 +78,7 @@ func Listen(socket string) (net.Listener, func(), error) {
 		return nil, nil, err
 	}
 
-	if conn, err := net.DialTimeout("unix", socket, time.Second); err == nil {
+	if conn, err := net.DialTimeout("unix", socket, ipc.Check); err == nil {
 		_ = conn.Close()
 		unlock()
 		return nil, nil, ErrRunning

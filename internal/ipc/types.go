@@ -11,9 +11,10 @@ import (
 )
 
 const (
-	Timeout = 30 * time.Second
-	Stop    = 5 * time.Second
-	Retry   = 50 * time.Millisecond
+	Timeout = 30 * time.Second       // just timeout
+	Wait    = 5 * time.Second        // stop, probe
+	Poll    = 50 * time.Millisecond  // retry interval
+	Check   = 500 * time.Millisecond // checks interval
 )
 
 type Request struct {

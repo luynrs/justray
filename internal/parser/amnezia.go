@@ -128,12 +128,12 @@ func amnezia(uri string) (domain.Node, error) {
 			delete(fields, name)
 		}
 	}
-	amnezia, err := amneziaWG(fields)
+	awg, err := amneziaWG(fields)
 	if err != nil {
 		return domain.Node{}, err
 	}
 	w := outbound.WireGuard{
-		AmneziaWGOptions: amnezia,
+		AmneziaWGOptions: awg,
 		PrivateKey:       client.PrivateKey,
 		PeerPublicKey:    client.PublicKey,
 		PreSharedKey:     client.PreSharedKey,

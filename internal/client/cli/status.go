@@ -39,21 +39,21 @@ func (a *app) status(cmd *cobra.Command, args []string) error {
 			Uptime    int64  `json:"uptime,omitempty"`
 			LastNode  string `json:"last_node,omitempty"`
 		}
-		out := statusOut{Connected: st.Connected, Error: st.Error}
+		result := statusOut{Connected: st.Connected, Error: st.Error}
 		if st.Connected {
 			n := lookup(st.NodeRef, snapshot.Nodes)
-			out.Mode, out.Node = modeWord(st.Tun), st.NodeName
-			out.Server, out.Port, out.Protocol = n.Server, n.Port, n.Protocol
-			out.Uptime = int64(st.Uptime().Seconds())
+			result.Mode, result.Node = modeWord(st.Tun), st.NodeName
+			result.Server, result.Port, result.Protocol = n.Server, n.Port, n.Protocol
+			result.Uptime = int64(st.Uptime().Seconds())
 			if !st.Tun && st.Port > 0 {
-				out.ProxyPort = st.Port
+				result.ProxyPort = st.Port
 			}
 		} else if n := lookup(snapshot.Selected, snapshot.Nodes); n.NodeID != "" {
-			out.LastNode = n.Name
+			result.LastNode = n.Name
 		}
 		enc := json.NewEncoder(cmd.OutOrStdout())
 		enc.SetIndent("", "  ")
-		if err := enc.Encode(out); err != nil {
+		if err := enc.Encode(result); err != nil {
 			return err
 		}
 		if st.Error != "" {

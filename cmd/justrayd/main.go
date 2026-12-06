@@ -122,7 +122,7 @@ func main() {
 			}()
 			select {
 			case <-done:
-			case <-time.After(3 * time.Second):
+			case <-time.After(ipc.Wait):
 				if restart {
 					log.Fatal("shutdown timed out during elevation")
 				}
@@ -136,8 +136,8 @@ func main() {
 			}
 			log.Info("restoring TUN requires elevation")
 			reservation, err := lock.Open(socket + ".elevation.lock")
-			for deadline := time.Now().Add(30 * time.Second); errors.Is(err, lock.ErrLocked) && time.Now().Before(deadline); {
-				time.Sleep(ipc.Retry)
+			for deadline := time.Now().Add(ipc.Timeout); errors.Is(err, lock.ErrLocked) && time.Now().Before(deadline); {
+				time.Sleep(ipc.Poll)
 				reservation, err = lock.Open(socket + ".elevation.lock")
 			}
 			if err != nil {
@@ -148,9 +148,9 @@ func main() {
 				app.RestoreFailed(err)
 			} else {
 				shutdown(true)
-				ready, finish := context.WithTimeout(context.Background(), 30*time.Second)
+				ready, finish := context.WithTimeout(context.Background(), ipc.Timeout)
 				for client := ipc.New(socket); client.Ping(ready) != nil && ready.Err() == nil; {
-					time.Sleep(ipc.Retry)
+					time.Sleep(ipc.Poll)
 				}
 				if err := ready.Err(); err != nil {
 					log.Error("elevated daemon did not start: ", err)

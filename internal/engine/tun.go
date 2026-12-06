@@ -38,7 +38,7 @@ func (inbound *managedTun) initialize(ctx context.Context) error {
 	inbound.access.Lock()
 	defer inbound.access.Unlock()
 
-	if managed, loaded := service.FromContext[adapter.OutboundManager](ctx).Outbound("proxy"); loaded {
+	if managed, loaded := service.FromContext[adapter.OutboundManager](ctx).Outbound(tagProxy); loaded {
 		if runtime := managed.(*proxyOutbound).current.Load(); runtime != nil {
 			ctx = service.ExtendContext(ctx)
 			service.MustRegister[adapter.EndpointManager](ctx, runtime.endpoints)

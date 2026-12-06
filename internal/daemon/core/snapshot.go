@@ -39,10 +39,8 @@ func (c *Core) publishLocked() {
 		state = c.changing.state
 	}
 	subs := make([]ipc.Subscription, len(state.Subscriptions))
-	count := 0
 	for i, sub := range state.Subscriptions {
 		subs[i] = subView(sub, c.refreshes[sub.ID] != nil)
-		count += len(sub.Nodes)
 	}
 	selected := state.Active
 	if selected.NodeID == "" {
@@ -51,7 +49,7 @@ func (c *Core) publishLocked() {
 	snapshot := &ipc.Snapshot{
 		Settings:      state.Settings.Clone(),
 		Subscriptions: subs,
-		Nodes:         c.nodes(state.Subscriptions, count),
+		Nodes:         c.nodes(state.Subscriptions),
 		Status:        c.status(state),
 		Selected:      selected,
 		Collapsed:     slices.Clone(c.state.Collapsed),
@@ -93,8 +91,8 @@ func (c *Core) status(state store.State) ipc.Status {
 	return status
 }
 
-func (c *Core) nodes(subs []store.Subscription, count int) []ipc.Node {
-	out := make([]ipc.Node, 0, count)
+func (c *Core) nodes(subs []store.Subscription) []ipc.Node {
+	out := make([]ipc.Node, 0)
 	for _, sub := range subs {
 		for _, node := range sub.Nodes {
 			ref := domain.NodeRef{SubscriptionID: sub.ID, NodeID: node.ID}

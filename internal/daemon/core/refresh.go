@@ -26,10 +26,7 @@ type refreshCall struct {
 func (c *Core) RefreshSubscriptions(ctx context.Context, ids ...string) error {
 	ctx, cancel := c.context(ctx)
 	defer cancel()
-	if err := c.ctx.Err(); err != nil {
-		return err
-	}
-	if err := ctx.Err(); err != nil {
+	if err := cmp.Or(c.ctx.Err(), ctx.Err()); err != nil {
 		return err
 	}
 	subs := c.current().Subscriptions

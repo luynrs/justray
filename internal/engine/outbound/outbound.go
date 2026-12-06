@@ -76,7 +76,7 @@ func New(n domain.Node, tag string) (*option.Endpoint, []option.Outbound, error)
 }
 
 func proxy(n domain.Node, tag string, transportOptions *option.V2RayTransportOptions) (*option.Outbound, error) {
-	tls := tls(n)
+	tls := tlsOptions(n)
 	if tls == nil {
 		switch n.Protocol {
 		case domain.HY1, domain.HY2, domain.TUIC, domain.AnyTLS:
@@ -185,7 +185,7 @@ func proxy(n domain.Node, tag string, transportOptions *option.V2RayTransportOpt
 }
 
 func shadowTLS(n domain.Node, tag string) option.Outbound {
-	tls := tls(n)
+	tls := tlsOptions(n)
 	if tls == nil {
 		tls = &option.OutboundTLSOptions{Enabled: true, ServerName: n.ShadowTLS.SNI}
 	}

@@ -22,8 +22,8 @@ func (m *Model) activate(r tree.Row) tea.Cmd {
 
 	m.connecting = true
 	act := func() error { return m.client.Disconnect(m.watch) }
-	if !m.connected() || m.snapshot.Status.NodeRef != r.Node.Ref() {
-		ref := r.Node.Ref()
+	ref := r.Node.Ref()
+	if !m.connected() || m.snapshot.Status.NodeRef != ref {
 		act = func() error { return m.await(m.client.Connect(m.watch, ref, nil), ref, true) }
 	}
 	return action(true, m.start, act)

@@ -93,9 +93,9 @@ var tabs = []tab{
 }
 
 func choice(name string, values []string, at func(*domain.Settings) *string) field {
-	field := text(name, "", at)
-	field.enum = values
-	return field
+	f := text(name, "", at)
+	f.enum = values
+	return f
 }
 
 func text(name, def string, at func(*domain.Settings) *string) field {
@@ -348,7 +348,7 @@ func (s *Model) activate() tea.Cmd {
 	return cmd
 }
 
-// step cycles an enum choice
+// step advances the current enum or multi choice
 func (s *Model) step(delta int) {
 	current := s.at()
 	switch {

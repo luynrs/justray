@@ -11,6 +11,8 @@ import (
 	"strings"
 	"syscall"
 	"time"
+
+	"github.com/luynrs/justray/internal/ipc"
 )
 
 const helper = "/Library/PrivilegedHelperTools/justrayd"
@@ -40,7 +42,7 @@ func Restart(_ string, _ *os.File) error {
 			" && { " + command + " }"
 	}
 	script := `do shell script "` + strings.NewReplacer(`\`, `\\`, `"`, `\"`).Replace(command) + `" with administrator privileges`
-	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second-time.Second)
+	ctx, cancel := context.WithTimeout(context.Background(), ipc.Timeout-time.Second)
 	defer cancel()
 	process := exec.CommandContext(ctx, "osascript", "-e", script)
 	process.WaitDelay = time.Second

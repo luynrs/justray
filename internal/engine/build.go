@@ -1,7 +1,6 @@
 package engine
 
 import (
-	"cmp"
 	"net/netip"
 	"net/url"
 	"path/filepath"
@@ -15,6 +14,8 @@ import (
 	"github.com/luynrs/justray/internal/domain"
 )
 
+const tagMixed, tagTun, tagDirect, tagProxy = "mixed-in", "tun-in", "direct", "proxy"
+
 var dnsStrategy = map[string]option.DomainStrategy{
 	"ipv4":  option.DomainStrategy(C.DomainStrategyIPv4Only),
 	"ipv6":  option.DomainStrategy(C.DomainStrategyPreferIPv6),
@@ -26,7 +27,7 @@ func build(n domain.Node, s domain.Settings, logPath string, tun bool) *option.O
 	options := &option.Options{
 		Log: &option.LogOptions{Level: s.LogLevel, Output: logPath, Timestamp: true},
 		Inbounds: []option.Inbound{
-			{Type: C.TypeMixed, Tag: "mixed-in", Options: &option.HTTPMixedInboundOptions{
+			{Type: C.TypeMixed, Tag: tagMixed, Options: &option.HTTPMixedInboundOptions{
 				ListenOptions: option.ListenOptions{
 					Listen:     new(badoption.Addr(listenAddr(s))),
 					ListenPort: uint16(s.Port),
@@ -34,8 +35,8 @@ func build(n domain.Node, s domain.Settings, logPath string, tun bool) *option.O
 			}},
 		},
 		Outbounds: []option.Outbound{
-			{Type: C.TypeDirect, Tag: "direct", Options: &option.DirectOutboundOptions{}},
-			{Type: "justray-node", Tag: "proxy", Options: &n},
+			{Type: C.TypeDirect, Tag: tagDirect, Options: &option.DirectOutboundOptions{}},
+			{Type: "justray-node", Tag: tagProxy, Options: &n},
 		},
 		DNS: &option.DNSOptions{RawDNSOptions: option.RawDNSOptions{
 			ReverseMapping:   true,
@@ -46,7 +47,7 @@ func build(n domain.Node, s domain.Settings, logPath string, tun bool) *option.O
 		Route: &option.RouteOptions{
 			Final:                 final(s),
 			AutoDetectInterface:   true,
-			DefaultDomainResolver: &option.DomainResolveOptions{Server: "remote", Strategy: cmp.Or(dnsStrategy[s.IPVersion], option.DomainStrategy(C.DomainStrategyPreferIPv4))},
+			DefaultDomainResolver: &option.DomainResolveOptions{Server: "remote", Strategy: dnsStrategy[s.IPVersion]},
 			Rules:                 rules(s),
 			RuleSet:               ruleSets(s, n.Protocol == domain.WG),
 		},
@@ -71,9 +72,9 @@ func probeConfig(s domain.Settings) *option.Options {
 		Log: &option.LogOptions{Disabled: true},
 		Route: &option.RouteOptions{
 			AutoDetectInterface:   true,
-			DefaultDomainResolver: &option.DomainResolveOptions{Server: "remote", Strategy: cmp.Or(dnsStrategy[s.IPVersion], option.DomainStrategy(C.DomainStrategyPreferIPv4))},
+			DefaultDomainResolver: &option.DomainResolveOptions{Server: "remote", Strategy: dnsStrategy[s.IPVersion]},
 		},
-		Outbounds: []option.Outbound{{Type: C.TypeDirect, Tag: "direct", Options: &option.DirectOutboundOptions{}}},
+		Outbounds: []option.Outbound{{Type: C.TypeDirect, Tag: tagDirect, Options: &option.DirectOutboundOptions{}}},
 		DNS: &option.DNSOptions{RawDNSOptions: option.RawDNSOptions{
 			DNSClientOptions: option.DNSClientOptions{Strategy: dnsStrategy[s.IPVersion]},
 			Servers:          dnsServers(s.DNS, "", "remote"),
@@ -83,7 +84,7 @@ func probeConfig(s domain.Settings) *option.Options {
 }
 
 func detour(s domain.Settings) string {
-	if final(s) != "proxy" {
+	if final(s) != tagProxy {
 		return ""
 	}
 	host := s.DNS
@@ -98,7 +99,7 @@ func detour(s domain.Settings) string {
 	if addr, err := netip.ParseAddr(host); err == nil && (addr.IsLoopback() || addr.IsLinkLocalUnicast() || (s.BypassLocal == "on" && addr.IsPrivate())) {
 		return ""
 	}
-	return "proxy"
+	return tagProxy
 }
 
 func dnsServers(address, detourTag, tag string) []option.DNSServerOptions {

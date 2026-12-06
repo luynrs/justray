@@ -5,7 +5,6 @@ import (
 
 	sbox "github.com/sagernet/sing-box"
 	boxcertificate "github.com/sagernet/sing-box/adapter/certificate"
-	"github.com/sagernet/sing-box/adapter/endpoint"
 	"github.com/sagernet/sing-box/adapter/inbound"
 	"github.com/sagernet/sing-box/adapter/outbound"
 	boxservice "github.com/sagernet/sing-box/adapter/service"
@@ -24,7 +23,7 @@ import (
 var ( // read-only
 	inboundReg  = inboundRegistry()
 	outboundReg = outboundRegistry()
-	endpointReg = endpointRegistry()
+	endpointReg = nodeoutbound.EndpointRegistry()
 	dnsReg      = dnsRegistry()
 	serviceReg  = boxservice.NewRegistry()
 	certReg     = boxcertificate.NewRegistry()
@@ -47,7 +46,6 @@ func outboundRegistry() *outbound.Registry {
 	return registry
 }
 
-func endpointRegistry() *endpoint.Registry { return nodeoutbound.EndpointRegistry() }
 func dnsRegistry() *dns.TransportRegistry {
 	registry := dns.NewTransportRegistry()
 	transport.RegisterUDP(registry)

@@ -84,8 +84,8 @@ func (s *Model) scrollBy(delta int) {
 
 func (s *Model) shownTabs() (int, []tab) {
 	width := 0
-	for _, tab := range tabs {
-		width += style.SegmentWidth(" " + tab.name + " ")
+	for _, t := range tabs {
+		width += style.SegmentWidth(" " + t.name + " ")
 	}
 	if width > s.width-lipgloss.Width(style.Title())-2 {
 		return s.tab, tabs[s.tab : s.tab+1]

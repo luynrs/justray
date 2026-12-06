@@ -46,7 +46,7 @@ func shadowsocks(uri string) (domain.Node, error) {
 	if unescaped, err := url.PathUnescape(remark); err == nil {
 		remark = unescaped
 	}
-	plugin := plugin(query)
+	pluginName := plugin(query)
 	at := strings.LastIndexByte(rest, '@')
 	if at < 0 {
 		return domain.Node{}, errors.New("ss: missing host")
@@ -70,8 +70,8 @@ func shadowsocks(uri string) (domain.Node, error) {
 		Port:     port,
 		Auth:     domain.Auth{Method: method, Password: password},
 	}
-	if plugin != "" {
-		stls, err := shadowTLS(plugin, host)
+	if pluginName != "" {
+		stls, err := shadowTLS(pluginName, host)
 		if err != nil {
 			return domain.Node{}, fmt.Errorf("ss: %w", err)
 		}
@@ -117,7 +117,7 @@ func shadowTLS(raw, host string) (*domain.ShadowTLS, error) {
 			if err != nil || version < 0 || version > 3 {
 				return nil, errors.New("shadowtls: invalid version")
 			}
-			stls.Version = version
+			stls.Version = cmp.Or(version, 3)
 		}
 	}
 	if stls.Password == "" {

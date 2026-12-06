@@ -75,7 +75,7 @@ func (c *Core) begin(ctx context.Context, wait bool, action func(context.Context
 	probes := c.stopProbes()
 	c.stMu.Unlock()
 	c.opMu.Unlock()
-	timer := time.AfterFunc(50*time.Millisecond, func() {
+	timer := time.AfterFunc(ipc.Poll, func() {
 		c.stMu.Lock()
 		defer c.stMu.Unlock()
 		if c.changing == call {

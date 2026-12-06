@@ -36,7 +36,7 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		cmd = tea.Batch(tea.Raw(string(query)), tea.RequestForegroundColor)
 
 	case tea.ForegroundColorMsg:
-		m.dimmedColors[nil] = lipgloss.Darken(msg.Color, 0.35)
+		m.dimmedColors[nil] = lipgloss.Darken(msg.Color, 0.35) // nil key = terminal default
 
 	case uv.UnknownOscEvent:
 		var i uint
@@ -115,7 +115,7 @@ func (m *Model) updateInput(msg tea.Msg) tea.Cmd {
 		return m.quit()
 	}
 	click, clicked := msg.(tea.MouseClickMsg)
-	if m.saving || clicked && time.Since(m.focused) < ipc.Retry {
+	if m.saving || clicked && time.Since(m.focused) < ipc.Poll {
 		return nil
 	}
 	if m.activeModal != modalNone {

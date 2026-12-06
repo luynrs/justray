@@ -155,8 +155,8 @@ func Execute() int {
 func help(c *cobra.Command) {
 	c.InitDefaultHelpFlag()
 	c.Flags().Lookup("help").Usage = "Show help for command"
-	for _, sub := range c.Commands() {
-		help(sub)
+	for _, child := range c.Commands() {
+		help(child)
 	}
 }
 
@@ -184,7 +184,7 @@ func (a *app) connect(ctx context.Context, startMissing bool, warnings io.Writer
 		return fmt.Errorf("cannot create config directory: %w", err)
 	}
 	socket := ipc.Socket(dir)
-	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	ctx, cancel := context.WithTimeout(ctx, ipc.Timeout)
 	defer cancel()
 	for {
 		if err := ctx.Err(); err != nil {
@@ -204,7 +204,7 @@ func (a *app) connect(ctx context.Context, startMissing bool, warnings io.Writer
 		select {
 		case <-ctx.Done():
 			return ctx.Err()
-		case <-time.After(ipc.Retry):
+		case <-time.After(ipc.Poll):
 		}
 	}
 	pingErr := a.client.Ping(ctx)
@@ -231,7 +231,7 @@ func (a *app) connect(ctx context.Context, startMissing bool, warnings io.Writer
 		stopCtx, finish := context.WithDeadline(context.WithoutCancel(ctx), deadline)
 		defer finish()
 		_ = a.client.Shutdown(stopCtx)
-		if err := waitStopped(stopCtx, socket, ipc.Stop); err != nil {
+		if err := waitStopped(stopCtx, socket, ipc.Wait); err != nil {
 			return fmt.Errorf("cannot restart daemon: %w", err)
 		}
 	}
@@ -298,7 +298,7 @@ func (a *app) waitForDaemon(ctx context.Context, warnings io.Writer, checkStatus
 		select {
 		case <-ctx.Done():
 			return ctx.Err()
-		case <-time.After(ipc.Retry):
+		case <-time.After(ipc.Poll):
 		}
 	}
 }
@@ -366,24 +366,22 @@ func (a *app) complete(cmd *cobra.Command, args []string, toComplete string) ([]
 	if _, err := a.initClient(); err != nil {
 		return nil, cobra.ShellCompDirectiveNoFileComp
 	}
-	ctx, cancel := context.WithTimeout(cmd.Context(), time.Second)
-	defer cancel()
-	snapshot, err := a.client.Snapshot(ctx)
+	snapshot, err := a.client.Snapshot(cmd.Context())
 	if err != nil {
 		return nil, cobra.ShellCompDirectiveNoFileComp
 	}
 	names := make([]string, 0, len(snapshot.Subscriptions)+len(snapshot.Nodes))
-	direct := make(map[string]bool)
+	manual := make(map[string]bool)
 	for _, sub := range snapshot.Subscriptions {
 		if cmd != upCmd && (cmd != subRefreshCmd || sub.Refreshable) {
 			names = append(names, sub.Name)
 		}
 		if cmd == subRemoveCmd && !sub.Refreshable {
-			direct[sub.SubscriptionID] = true
+			manual[sub.SubscriptionID] = true
 		}
 	}
 	for _, node := range snapshot.Nodes {
-		if cmd == upCmd || cmd == probeCmd || cmd == subRemoveCmd && direct[node.SubscriptionID] {
+		if cmd == upCmd || cmd == probeCmd || cmd == subRemoveCmd && manual[node.SubscriptionID] {
 			names = append(names, node.Name)
 		}
 	}

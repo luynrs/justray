@@ -72,9 +72,6 @@ func (c *Core) SetSettings(ctx context.Context, expected, settings domain.Settin
 			settings = previous.Settings
 		}
 		c.stMu.Lock()
-		if settings.Autostart == "" {
-			settings.Autostart = c.state.Settings.Autostart
-		}
 		c.state.Settings = settings
 		c.stMu.Unlock()
 		return err
