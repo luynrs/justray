@@ -79,6 +79,10 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 		m.setErr(style.ErrorText(msg.err))
 
+	case imported:
+		m.importing--
+		m.setErr(style.ErrorText(msg.err))
+
 	case settingsSaved:
 		m.saving = false
 		if msg.err == nil {

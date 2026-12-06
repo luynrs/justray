@@ -115,10 +115,14 @@ func (m *Model) updateModal(msg tea.Msg) tea.Cmd {
 			if url == "" {
 				return nil
 			}
-			return action(false, m.start, func() error {
-				_, err := m.client.AddSubscription(m.watch, url)
-				return err
-			})
+			m.importing++
+			m.err = ""
+			return func() tea.Msg {
+				return imported{err: request(m.start, func() error {
+					_, err := m.client.AddSubscription(m.watch, url)
+					return err
+				})}
+			}
 		}
 		m.editor, cmd = m.editor.Update(msg)
 	case modalDelete:

@@ -238,13 +238,10 @@ func (a *app) connect(ctx context.Context, startMissing bool, warnings io.Writer
 	if err := ctx.Err(); err != nil {
 		return err
 	}
-	if err = spawn(bin, dir); err == nil {
-		err = a.waitForDaemon(ctx, warnings, true)
-	}
-	if err != nil && !errors.Is(err, context.Canceled) {
+	if err = spawn(bin, dir); err != nil {
 		return fmt.Errorf("cannot start daemon: %w", err)
 	}
-	return err
+	return a.waitForDaemon(ctx, warnings, true)
 }
 
 func spawn(bin, dir string) error {
@@ -297,7 +294,7 @@ func (a *app) waitForDaemon(ctx context.Context, warnings io.Writer, checkStatus
 		}
 		select {
 		case <-ctx.Done():
-			return ctx.Err()
+			return fmt.Errorf("waiting for daemon: %w", ctx.Err())
 		case <-time.After(ipc.Poll):
 		}
 	}

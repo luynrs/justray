@@ -62,12 +62,18 @@ dispatch:
 	}
 	close(jobs)
 	wg.Wait()
+	if len(subs) == 1 && refreshErr == nil {
+		return cmp.Or(errs[0], ctx.Err())
+	}
 	for i, sub := range subs {
 		if errs[i] != nil {
 			refreshErr = errors.Join(refreshErr, fmt.Errorf("%s: %w", sub.ID, errs[i]))
 		}
 	}
-	return errors.Join(refreshErr, ctx.Err())
+	if err := ctx.Err(); err != nil && !errors.Is(refreshErr, err) {
+		return errors.Join(refreshErr, err)
+	}
+	return refreshErr
 }
 
 func (c *Core) sanitizeRefs(state *store.State, updated store.Subscription) bool {

@@ -75,7 +75,7 @@ func (s *Service) Refresh(ctx context.Context, sub store.Subscription) (store.Su
 		if cause := errors.Unwrap(err); cause != nil {
 			err = cause
 		}
-		return sub, fmt.Errorf("fetch subscription: %w", err)
+		return sub, err
 	}
 	defer func() { _ = resp.Body.Close() }()
 

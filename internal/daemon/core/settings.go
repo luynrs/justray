@@ -6,6 +6,8 @@ import (
 	"fmt"
 	"slices"
 
+	"github.com/sagernet/sing-box/log"
+
 	"github.com/luynrs/justray/internal/daemon/store"
 	"github.com/luynrs/justray/internal/domain"
 )
@@ -55,9 +57,14 @@ func (c *Core) SetSettings(ctx context.Context, expected, settings domain.Settin
 			}
 			if err != nil && settings.Autostart != previous.Settings.Autostart {
 				if _, rollbackErr := c.readAutostart(context.WithoutCancel(ctx), new(previous.Settings.Autostart == "on")); rollbackErr != nil {
+					log.Error("cannot restore autostart: ", rollbackErr)
+					err = fmt.Errorf("%w; cannot restore autostart: %w", err, rollbackErr)
 					var readErr error
 					previous.Settings.Autostart, readErr = c.readAutostart(context.WithoutCancel(ctx), nil)
-					err = errors.Join(err, fmt.Errorf("restore autostart: %w", rollbackErr), readErr)
+					if readErr != nil {
+						log.Error("cannot read autostart status: ", readErr)
+						err = fmt.Errorf("%w; cannot read autostart status: %w", err, readErr)
+					}
 				}
 			}
 		}
@@ -66,7 +73,8 @@ func (c *Core) SetSettings(ctx context.Context, expected, settings domain.Settin
 				if rollbackErr := c.external(func() error {
 					return c.conn.Apply(context.WithoutCancel(ctx), node, status.NodeRef, previous.Settings, status.Tun)
 				}); rollbackErr != nil {
-					err = errors.Join(err, fmt.Errorf("restore settings: %w", rollbackErr))
+					log.Error("cannot restore settings: ", rollbackErr)
+					err = fmt.Errorf("%w; cannot restore settings: %w", err, rollbackErr)
 				}
 			}
 			settings = previous.Settings

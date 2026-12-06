@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -69,7 +70,7 @@ func (a *app) probe(cmd *cobra.Command, args []string) error {
 
 	snapshot, err = a.client.Snapshot(cmd.Context())
 	if err != nil {
-		return errors.Join(probeErr, err)
+		return cmp.Or(probeErr, err)
 	}
 	if probeErr != nil {
 		out(style.Gray.Render("Last known results"))
@@ -119,6 +120,11 @@ func (a *app) probe(cmd *cobra.Command, args []string) error {
 		}
 	}
 	a.tree(subs, nodes)
+	for _, n := range nodes {
+		if n.Latency() == "failed" && n.Error != "" {
+			out("  " + a.name(n.Name, n.NodeID) + style.Gray.Render(": "+a.clean(n.Error)))
+		}
+	}
 	return probeErr
 }
 

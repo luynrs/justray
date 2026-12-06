@@ -108,7 +108,7 @@ func (e *box) start(ctx context.Context, spec Spec) error {
 	}
 	inst, err := start(runtimeCtx, *options)
 	if err != nil {
-		return errors.Join(err, ctx.Err())
+		return cmp.Or(ctx.Err(), err)
 	}
 	if !stopStartup() {
 		_ = inst.Close()

@@ -101,22 +101,31 @@ func (m *Model) tree() string {
 }
 
 func (m *Model) footer() string {
-	busy := m.connecting || m.live && m.snapshot.Status.Busy
-	var status string
+	connected := m.connected()
+	connecting := m.connecting || m.live && m.snapshot.Status.Busy
+	icon, iconStyle := m.terminal.Dot(connected), style.Gray
 	switch {
-	case m.connected():
-		icon, iconStyle := m.terminal.Dot(true), style.Green
-		if busy {
-			icon, iconStyle = m.spin.View(), style.Yellow
-		}
-		status = iconStyle.Render(icon) + " " + m.terminal.Sanitize(m.snapshot.Status.NodeName, m.emoji()) + " " + style.Gray.Render(m.terminal.Sep()) + " " + style.Uptime(m.snapshot.Status.Uptime())
-	case m.starting:
-		status = style.Yellow.Render(m.spin.View()) + " " + style.Gray.Render("starting daemon")
-	case busy:
-		status = style.Yellow.Render(m.spin.View()) + " " + style.Gray.Render("connecting")
-	default:
-		status = style.Gray.Render(m.terminal.Dot(false) + " disconnected")
+	case m.starting || connecting || m.importing > 0:
+		icon, iconStyle = m.spin.View(), style.Yellow
+	case connected:
+		iconStyle = style.Green
 	}
+
+	var label string
+	switch {
+	case connected:
+		label = m.terminal.Sanitize(m.snapshot.Status.NodeName, m.emoji()) + " " + style.Gray.Render(m.terminal.Sep()) + " " + style.Uptime(m.snapshot.Status.Uptime())
+	case m.starting:
+		label = style.Gray.Render("starting daemon")
+	case connecting:
+		label = style.Gray.Render("connecting")
+	case m.importing > 0:
+		label = style.Gray.Render("importing")
+	default:
+		label = style.Gray.Render("disconnected")
+	}
+
+	status := iconStyle.Render(icon) + " " + label
 
 	hint := m.footerHint()
 	hintWidth := lipgloss.Width(hint)

@@ -48,14 +48,33 @@ func (m *Model) probe() tea.Cmd {
 	if !ok {
 		return nil
 	}
-	var nodeID string
-	if row.Node != nil {
-		if m.live && row.Node.Probing {
-			return nil
-		}
-		nodeID = row.Node.NodeID
+	if row.Node == nil {
+		return action(false, m.start, func() error {
+			return m.client.Probe(m.watch, row.Sub.SubscriptionID, "")
+		})
 	}
-	return action(false, m.start, func() error { return m.client.Probe(m.watch, row.Sub.SubscriptionID, nodeID) })
+	if m.live && row.Node.Probing {
+		return nil
+	}
+	m.err = ""
+	ref := row.Node.Ref()
+	return action(false, nil, func() error {
+		if err := request(m.start, func() error {
+			return m.client.Probe(m.watch, ref.SubscriptionID, ref.NodeID)
+		}); err != nil {
+			return err
+		}
+		snapshot, err := m.client.Snapshot(m.watch)
+		if err != nil {
+			return err
+		}
+		for _, node := range snapshot.Nodes {
+			if node.Ref() == ref && node.Latency() == "failed" && node.Error != "" {
+				return errors.New(node.Error)
+			}
+		}
+		return nil
+	})
 }
 
 func (m *Model) refresh() tea.Cmd {

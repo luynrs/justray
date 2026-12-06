@@ -37,18 +37,18 @@ func (d Data) header(s ipc.Subscription, collapsed, selected bool) string {
 }
 
 func (d Data) meta(s ipc.Subscription) string {
-	age := "never updated"
-	switch {
-	case d.Live && s.Refreshing:
-		age = "updated " + d.Spinner + " ago"
-	case !s.UpdatedAt.IsZero():
-		age = "updated " + style.Since(s.UpdatedAt)
-	}
 	plural := "s"
 	if s.NodeCount == 1 {
 		plural = ""
 	}
-	return style.Gray.Render(fmt.Sprintf("%d node%s %s %s", s.NodeCount, plural, d.Terminal.Sep(), age))
+	prefix := fmt.Sprintf("%d node%s %s ", s.NodeCount, plural, d.Terminal.Sep())
+	switch {
+	case d.Live && s.Refreshing:
+		return style.Gray.Render(prefix+"refreshing ") + style.Yellow.Render(d.Spinner)
+	case !s.UpdatedAt.IsZero():
+		return style.Gray.Render(prefix + "updated " + style.Since(s.UpdatedAt))
+	}
+	return style.Gray.Render(prefix + "never updated")
 }
 
 func (d Data) node(n ipc.Node, selected bool) string {
