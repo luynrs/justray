@@ -12,7 +12,8 @@ builds:
     main: ./cmd/justray
     binary: justray
     env: [CGO_ENABLED=0]
-    tags: [with_quic, with_utls, with_gvisor, with_grpc, with_xhttp, with_awg, badlinkname]
+    flags: [-trimpath]
+    tags: [with_quic, with_utls, with_gvisor, with_xhttp, with_awg, badlinkname]
     ldflags: ["-s -w -X github.com/luynrs/justray/internal/version.Version={{ .Version }}"]
     goos: [linux]
     goarch: [amd64, arm64]

@@ -28,7 +28,7 @@ jobs:
           test -n "$version" && test "$GITHUB_REF_NAME" = "v$version"
       - name: Test
         env:
-          GOFLAGS: -tags=with_quic,with_utls,with_gvisor,with_grpc,with_xhttp,with_awg,badlinkname -race
+          GOFLAGS: -trimpath -tags=with_quic,with_utls,with_gvisor,with_xhttp,with_awg,badlinkname -race
           GORACE: atexit_sleep_ms=0
         run: go test -count=1 -vet=all ./...
       - uses: goreleaser/goreleaser-action@v7

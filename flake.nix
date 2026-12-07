@@ -25,7 +25,6 @@
         "with_quic"
         "with_utls"
         "with_gvisor"
-        "with_grpc"
         "with_xhttp"
         "with_awg"
         "badlinkname"
@@ -153,7 +152,7 @@
               golangci-lint
               goreleaser
             ];
-            env.GOFLAGS = "-tags=${builtins.concatStringsSep "," tags}";
+            env.GOFLAGS = "-trimpath -tags=${builtins.concatStringsSep "," tags}";
           };
         };
 

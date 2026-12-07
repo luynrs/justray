@@ -59,7 +59,7 @@ func TestStartup(t *testing.T) {
 	}
 	home := t.TempDir()
 	bin := filepath.Join(home, "bin")
-	if output, err := exec.Command("go", "-C", "../..", "build", "-tags=with_quic,with_utls,with_gvisor,with_grpc,with_xhttp,with_awg,badlinkname", "-ldflags=-s -w", "-o", bin+string(os.PathSeparator), "./cmd/justray", "./cmd/justrayd").CombinedOutput(); err != nil {
+	if output, err := exec.Command("go", "-C", "../..", "build", "-trimpath", "-tags=with_quic,with_utls,with_gvisor,with_xhttp,with_awg,badlinkname", "-ldflags=-s -w", "-o", bin+string(os.PathSeparator), "./cmd/justray", "./cmd/justrayd").CombinedOutput(); err != nil {
 		t.Fatalf("build: %s, %v", output, err)
 	}
 	for _, key := range []string{"HOME", "APPDATA", "XDG_CONFIG_HOME"} {

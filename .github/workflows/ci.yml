@@ -12,7 +12,7 @@ on:
 permissions: { contents: read }
 
 env:
-  GOFLAGS: -tags=with_quic,with_utls,with_gvisor,with_grpc,with_xhttp,with_awg,badlinkname
+  GOFLAGS: -trimpath -tags=with_quic,with_utls,with_gvisor,with_xhttp,with_awg,badlinkname
 
 jobs:
   lint:
