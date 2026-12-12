@@ -22,7 +22,7 @@
 
 ### Features
 
-- **Modern protocols:** VMess, VLESS, Trojan, WireGuard/AmneziaWG, Shadowsocks, Hysteria 1/2, TUIC, AnyTLS, SOCKS5 and others
+- **Modern protocols:** VMess, VLESS (including XHTTP), Trojan, WireGuard/AmneziaWG, Shadowsocks, Hysteria 1/2, TUIC, AnyTLS, SOCKS5 and others
 - **Flexible:** import subscriptions from raw links or Clash/Mihomo YAML, sing-box or Xray JSON with automatic refresh and a wide range of settings
 - **Headless:** the daemon and embedded sing-box core run independently from the TUI, keeping connections alive after you detach
 - **Lightweight:** ~50 MB RAM on Linux / MacOS and ~100 MB on Windows
@@ -73,6 +73,14 @@ nix run github:luynrs/justray
 ```
 
 ```nix
+# NixOS
+{
+  imports = [ justray.nixosModules.default ];
+  programs.justray.enable = true;
+}
+```
+
+```nix
 # Home Manager
 {
   imports = [ justray.homeManagerModules.default ];
@@ -82,13 +90,13 @@ nix run github:luynrs/justray
 
 ### Usage
 
-Package manager (except WinGet) and script installations also provide `jray` as a short alias for `justray`
+Run `justray`, press `a` to add a subscription or node, then select a node and hit `Enter`
 
-- `justray`: open the TUI
+If you install JustRay via a package manager (except winget) or a script, you can also use the short alias `jray` for `justray`
 
 #### Connection
 
-- `justray up <node> [--tun | --proxy]`: start the daemon and connect
+- `justray up [<node> | --regex <node>] [--tun | --proxy]`: start the daemon and connect
 - `justray down`: disconnect
 - `justray stop`: stop the daemon
 - `justray probe [sub | id | name]`: probe node latencies

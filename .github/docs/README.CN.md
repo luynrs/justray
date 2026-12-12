@@ -22,7 +22,7 @@
 
 ### 功能
 
-- **协议支持：** VMess、VLESS、Trojan、WireGuard/AmneziaWG、Shadowsocks、Hysteria 1/2、TUIC、AnyTLS、SOCKS5 等
+- **协议支持：** VMess、VLESS（含 XHTTP）、Trojan、WireGuard/AmneziaWG、Shadowsocks、Hysteria 1/2、TUIC、AnyTLS、SOCKS5 等
 - **导入与设置：** 可导入节点链接，以及 Clash/Mihomo YAML、sing-box 或 Xray JSON 格式的订阅，支持自动更新和多种设置
 - **后台运行：** 后台服务和内嵌的 sing-box 核心独立于 TUI 运行，关闭界面后仍保持连接
 - **内存占用：** Linux / MacOS 上约 50 MB，Windows 上约 100 MB
@@ -73,6 +73,14 @@ nix run github:luynrs/justray
 ```
 
 ```nix
+# NixOS
+{
+  imports = [ justray.nixosModules.default ];
+  programs.justray.enable = true;
+}
+```
+
+```nix
 # Home Manager
 {
   imports = [ justray.homeManagerModules.default ];
@@ -82,13 +90,13 @@ nix run github:luynrs/justray
 
 ### 使用
 
-通过包管理器（WinGet 除外）或脚本安装时，还会提供 `jray`，作为 `justray` 的简写
+运行 `justray`，按 `a` 添加订阅或节点，然后选中节点并按 `Enter` 连接
 
-- `justray`：打开 TUI
+通过包管理器（winget 除外）或脚本安装后，也可以用 `jray` 代替 `justray`
 
 #### 连接
 
-- `justray up <node> [--tun | --proxy]`：启动后台服务并连接
+- `justray up [<node> | --regex <node>] [--tun | --proxy]`：启动后台服务并连接
 - `justray down`：断开连接
 - `justray stop`：停止后台服务
 - `justray probe [sub | id | name]`：测量节点延迟
