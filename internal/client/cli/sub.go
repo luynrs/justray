@@ -64,7 +64,7 @@ func (a *app) remove(cmd *cobra.Command, args []string) error {
 		return err
 	}
 	a.style(snapshot.Settings)
-	sub, subErr := match(a.terminal, args[0], "subscription", snapshot.Subscriptions, func(s ipc.Subscription) (string, string) { return s.SubscriptionID, s.Name })
+	sub, subErr := match(a.terminal, args[0], "subscription", snapshot.Subscriptions, func(s ipc.Subscription) (string, string) { return s.SubscriptionID, s.Name }, false)
 	if subErr == nil {
 		name := a.clean(sub.Name)
 		stop := a.spin("Removing " + name)
@@ -85,7 +85,7 @@ func (a *app) remove(cmd *cobra.Command, args []string) error {
 		manual[sub.SubscriptionID] = !sub.Refreshable
 	}
 	manualNodes := slices.DeleteFunc(snapshot.Nodes, func(node ipc.Node) bool { return !manual[node.SubscriptionID] })
-	node, nodeErr := match(a.terminal, args[0], "node", manualNodes, func(n ipc.Node) (string, string) { return n.NodeID, n.Name })
+	node, nodeErr := match(a.terminal, args[0], "node", manualNodes, func(n ipc.Node) (string, string) { return n.NodeID, n.Name }, false)
 	if nodeErr == nil {
 		stop := a.spin("Removing " + a.clean(node.Name))
 		removeErr := a.client.RemoveNode(cmd.Context(), node.Ref())
@@ -120,7 +120,7 @@ func (a *app) refresh(cmd *cobra.Command, args []string) error {
 	}
 	subID, name := "", "subscriptions"
 	if len(args) > 0 {
-		sub, err := match(a.terminal, args[0], "subscription", snapshot.Subscriptions, func(sub ipc.Subscription) (string, string) { return sub.SubscriptionID, sub.Name })
+		sub, err := match(a.terminal, args[0], "subscription", snapshot.Subscriptions, func(sub ipc.Subscription) (string, string) { return sub.SubscriptionID, sub.Name }, false)
 		if err != nil {
 			return err
 		}

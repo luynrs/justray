@@ -302,13 +302,13 @@ func (a *app) waitForDaemon(ctx context.Context, warnings io.Writer, checkStatus
 
 var errNotFound = errors.New("not found")
 
-func match[T any](terminal style.Terminal, key, noun string, items []T, idName func(T) (id, name string), regex ...bool) (T, error) {
+func match[T any](terminal style.Terminal, key, noun string, items []T, idName func(T) (id, name string), asRegex bool) (T, error) {
 	var zero T
-	if key == "" && (len(regex) == 0 || !regex[0]) {
+	if key == "" && !asRegex {
 		return zero, fmt.Errorf("%s %w: %s", noun, errNotFound, key)
 	}
 	var re *regexp.Regexp
-	if len(regex) > 0 && regex[0] {
+	if asRegex {
 		pattern := key
 		if !strings.ContainsFunc(pattern, unicode.IsUpper) {
 			pattern = "(?i)" + pattern

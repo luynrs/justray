@@ -30,7 +30,7 @@ func TestMatch(t *testing.T) {
 		{"grpc", "Frankfurt am Main gRPC"},
 		{"Frankfurt am Main", "Frankfurt am Main"},
 	} {
-		got, err := match(false, tc.key, "node", items, idName)
+		got, err := match(false, tc.key, "node", items, idName, false)
 		if err != nil {
 			t.Errorf("match(%q): %v", tc.key, err)
 		} else if got.name != tc.want {
@@ -39,16 +39,16 @@ func TestMatch(t *testing.T) {
 	}
 
 	dupes := []item{{"4ddbbffc", "Renew your plan"}, {"4ddbbffc", "t.me/bot"}}
-	if got, err := match(false, "4ddbbffc", "node", dupes, idName); err != nil || got.name != "Renew your plan" {
+	if got, err := match(false, "4ddbbffc", "node", dupes, idName, false); err != nil || got.name != "Renew your plan" {
 		t.Errorf("shared id: got %q, %v; want the first hit, nil", got.name, err)
 	}
 
 	for _, key := range []string{"", "zzz"} {
-		if _, err := match(false, key, "node", items, idName); !errors.Is(err, errNotFound) {
+		if _, err := match(false, key, "node", items, idName, false); !errors.Is(err, errNotFound) {
 			t.Errorf("match(%q): want notFoundError, got %v", key, err)
 		}
 	}
-	if _, err := match(false, "frankfurt", "node", items, idName); errors.Is(err, errNotFound) {
+	if _, err := match(false, "frankfurt", "node", items, idName, false); errors.Is(err, errNotFound) {
 		t.Errorf("match(frankfurt): want ambiguity error, got %v", err)
 	}
 }

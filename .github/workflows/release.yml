@@ -32,7 +32,7 @@ jobs:
           GORACE: atexit_sleep_ms=0
         run: go test -count=1 -vet=all ./...
       - uses: goreleaser/goreleaser-action@v7
-        with: { version: '~> v2', args: release --clean }
+        with: { args: release --clean }
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           HOMEBREW_TOKEN: ${{ secrets.HOMEBREW_TOKEN }}
