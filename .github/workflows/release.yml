@@ -22,10 +22,6 @@ jobs:
         with: { fetch-depth: 0 }
       - uses: actions/setup-go@v7
         with: { go-version-file: go.mod }
-      - name: Verify
-        run: |
-          version=$(awk -F '"' '/^var Version = / { print $2 }' internal/version/version.go)
-          test -n "$version" && test "$GITHUB_REF_NAME" = "v$version"
       - name: Test
         env:
           GOFLAGS: -trimpath -tags=with_quic,with_utls,with_gvisor,with_xhttp,with_awg,badlinkname -race

@@ -26,7 +26,10 @@ func versionBlock() string {
 	if len(os.Args) > 0 && os.Args[0] != "" {
 		bin = filepath.Base(os.Args[0])
 	}
-	ver := strings.TrimPrefix(version.String(), "v")
 	p := runtime.GOOS + "/" + runtime.GOARCH
-	return fmt.Sprintf("%s version %s (%s)\nhttps://github.com/luynrs/justray/releases/tag/%s\n", bin, ver, p, version.String())
+	text := fmt.Sprintf("%s version %s (%s)\n", bin, version.Current, p)
+	if version.Current != "unknown" {
+		text += "https://github.com/luynrs/justray/releases/tag/" + version.String() + "\n"
+	}
+	return text
 }
