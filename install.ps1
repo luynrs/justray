@@ -131,8 +131,8 @@ try {
 	}
 
 	if ($restart) { launch }
-	Write-Host "Installed to $dir"
-	Write-Host "`nRun jray in a new terminal window."
+	Write-Host "Successfully installed to $dir"
+	Write-Host "`nRun justray or jray in a new terminal window."
 }
 finally {
 	Remove-Item -LiteralPath $tmp -Recurse -Force -ErrorAction SilentlyContinue

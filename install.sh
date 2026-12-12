@@ -137,13 +137,13 @@ if [ "$restart" -eq 1 ]; then
 	launch || fail "Failed to restore daemon"
 fi
 
-log "Installed to $dir"
+log "Successfully installed to $dir"
 
 case ":$PATH:" in
 	*":$dir:"*)
-		printf '\nRun jray in a new terminal window.\n'
+		printf '\nRun justray or jray.\n'
 		;;
 	*)
-		printf '\nAdd %s to your PATH, then run jray.\n' "$dir"
+		printf '\nAdd %s to your PATH, then run justray or jray.\n' "$dir"
 		;;
 esac
