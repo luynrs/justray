@@ -36,7 +36,7 @@ func TestStop(t *testing.T) {
 			t.Fatal(err)
 		}
 		if reply == "real" {
-			version.Current = "999.0.0"
+			version.Version = "999.0.0"
 			srv := startTestDaemon(t, dir, nil)
 			fmt.Println("ready")
 			<-srv.ShutdownRequested()

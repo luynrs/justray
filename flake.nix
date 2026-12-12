@@ -18,7 +18,9 @@
   outputs =
     inputs@{ flake-parts, ... }:
     let
-      version = "1.9.7";
+      version = builtins.head (
+        builtins.match ".*Version = \"([^\"]*)\".*" (builtins.readFile ./internal/version/version.go)
+      );
       tags = [
         "with_quic"
         "with_utls"
@@ -69,7 +71,7 @@
             "-s"
             "-w"
             "-X"
-            "github.com/luynrs/justray/internal/version.Current=${version}"
+            "github.com/luynrs/justray/internal/version.Version=${version}"
           ];
 
           nativeBuildInputs = [ installShellFiles ];

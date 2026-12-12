@@ -45,7 +45,7 @@ func (s *Server) handle(conn net.Conn) {
 		}
 		return
 	}
-	if req.Version != version.Current {
+	if req.Version != version.Version {
 		_ = reply(conn, nil, ipc.ErrVersion)
 		return
 	}
@@ -137,7 +137,7 @@ func (s *Server) watch(ctx context.Context, conn net.Conn) {
 }
 
 func reply(conn net.Conn, result any, err error) error {
-	resp := ipc.Response{Version: version.Current, Success: true}
+	resp := ipc.Response{Version: version.Version, Success: true}
 	if err == nil {
 		resp.Result, err = json.Marshal(result)
 	}

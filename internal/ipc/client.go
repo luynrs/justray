@@ -60,8 +60,8 @@ func receive[T any](decoder *json.Decoder) (T, error) {
 	if err := decoder.Decode(&resp); err != nil {
 		return out, err
 	}
-	if resp.Version != version.Current {
-		return out, fmt.Errorf("%w (client %s, daemon %s)", ErrVersion, version.Current, cmp.Or(resp.Version, "unversioned"))
+	if resp.Version != version.Version {
+		return out, fmt.Errorf("%w (client %s, daemon %s)", ErrVersion, version.Version, cmp.Or(resp.Version, "unversioned"))
 	}
 	if !resp.Success {
 		var failure *Error
@@ -89,7 +89,7 @@ func call[T any](ctx context.Context, c *Client, method string, args Arguments) 
 	}
 	ctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
-	conn, cleanup, err := c.open(ctx, Request{Version: version.Current, Method: method, Arguments: args})
+	conn, cleanup, err := c.open(ctx, Request{Version: version.Version, Method: method, Arguments: args})
 	if err != nil {
 		return out, err
 	}
@@ -189,7 +189,7 @@ func (c *Client) command(ctx context.Context, method string, args Arguments) err
 }
 
 func (c *Client) Watch(ctx context.Context, onUpdate func(Snapshot)) error {
-	conn, cleanup, err := c.open(ctx, Request{Version: version.Current, Method: "Watch"})
+	conn, cleanup, err := c.open(ctx, Request{Version: version.Version, Method: "Watch"})
 	if err != nil {
 		return err
 	}

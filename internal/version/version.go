@@ -1,10 +1,9 @@
 package version
 
-var Current = "unknown"
+import "strings"
+
+var Version = "1.9.7"
 
 func String() string {
-	if Current == "unknown" {
-		return Current
-	}
-	return "v" + Current
+	return "v" + strings.TrimPrefix(Version, "v")
 }

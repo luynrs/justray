@@ -105,7 +105,7 @@ func TestWatchLifecycle(t *testing.T) {
 	if snapshot.Settings.Details != (domain.Details{Address: "on", Transport: "off", Protocol: "on"}) {
 		t.Fatalf("default node details: %+v", snapshot.Settings.Details)
 	}
-	for _, ver := range []string{"", version.Current + "-other"} {
+	for _, ver := range []string{"", version.Version + "-other"} {
 		conn, err := net.Dial("unix", listener.Addr().String())
 		requireNoError(t, err)
 		_ = conn.SetDeadline(time.Now().Add(time.Second))
@@ -117,7 +117,7 @@ func TestWatchLifecycle(t *testing.T) {
 		var resp ipc.Response
 		err = json.NewDecoder(conn).Decode(&resp)
 		_ = conn.Close()
-		if err != nil || resp.Success || resp.Version != version.Current || resp.Error == nil || !errors.Is(resp.Error, ipc.ErrVersion) {
+		if err != nil || resp.Success || resp.Version != version.Version || resp.Error == nil || !errors.Is(resp.Error, ipc.ErrVersion) {
 			t.Fatalf("version %q: %+v, %v", ver, resp, err)
 		}
 	}
@@ -201,7 +201,7 @@ func sendRequest(ctx context.Context, server *Server, req ipc.Request) error {
 	defer stop()
 	server.slots <- struct{}{}
 	go server.handle(daemon)
-	req.Version = version.Current
+	req.Version = version.Version
 	if err := json.NewEncoder(client).Encode(req); err != nil {
 		return err
 	}
