@@ -98,7 +98,7 @@ changelog:
     - title: "⚡ Performance"
       regexp: '^.*?perf(\([[:word:]-]+\))??!?:.+$'
       order: 2
-    - title: "♻️ Refactoring"
+    - title: "⚙️ Refactoring"
       regexp: '^.*?refactor(\([[:word:]-]+\))??!?:.+$'
       order: 3
   filters:
@@ -175,3 +175,22 @@ release:
   name_template: "{{ .Version }}"
   prerelease: auto
   mode: replace
+  header: |
+    <img src="https://raw.githubusercontent.com/luynrs/justray/{{ .Tag }}/.github/assets/justray.png" width="68" align="right" alt="JustRay">
+
+    **JustRay**\
+    Version {{ .Tag }}
+
+    ---
+  footer: |
+    ### 📦 Downloads
+
+    | Platform | AMD64 | Checksum | ARM64 | Checksum |
+    |:---|:---:|:---:|:---:|:---:|
+    | Windows | [justray-{{ .Version }}-windows-amd64.zip](https://github.com/luynrs/justray/releases/download/{{ .Tag }}/justray-{{ .Version }}-windows-amd64.zip) | [SHA-256](https://github.com/luynrs/justray/releases/download/{{ .Tag }}/checksums.txt) | [justray-{{ .Version }}-windows-arm64.zip](https://github.com/luynrs/justray/releases/download/{{ .Tag }}/justray-{{ .Version }}-windows-arm64.zip) | [SHA-256](https://github.com/luynrs/justray/releases/download/{{ .Tag }}/checksums.txt) |
+    | MacOS | [justray-{{ .Version }}-macos-amd64.tar.gz](https://github.com/luynrs/justray/releases/download/{{ .Tag }}/justray-{{ .Version }}-macos-amd64.tar.gz) | [SHA-256](https://github.com/luynrs/justray/releases/download/{{ .Tag }}/checksums.txt) | [justray-{{ .Version }}-macos-arm64.tar.gz](https://github.com/luynrs/justray/releases/download/{{ .Tag }}/justray-{{ .Version }}-macos-arm64.tar.gz) | [SHA-256](https://github.com/luynrs/justray/releases/download/{{ .Tag }}/checksums.txt) |
+    | Linux | [justray-{{ .Version }}-linux-amd64.tar.gz](https://github.com/luynrs/justray/releases/download/{{ .Tag }}/justray-{{ .Version }}-linux-amd64.tar.gz) | [SHA-256](https://github.com/luynrs/justray/releases/download/{{ .Tag }}/checksums.txt) | [justray-{{ .Version }}-linux-arm64.tar.gz](https://github.com/luynrs/justray/releases/download/{{ .Tag }}/justray-{{ .Version }}-linux-arm64.tar.gz) | [SHA-256](https://github.com/luynrs/justray/releases/download/{{ .Tag }}/checksums.txt) |
+    | Debian / Ubuntu | [justray-{{ .Version }}-amd64.deb](https://github.com/luynrs/justray/releases/download/{{ .Tag }}/justray-{{ .Version }}-amd64.deb) | [SHA-256](https://github.com/luynrs/justray/releases/download/{{ .Tag }}/checksums.txt) | [justray-{{ .Version }}-arm64.deb](https://github.com/luynrs/justray/releases/download/{{ .Tag }}/justray-{{ .Version }}-arm64.deb) | [SHA-256](https://github.com/luynrs/justray/releases/download/{{ .Tag }}/checksums.txt) |
+    | Fedora / RHEL | [justray-{{ .Version }}-amd64.rpm](https://github.com/luynrs/justray/releases/download/{{ .Tag }}/justray-{{ .Version }}-amd64.rpm) | [SHA-256](https://github.com/luynrs/justray/releases/download/{{ .Tag }}/checksums.txt) | [justray-{{ .Version }}-arm64.rpm](https://github.com/luynrs/justray/releases/download/{{ .Tag }}/justray-{{ .Version }}-arm64.rpm) | [SHA-256](https://github.com/luynrs/justray/releases/download/{{ .Tag }}/checksums.txt) |
+
+    **Full Changelog**: [{{ .PreviousTag }}...{{ .Tag }}](https://github.com/luynrs/justray/compare/{{ .PreviousTag }}...{{ .Tag }})

@@ -22,9 +22,9 @@ jobs:
       - uses: actions/setup-go@v7
         with: { go-version-file: go.mod }
       - uses: golangci/golangci-lint-action@v9
-        with: { version: v2.15.0 }
+        with: { version: v2.16.0 }
       - uses: goreleaser/goreleaser-action@v7
-        with: { args: check }
+        with: { version: '~> v2', args: check }
 
   test:
     if: ${{ !inputs.lint-only }}
