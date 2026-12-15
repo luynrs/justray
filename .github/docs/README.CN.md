@@ -1,10 +1,10 @@
 <p align="center">
-  <img src="../assets/text.png" width="480" alt="justray">
+  <img src="../assets/text.png" width="480" alt="JustRay">
 </p>
 
 <p align="center">
   <a href="https://github.com/luynrs/justray/commits/main"><img alt="最近提交" src="https://img.shields.io/github/last-commit/luynrs/justray?style=for-the-badge&logo=github&logoColor=white&labelColor=1e1e2e&color=cba6f7"></a>
-  <img alt="支持的平台" src="https://img.shields.io/badge/platform-linux%20%7C%20macos%20%7C%20windows-cba6f7?style=for-the-badge&logo=linux&logoColor=white&labelColor=1e1e2e">
+  <img alt="支持的平台" src="https://img.shields.io/badge/platform-linux%20%7C%20macOS%20%7C%20windows-cba6f7?style=for-the-badge&logo=linux&logoColor=white&labelColor=1e1e2e">
   <a href="https://github.com/luynrs/justray/releases"><img alt="版本" src="https://img.shields.io/github/v/release/luynrs/justray?style=for-the-badge&labelColor=1e1e2e&color=cba6f7"></a>
 </p>
 
@@ -17,7 +17,7 @@
 </p>
 
 <p align="center">
-  <img src="../assets/tui.gif" width="100%" alt="meow >.<">
+  <img src="../assets/tui.gif" width="100%" alt="JustRay TUI">
 </p>
 
 ### 功能
@@ -25,16 +25,16 @@
 - **协议支持：** VMess、VLESS（含 XHTTP）、Trojan、WireGuard/AmneziaWG、Shadowsocks、Hysteria 1/2、TUIC、AnyTLS、SOCKS5 等
 - **导入与设置：** 可导入节点链接，以及 Clash/Mihomo YAML、sing-box 或 Xray JSON 格式的订阅，支持自动更新和多种设置
 - **后台运行：** 后台服务和内嵌的 sing-box 核心独立于 TUI 运行，关闭界面后仍保持连接
-- **内存占用：** Linux / MacOS 上约 50 MB，Windows 上约 100 MB
-- **基于规则的路由：** 支持应用、域名、通配符和 GeoIP/Geosite 规则
-- **平台支持：** 可在 Linux、MacOS 13+ 和 Windows 1803+ 的现代终端中运行
+- **轻量：** 二进制文件 50 MB，内存占用约 50 MB
+- **基于规则的路由：** 支持应用、域名、通配符和 GeoIP/GeoSite 规则
+- **平台支持：** 可在 Linux、macOS 13+ 和 Windows 1803+ 的现代终端中运行
 
 ### 安装
 
 使用包管理器：
 
 ```bash
-# Linux / MacOS
+# macOS
 brew install luynrs/tap/justray
 ```
 
@@ -57,7 +57,7 @@ x eget use luynrs/justray
 或通过脚本安装：
 
 ```bash
-# Linux / MacOS
+# Linux / macOS
 curl -fsSL https://raw.githubusercontent.com/luynrs/justray/main/install.sh | sh
 ```
 
@@ -74,8 +74,9 @@ nix run github:luynrs/justray
 
 ```nix
 # NixOS
+# justray.url = "github:luynrs/justray"
 {
-  imports = [ justray.nixosModules.default ];
+  imports = [ inputs.justray.nixosModules.default ];
   programs.justray.enable = true;
 }
 ```
@@ -83,16 +84,16 @@ nix run github:luynrs/justray
 ```nix
 # Home Manager
 {
-  imports = [ justray.homeManagerModules.default ];
+  imports = [ inputs.justray.homeManagerModules.default ];
   services.justray.enable = true;
 }
 ```
 
 ### 使用
 
-运行 `justray`，按 `a` 添加订阅或节点，然后选中节点并按 `Enter` 连接
+运行 `justray`，按 `a` 添加订阅或节点，然后选中节点并按 `Enter` 连接。按 `q` 退出 TUI。
 
-通过包管理器（winget 除外）或脚本安装后，也可以用 `jray` 代替 `justray`
+通过包管理器（winget 除外）或脚本安装后，也可以用 `jray` 代替 `justray`。
 
 #### 连接
 
@@ -135,7 +136,7 @@ nix run github:luynrs/justray
 | 主界面 | 添加弹窗 |
 |:---:|:---:|
 | ![JustRay](../assets/screenshots/main.png) | ![JustRay (Add)](../assets/screenshots/add.png) |
-| **TTY 模式下的主界面** | **设置** |
+| **TTY** | **设置** |
 | ![JustRay (TTY)](../assets/screenshots/tty.png) | ![JustRay (Settings)](../assets/screenshots/settings.png) |
 
 ### 许可证

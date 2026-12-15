@@ -1,10 +1,10 @@
 <p align="center">
-  <img src=".github/assets/text.png" width="480" alt="justray">
+  <img src=".github/assets/text.png" width="480" alt="JustRay">
 </p>
 
 <p align="center">
   <a href="https://github.com/luynrs/justray/commits/main"><img alt="Last commit" src="https://img.shields.io/github/last-commit/luynrs/justray?style=for-the-badge&logo=github&logoColor=white&labelColor=1e1e2e&color=cba6f7"></a>
-  <img alt="Platforms" src="https://img.shields.io/badge/platform-linux%20%7C%20macos%20%7C%20windows-cba6f7?style=for-the-badge&logo=linux&logoColor=white&labelColor=1e1e2e">
+  <img alt="Platforms" src="https://img.shields.io/badge/platform-linux%20%7C%20macOS%20%7C%20windows-cba6f7?style=for-the-badge&logo=linux&logoColor=white&labelColor=1e1e2e">
   <a href="https://github.com/luynrs/justray/releases"><img alt="Version" src="https://img.shields.io/github/v/release/luynrs/justray?style=for-the-badge&labelColor=1e1e2e&color=cba6f7"></a>
 </p>
 
@@ -17,7 +17,7 @@
 </p>
 
 <p align="center">
-  <img src=".github/assets/tui.gif" width="100%" alt="meow >.<">
+  <img src=".github/assets/tui.gif" width="100%" alt="JustRay TUI">
 </p>
 
 ### Features
@@ -25,16 +25,16 @@
 - **Modern protocols:** VMess, VLESS (including XHTTP), Trojan, WireGuard/AmneziaWG, Shadowsocks, Hysteria 1/2, TUIC, AnyTLS, SOCKS5 and others
 - **Flexible:** import subscriptions from raw links or Clash/Mihomo YAML, sing-box or Xray JSON with automatic refresh and a wide range of settings
 - **Headless:** the daemon and embedded sing-box core run independently from the TUI, keeping connections alive after you detach
-- **Lightweight:** ~50 MB RAM on Linux / MacOS and ~100 MB on Windows
+- **Lightweight:** 50 MB binary using about 50 MB of RAM
 - **Rule-based routing:** rules for apps, domains, wildcard patterns and GeoIP/GeoSite
-- **Cross-platform:** runs in modern terminals on Linux, MacOS 13+, and Windows 1803+
+- **Cross-platform:** runs in modern terminals on Linux, macOS 13+, and Windows 1803+
 
 ### Installation
 
 Using package manager:
 
 ```bash
-# Linux / MacOS
+# macOS
 brew install luynrs/tap/justray
 ```
 
@@ -57,7 +57,7 @@ x eget use luynrs/justray
 Or via script:
 
 ```bash
-# Linux / MacOS
+# Linux / macOS
 curl -fsSL https://raw.githubusercontent.com/luynrs/justray/main/install.sh | sh
 ```
 
@@ -66,7 +66,7 @@ curl -fsSL https://raw.githubusercontent.com/luynrs/justray/main/install.sh | sh
 irm https://raw.githubusercontent.com/luynrs/justray/main/install.ps1 | iex
 ```
 
-And my dear! Nix:
+Nix:
 
 ```bash
 nix run github:luynrs/justray
@@ -74,8 +74,9 @@ nix run github:luynrs/justray
 
 ```nix
 # NixOS
+# justray.url = "github:luynrs/justray"
 {
-  imports = [ justray.nixosModules.default ];
+  imports = [ inputs.justray.nixosModules.default ];
   programs.justray.enable = true;
 }
 ```
@@ -83,16 +84,16 @@ nix run github:luynrs/justray
 ```nix
 # Home Manager
 {
-  imports = [ justray.homeManagerModules.default ];
+  imports = [ inputs.justray.homeManagerModules.default ];
   services.justray.enable = true;
 }
 ```
 
 ### Usage
 
-Run `justray`, press `a` to add a subscription or node, then select a node and hit `Enter`
+Run `justray`, press `a` to add a subscription or node, then select a node and hit `Enter`. Press `q` to leave the TUI.
 
-If you install JustRay via a package manager (except winget) or a script, you can also use the short alias `jray` for `justray`
+If you install JustRay via a package manager (except winget) or a script, you can also use the short alias `jray` for `justray`.
 
 #### Connection
 
@@ -132,10 +133,10 @@ If you install JustRay via a package manager (except winget) or a script, you ca
 
 ### Screenshots
 
-| Main UI | Wow... with add modal |
+| Main UI | Add modal |
 |:---:|:---:|
 | ![JustRay](.github/assets/screenshots/main.png) | ![JustRay (Add)](.github/assets/screenshots/add.png) |
-| **Main UI in TTY mode** | **Settings** |
+| **TTY** | **Settings** |
 | ![JustRay (TTY)](.github/assets/screenshots/tty.png) | ![JustRay (Settings)](.github/assets/screenshots/settings.png) |
 
 ### License
