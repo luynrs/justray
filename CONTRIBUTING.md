@@ -1,4 +1,4 @@
-<img src=".github/assets/contributing.png" width="480" alt="contributing">
+<img src=".github/assets/contributing.png" width="512" alt="JustRay (Contributing)">
 
 Contributing  
 Hello! Keep changes small, test them, and don't add AI slop :)

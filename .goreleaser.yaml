@@ -176,12 +176,7 @@ release:
   prerelease: auto
   mode: replace
   header: |
-    <img src="https://raw.githubusercontent.com/luynrs/justray/{{ .Tag }}/.github/assets/justray.png" width="76" align="right" alt="JustRay">
-
-    **JustRay**\
-    Version {{ .Tag }}
-
-    ---
+    <img src="https://raw.githubusercontent.com/luynrs/justray/{{ .Tag }}/.github/assets/releases.png" width="512" alt="JustRay (Releases)">
   footer: |
     ### 📦 Downloads
 

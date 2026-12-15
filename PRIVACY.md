@@ -1,4 +1,4 @@
-<img src=".github/assets/privacy.png" width="480" alt="privacy">
+<img src=".github/assets/privacy.png" width="512" alt="JustRay (Privacy)">
 
 ### Privacy Policy
 
