@@ -21,13 +21,11 @@ func Current(ctx context.Context) (string, error) {
 }
 
 func Set(ctx context.Context, wantEnabled bool) error {
-	var err error
+	change := disable
 	if wantEnabled {
-		err = enable(ctx)
-	} else {
-		err = disable(ctx)
+		change = enable
 	}
-	if err != nil {
+	if err := change(ctx); err != nil {
 		return err
 	}
 	actual, err := enabled(ctx)
@@ -37,14 +35,15 @@ func Set(ctx context.Context, wantEnabled bool) error {
 	return err
 }
 
-func run(ctx context.Context, cmd *exec.Cmd) ([]byte, error) {
+func run(ctx context.Context, name string, args ...string) ([]byte, error) {
+	cmd := exec.CommandContext(ctx, name, args...)
 	cmd.WaitDelay = time.Second
 	output, err := cmd.CombinedOutput()
 	if ctx.Err() != nil {
 		return output, ctx.Err()
 	}
 	if err != nil {
-		err = fmt.Errorf("%s: %w: %s", cmd.Args[0], err, strings.TrimSpace(string(output)))
+		err = fmt.Errorf("%s: %w: %s", name, err, strings.TrimSpace(string(output)))
 	}
 	return output, err
 }

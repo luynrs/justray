@@ -42,9 +42,12 @@ func (s *Service) Refresh(ctx context.Context, sub store.Subscription) (store.Su
 		return sub, ctx.Err()
 	}
 	req.Header = s.device.Clone()
-	if hwid := s.device.Get("X-Hwid"); hwid != "" {
-		req.Header.Set("X-Hwid", hash(hwid+req.URL.Hostname()))
+	setHWID := func(r *http.Request) {
+		if hwid := s.device.Get("X-Hwid"); hwid != "" {
+			r.Header.Set("X-Hwid", hash(hwid+strings.ToLower(r.URL.Hostname())))
+		}
 	}
+	setHWID(req)
 
 	client := http.Client{
 		Timeout: 8 * time.Second,
@@ -58,24 +61,18 @@ func (s *Service) Refresh(ctx context.Context, sub store.Subscription) (store.Su
 			if len(via) >= 10 {
 				return errors.New("too many subscription redirects: 10")
 			}
-			// net/http copies headers from original req
-			if r.URL.Host != via[0].URL.Host {
+			if !strings.EqualFold(r.URL.Host, via[0].URL.Host) {
 				for k := range s.device {
 					r.Header.Del(k)
 				}
-				if hwid := s.device.Get("X-Hwid"); hwid != "" {
-					r.Header.Set("X-Hwid", hash(hwid+r.URL.Hostname()))
-				}
+				setHWID(r)
 			}
 			return nil
 		},
 	}
 	resp, err := client.Do(req)
 	if err != nil {
-		if cause := errors.Unwrap(err); cause != nil {
-			err = cause
-		}
-		return sub, err
+		return sub, cmp.Or(errors.Unwrap(err), err)
 	}
 	defer func() { _ = resp.Body.Close() }()
 
@@ -110,10 +107,7 @@ func (s *Service) Refresh(ctx context.Context, sub store.Subscription) (store.Su
 func usage(h http.Header) domain.Traffic {
 	var t domain.Traffic
 	for field := range strings.SplitSeq(h.Get("Subscription-Userinfo"), ";") {
-		key, value, ok := strings.Cut(strings.TrimSpace(field), "=")
-		if !ok {
-			continue
-		}
+		key, value, _ := strings.Cut(field, "=")
 		n, err := strconv.ParseInt(strings.TrimSpace(value), 10, 64)
 		if err != nil || n < 0 {
 			continue
@@ -126,7 +120,7 @@ func usage(h http.Header) domain.Traffic {
 		case "total":
 			t.TotalBytes = n
 		case "expire":
-			if n > 0 { // 0 = never
+			if n > 0 && n <= 253402300799 {
 				t.ExpiresAt = time.Unix(n, 0).UTC()
 			}
 		}
@@ -138,19 +132,14 @@ func title(h http.Header) string {
 	if t := h.Get("Profile-Title"); t != "" {
 		if b64, ok := strings.CutPrefix(t, "base64:"); ok {
 			b64 = strings.TrimRight(strings.TrimSpace(b64), "=")
-			if decoded, err := base64.RawStdEncoding.DecodeString(b64); err == nil {
-				return string(decoded)
-			}
-			if decoded, err := base64.RawURLEncoding.DecodeString(b64); err == nil {
-				return string(decoded)
+			for _, encoding := range []*base64.Encoding{base64.RawStdEncoding, base64.RawURLEncoding} {
+				if decoded, err := encoding.DecodeString(b64); err == nil {
+					return string(decoded)
+				}
 			}
 		}
 		return t
 	}
-	if cd := h.Get("Content-Disposition"); cd != "" {
-		if _, params, err := mime.ParseMediaType(cd); err == nil {
-			return params["filename"]
-		}
-	}
-	return ""
+	_, params, _ := mime.ParseMediaType(h.Get("Content-Disposition"))
+	return params["filename"]
 }

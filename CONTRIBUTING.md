@@ -50,5 +50,3 @@ golangci-lint run --build-tags with_quic,with_utls,with_gvisor,with_xhttp,with_a
 ```
 
 Push your branch and open a PR, describe what changed and how it was tested. Link an issue with `Closes #67` when relevant
-
-Issues and PRs without a valid prefix may be closed automatically.

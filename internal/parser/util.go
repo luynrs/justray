@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"maps"
 	"net"
 	"net/url"
 	"strconv"
@@ -115,6 +116,30 @@ func upgradePath(path string) string {
 		return parsed.String()
 	}
 	return (&url.URL{Path: path}).EscapedPath()
+}
+
+func hostHeader[V any](headers map[string]V) V {
+	if host, ok := headers["Host"]; ok {
+		return host
+	}
+	for name, host := range headers {
+		if strings.EqualFold(name, "Host") {
+			return host
+		}
+	}
+	var zero V
+	return zero
+}
+
+func httpUpgrade(path, host string, headers map[string]string) domain.Transport {
+	transport := domain.Transport{Network: "httpupgrade", Path: upgradePath(path), Host: cmp.Or(host, hostHeader(headers))}
+	headers = maps.Clone(headers)
+	maps.DeleteFunc(headers, func(name, _ string) bool { return strings.EqualFold(name, "Host") })
+	if len(headers) > 0 {
+		data, _ := json.Marshal(map[string]any{"headers": headers})
+		transport.Extra = string(data)
+	}
+	return transport
 }
 
 func split(s string) []string {

@@ -10,7 +10,6 @@ import (
 	"errors"
 	"fmt"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"strconv"
 	"strings"
@@ -51,7 +50,7 @@ func enabled(ctx context.Context) (bool, error) {
 		}
 		return false, err
 	}
-	output, err := run(ctx, exec.CommandContext(ctx, "launchctl", "print-disabled", guiDomain()))
+	output, err := run(ctx, "launchctl", "print-disabled", guiDomain())
 	if err != nil {
 		return false, err
 	}
@@ -104,15 +103,16 @@ func enable(ctx context.Context) error {
 	if err := ipc.Chown(path, nil); err != nil {
 		return err
 	}
-	if _, err := run(ctx, exec.CommandContext(ctx, "launchctl", "enable", guiDomain()+"/"+label)); err != nil {
+	domain := guiDomain()
+	target := domain + "/" + label
+	if _, err := run(ctx, "launchctl", "enable", target); err != nil {
 		return err
 	}
-	if _, err := run(ctx, exec.CommandContext(ctx, "launchctl", "print", guiDomain()+"/"+label)); err != nil {
-		if _, err := run(ctx, exec.CommandContext(ctx, "launchctl", "bootstrap", guiDomain(), path)); err != nil {
-			return err
-		}
+	if _, err := run(ctx, "launchctl", "print", target); err == nil {
+		return nil
 	}
-	return nil
+	_, err = run(ctx, "launchctl", "bootstrap", domain, path)
+	return err
 }
 
 func disable(ctx context.Context) error {
@@ -120,7 +120,7 @@ func disable(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	if _, err := run(ctx, exec.CommandContext(ctx, "launchctl", "disable", guiDomain()+"/"+label)); err != nil {
+	if _, err := run(ctx, "launchctl", "disable", guiDomain()+"/"+label); err != nil {
 		return err
 	}
 	if err := os.Remove(path); err != nil && !errors.Is(err, os.ErrNotExist) {

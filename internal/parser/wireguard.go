@@ -26,19 +26,20 @@ func wireguard(uri string) (domain.Node, error) {
 		return domain.Node{}, fmt.Errorf("wireguard: %w", err)
 	}
 	u.RawQuery = strings.ReplaceAll(u.RawQuery, ";", "%3B")
-	q := u.Query()
-	raw, _ := url.ParseQuery(strings.ReplaceAll(u.RawQuery, "+", "%2B"))
-	privateKey := u.User.Username()
-	if privateKey == "" {
-		privateKey = query(raw, q, "privatekey", "private_key", "private-key", "privkey")
+	q, err := url.ParseQuery(u.RawQuery)
+	raw := q
+	if err == nil && strings.Contains(u.RawQuery, "+") {
+		raw, err = url.ParseQuery(strings.ReplaceAll(u.RawQuery, "+", "%2B"))
 	}
-	peerKey := query(raw, q, "publickey", "public_key", "public-key", "peer_public_key", "pubkey", "pbk")
-
-	address := addresses(query(raw, q, "address", "addresses", "ip"), query(raw, q, "ipv6"))
-	reservedRaw := query(raw, q, "reserved", "reserved_bytes", "reserved-bytes")
-	reserved := parseReserved(reservedRaw)
-	if reservedRaw != "" && reserved == nil {
-		return domain.Node{}, errors.New("wireguard: invalid reserved bytes")
+	if err != nil {
+		return domain.Node{}, errors.New("wireguard: invalid query")
+	}
+	var reserved []byte
+	if value := query(raw, "reserved", "reserved_bytes", "reserved-bytes"); value != "" {
+		reserved = parseReserved(value)
+		if reserved == nil {
+			return domain.Node{}, errors.New("wireguard: invalid reserved bytes")
+		}
 	}
 	var mtu uint64
 	if value := q.Get("mtu"); value != "" {
@@ -48,23 +49,24 @@ func wireguard(uri string) (domain.Node, error) {
 		}
 	}
 	fields := make(map[string]any)
-	for name := range q {
+	for name, values := range q {
 		if strings.EqualFold(name, "ip") {
 			continue
 		}
 		field := amneziaField(name)
 		if field == "" {
-			if strings.HasPrefix(strings.ToLower(name), "awg") || slices.Contains([]string{"j1", "j2", "j3", "itime"}, strings.ToLower(name)) {
+			key := strings.ToLower(name)
+			if strings.HasPrefix(key, "awg") || slices.Contains([]string{"j1", "j2", "j3", "itime"}, key) {
 				return domain.Node{}, fmt.Errorf("amneziawg: unsupported parameter: %s", name)
 			}
 			continue
 		}
-		if _, exists := fields[field]; exists || len(q[name]) != 1 {
+		if _, exists := fields[field]; exists || len(values) != 1 {
 			return domain.Node{}, fmt.Errorf("amneziawg: duplicate parameter: %s", field)
 		}
-		fields[field] = q.Get(name)
+		fields[field] = values[0]
 		if field == "header_protection_key" {
-			fields[field] = query(raw, q, name)
+			fields[field] = raw.Get(name)
 		}
 	}
 	amnezia, err := amneziaWG(fields)
@@ -73,22 +75,22 @@ func wireguard(uri string) (domain.Node, error) {
 	}
 	w := outbound.WireGuard{
 		AmneziaWGOptions: amnezia,
-		PrivateKey:       privateKey,
-		PeerPublicKey:    peerKey,
-		PreSharedKey:     query(raw, q, "presharedkey", "preshared_key", "pre-shared-key", "psk"),
-		Address:          address,
+		PrivateKey:       cmp.Or(u.User.Username(), query(raw, "privatekey", "private_key", "private-key", "privkey")),
+		PeerPublicKey:    query(raw, "publickey", "public_key", "public-key", "peer_public_key", "pubkey", "pbk"),
+		PreSharedKey:     query(raw, "presharedkey", "preshared_key", "pre-shared-key", "psk"),
+		Address:          addresses(query(raw, "address", "addresses", "ip"), raw.Get("ipv6")),
 		Reserved:         reserved,
 		MTU:              uint32(mtu),
 	}
-	if value := option.AWGRange(query(raw, q, "persistent_keepalive_interval", "persistent-keepalive", "keepalive")); value != "" {
-		w.PersistentKeepaliveInterval = &value
+	if value := query(raw, "persistent_keepalive_interval", "persistent-keepalive", "keepalive"); value != "" {
+		w.PersistentKeepaliveInterval = new(option.AWGRange(value))
 	}
 	return w.Node(domain.Node{Name: cmp.Or(u.Fragment, host), Server: host, Port: port})
 }
 
-func query(raw, q url.Values, keys ...string) string {
+func query(q url.Values, keys ...string) string {
 	for _, key := range keys {
-		if value := cmp.Or(raw.Get(key), q.Get(key)); value != "" {
+		if value := q.Get(key); value != "" {
 			return value
 		}
 	}
@@ -100,8 +102,8 @@ func parseReserved(s string) []uint8 {
 	if parts := strings.Split(s, ","); len(parts) == 3 {
 		result := make([]uint8, 3)
 		for i, p := range parts {
-			n, err := strconv.Atoi(strings.TrimSpace(p))
-			if err != nil || n < 0 || n > 255 {
+			n, err := strconv.ParseUint(strings.TrimSpace(p), 10, 8)
+			if err != nil {
 				return nil
 			}
 			result[i] = uint8(n)

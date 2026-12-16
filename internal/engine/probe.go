@@ -1,6 +1,7 @@
 package engine
 
 import (
+	"cmp"
 	"context"
 	"crypto/tls"
 	"errors"
@@ -24,60 +25,52 @@ import (
 )
 
 func (e *box) Probe(ctx context.Context, nodes []domain.Node, settings domain.Settings, onResult func(int, Result)) error {
-	if err := ctx.Err(); err != nil {
+	if err := ctx.Err(); err != nil || len(nodes) == 0 {
 		return err
-	}
-	if len(nodes) == 0 {
-		return nil
 	}
 	settings, err := settings.Normalize()
 	if err != nil {
 		return err
 	}
-	var current adapter.Outbound
-	activeKey := ""
-	if e.inst != nil && e.node.Protocol == domain.WG {
-		managed, _ := e.inst.Outbound().Outbound(tagProxy)
-		if runtime := managed.(*proxyOutbound).current.Load(); runtime != nil {
-			current = runtime
-			activeKey = outbound.ConfigKey(e.node)
-		}
-	}
-	groups := make(map[string][]int)
-	for i, node := range nodes {
-		key := strconv.Itoa(i)
-		if node.Protocol == domain.WG {
-			key = outbound.ConfigKey(node)
-		}
-		groups[key] = append(groups[key], i)
-	}
-	runtimeCtx, cancel := context.WithCancel(withRegistry(ctx))
-	defer cancel()
-	var instance *sbox.Box
-	if len(groups) != 1 || groups[activeKey] == nil {
-		startup := time.AfterFunc(ipc.Wait, cancel)
-		instance, err = sbox.New(sbox.Options{Options: *probeConfig(settings), Context: runtimeCtx})
-		if instance != nil {
-			defer func() { _ = instance.Close() }()
-		}
-		if err == nil {
-			err = instance.Start()
-		}
-		if !startup.Stop() && err == nil {
-			err = context.DeadlineExceeded
-		}
-		if err == nil {
-			err = runtimeCtx.Err()
-		}
-		if err != nil {
-			return err
-		}
-	}
 	servers := make(map[string][][]int)
-	for _, indices := range groups {
+	add := func(indices []int) {
 		node := nodes[indices[0]]
 		server := domain.ServerAddress(strings.ToLower(node.Server), node.Port)
 		servers[server] = append(servers[server], indices)
+	}
+	wireguard := make(map[string][]int)
+	for i, node := range nodes {
+		if node.Protocol == domain.WG {
+			key := outbound.ConfigKey(node)
+			wireguard[key] = append(wireguard[key], i)
+		} else {
+			add([]int{i})
+		}
+	}
+	for _, indices := range wireguard {
+		add(indices)
+	}
+	var active []int
+	var current adapter.Outbound
+	if len(wireguard) > 0 && e.inst != nil && e.node.Protocol == domain.WG {
+		active = wireguard[outbound.ConfigKey(e.node)]
+		current = e.proxy().Selected(tagProxy)
+	}
+
+	runtimeCtx, cancel := context.WithCancel(withRegistry(ctx))
+	defer cancel()
+	var instance *sbox.Box
+	if current == nil || len(active) != len(nodes) {
+		startup := time.AfterFunc(ipc.Wait, cancel)
+		instance, err = start(runtimeCtx, *probeConfig(settings))
+		stopped := startup.Stop()
+		if err != nil {
+			return err
+		}
+		defer func() { _ = instance.Close() }()
+		if !stopped {
+			return context.DeadlineExceeded
+		}
 	}
 	var workers sync.WaitGroup
 	for _, targets := range servers {
@@ -88,25 +81,24 @@ func (e *box) Probe(ctx context.Context, nodes []domain.Node, settings domain.Se
 		close(jobs)
 		for range min(2, len(targets)) {
 			workers.Go(func() {
-				for target := range jobs {
+				for indices := range jobs {
 					select {
 					case e.probeSlots <- struct{}{}:
 					case <-runtimeCtx.Done():
 						return
 					}
-					node := nodes[target[0]]
+					i := indices[0]
 					var dialer adapter.Outbound
-					if node.Protocol == domain.WG && outbound.ConfigKey(node) == activeKey {
+					if len(active) > 0 && i == active[0] {
 						dialer = current
 					}
-					result, err := func() (Result, error) {
-						defer func() { <-e.probeSlots }()
-						return probe(runtimeCtx, node, instance, "p"+strconv.Itoa(target[0]), settings.ProbeURL, dialer)
-					}()
-					if err == nil {
-						for _, index := range target {
-							onResult(index, result)
+					result := probe(runtimeCtx, nodes[i], instance, "p"+strconv.Itoa(i), settings.ProbeURL, dialer)
+					<-e.probeSlots
+					for _, index := range indices {
+						if runtimeCtx.Err() != nil {
+							return
 						}
+						onResult(index, result)
 					}
 				}
 			})
@@ -116,10 +108,7 @@ func (e *box) Probe(ctx context.Context, nodes []domain.Node, settings domain.Se
 	return runtimeCtx.Err()
 }
 
-func probe(ctx context.Context, node domain.Node, instance *sbox.Box, tag, probeURL string, dialer adapter.Outbound) (Result, error) {
-	if err := ctx.Err(); err != nil {
-		return Result{}, err
-	}
+func probe(ctx context.Context, node domain.Node, instance *sbox.Box, tag, probeURL string, dialer adapter.Outbound) Result {
 	requestCtx, cancel := context.WithTimeout(ctx, ipc.Wait)
 	defer cancel()
 	if dialer != nil {
@@ -143,17 +132,14 @@ func probe(ctx context.Context, node domain.Node, instance *sbox.Box, tag, probe
 			latency, err = delay(requestCtx, dialer, probeURL)
 		}
 	}
-	if ctx.Err() != nil {
-		return Result{}, ctx.Err()
-	}
 	if err == nil {
-		return Result{Alive: true, Duration: latency}, nil
+		return Result{Alive: true, Duration: latency}
 	}
 	result := Result{Failure: "failed", Error: err.Error()}
 	if os.IsTimeout(err) || errors.Is(requestCtx.Err(), context.DeadlineExceeded) {
 		result.Failure = "t/o"
 	}
-	return result, nil
+	return result
 }
 
 func delay(ctx context.Context, dialer adapter.Outbound, probeURL string) (int, error) {
@@ -179,10 +165,7 @@ func delay(ctx context.Context, dialer adapter.Outbound, probeURL string) (int, 
 	started := time.Now()
 	resp, err := client.Do(req)
 	if err != nil {
-		if cause := errors.Unwrap(err); cause != nil {
-			return 0, cause
-		}
-		return 0, err
+		return 0, cmp.Or(errors.Unwrap(err), err)
 	}
 	_ = resp.Body.Close()
 	if resp.StatusCode >= http.StatusBadRequest {

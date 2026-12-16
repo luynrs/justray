@@ -98,7 +98,7 @@ func plugin(query string) string {
 
 func shadowTLS(raw, host string) (*domain.ShadowTLS, error) {
 	base, options, _ := strings.Cut(raw, ";")
-	if base != "shadow-tls" {
+	if !strings.EqualFold(strings.TrimSpace(base), "shadow-tls") {
 		return nil, fmt.Errorf("unsupported plugin: %s", base)
 	}
 	stls := &domain.ShadowTLS{Version: 3, SNI: host}
@@ -119,9 +119,6 @@ func shadowTLS(raw, host string) (*domain.ShadowTLS, error) {
 			}
 			stls.Version = cmp.Or(version, 3)
 		}
-	}
-	if stls.Password == "" {
-		return nil, errors.New("shadow-tls: missing password")
 	}
 	return stls, nil
 }

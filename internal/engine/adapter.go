@@ -18,9 +18,11 @@ import (
 	"github.com/sagernet/sing-box/option"
 	"github.com/sagernet/sing/common/metadata"
 	"github.com/sagernet/sing/service"
+	"github.com/sagernet/sing/service/filemanager"
 
 	"github.com/luynrs/justray/internal/domain"
 	"github.com/luynrs/justray/internal/engine/outbound"
+	"github.com/luynrs/justray/internal/ipc"
 	"github.com/luynrs/justray/internal/platform/elevate"
 	"github.com/luynrs/justray/internal/platform/link"
 )
@@ -53,29 +55,43 @@ func (e *box) Apply(ctx context.Context, spec Spec) error {
 	if e.inst == nil {
 		return e.start(ctx, spec)
 	}
-	nodeChanged := e.node.ID != spec.Node.ID || outbound.ConfigKey(e.node) != outbound.ConfigKey(spec.Node)
+	nodeChanged := outbound.ConfigKey(e.node) != outbound.ConfigKey(spec.Node)
 	tunChanged := spec.Tun != e.tun
 	wasWG, isWG := e.node.Protocol == domain.WG, spec.Node.Protocol == domain.WG
-	ruleSetDetourChanged := wasWG != isWG && final(spec.Settings) == tagProxy && len(ruleSets(spec.Settings, isWG)) > 0
-
-	if rebuilds(e.settings, spec.Settings, spec.Tun) || nodeChanged && tunChanged ||
-		spec.Tun && nodeChanged && (wasWG || isWG) || ruleSetDetourChanged ||
-		(e.systemProxy != nil) != (!spec.Tun && spec.Settings.ProxyType == "system") {
+	proxyChanged := (e.systemProxy != nil) != spec.systemProxy()
+	rebuildTun := nodeChanged && (tunChanged || spec.Tun && (wasWG || isWG))
+	detourChanged := wasWG != isWG && final(spec.Settings) == tagProxy && len(ruleSets(spec.Settings, isWG)) > 0
+	if proxyChanged || rebuildTun || detourChanged || rebuilds(e.settings, spec.Settings, spec.Tun) {
 		if err := e.Stop(); err != nil {
 			return err
 		}
 		return e.start(ctx, spec)
 	}
-	if nodeChanged {
-		return e.swap(ctx, spec.Node)
+	var err error
+	switch {
+	case nodeChanged:
+		err = e.swap(ctx, spec.Node)
+	case tunChanged && spec.Tun:
+		err = e.tunAdd(ctx)
+	case tunChanged:
+		err = e.tunRemove()
 	}
-	if tunChanged {
-		if spec.Tun {
-			return e.tunAdd(ctx)
-		}
-		return e.tunRemove()
+	if err == nil {
+		e.node = spec.Node
 	}
-	return nil
+	return err
+}
+
+type engineFiles struct {
+	filemanager.Manager
+	logPath string
+}
+
+func (m engineFiles) OpenFile(path string, flags int, perm os.FileMode) (*os.File, error) {
+	if path == m.logPath {
+		return ipc.OpenLog(path)
+	}
+	return m.Manager.OpenFile(path, flags, perm)
 }
 
 func (e *box) start(ctx context.Context, spec Spec) error {
@@ -88,12 +104,16 @@ func (e *box) start(ctx context.Context, spec Spec) error {
 	lifetime, cancel := context.WithCancel(e.lifetime)
 	stopStartup := context.AfterFunc(ctx, cancel)
 	defer func() {
-		stopStartup()
 		if e.inst == nil {
 			cancel()
 		}
 	}()
 	runtimeCtx := withRegistry(lifetime)
+	if e.logPath != "" {
+		runtimeCtx = filemanager.WithDefault(runtimeCtx, "", "", os.Getuid(), os.Getgid())
+		manager := service.FromContext[filemanager.Manager](runtimeCtx)
+		runtimeCtx = service.ContextWith[filemanager.Manager](runtimeCtx, engineFiles{manager, e.logPath})
+	}
 	options := build(spec.Node, spec.Settings, e.logPath, spec.Tun)
 	if runtime.GOOS == "darwin" && os.Geteuid() == 0 && options.Experimental != nil {
 		const dir = "/var/db/justray"
@@ -107,6 +127,10 @@ func (e *box) start(ctx context.Context, spec Spec) error {
 		options.Experimental.CacheFile.Path = filepath.Join(dir, fmt.Sprintf("cache-%d.db", userID))
 	}
 	inst, err := start(runtimeCtx, *options)
+	for retry := 0; spec.Tun && retry < 2 && errors.Is(err, syscall.EBUSY); retry++ {
+		link.Delete(domain.Interface)
+		inst, err = start(runtimeCtx, *options)
+	}
 	if err != nil {
 		return cmp.Or(ctx.Err(), err)
 	}
@@ -114,8 +138,9 @@ func (e *box) start(ctx context.Context, spec Spec) error {
 		_ = inst.Close()
 		return ctx.Err()
 	}
-	if !spec.Tun && spec.Settings.ProxyType == "system" {
-		systemProxy, err := boxsettings.NewSystemProxy(runtimeCtx, metadata.ParseSocksaddrHostPort("127.0.0.1", uint16(spec.Settings.Port)), true, nil)
+	if spec.systemProxy() {
+		addr := metadata.ParseSocksaddrHostPort("127.0.0.1", uint16(spec.Settings.Port))
+		systemProxy, err := boxsettings.NewSystemProxy(runtimeCtx, addr, true, nil)
 		if err != nil {
 			return errors.Join(fmt.Errorf("initialize system proxy: %w", err), inst.Close())
 		}
@@ -125,34 +150,26 @@ func (e *box) start(ctx context.Context, spec Spec) error {
 		e.systemProxy = systemProxy
 	}
 	e.inst, e.node = inst, spec.Node
-	e.runtime = runtimeCtx
-	e.cancel = cancel
+	e.runtime, e.cancel = runtimeCtx, cancel
 	e.settings, e.tun = spec.Settings, spec.Tun
 	return nil
 }
 
 func start(ctx context.Context, options option.Options) (*sbox.Box, error) {
-	for attempt := 0; ; attempt++ {
-		inst, err := sbox.New(sbox.Options{Options: options, Context: ctx})
-		if err == nil {
-			err = inst.Start()
-		}
-		if err == nil {
-			return inst, nil
-		}
-		if !errors.Is(err, syscall.EBUSY) || attempt == 2 {
-			return nil, err
-		}
-		link.Delete(domain.Interface)
+	inst, err := sbox.New(sbox.Options{Options: options, Context: ctx})
+	if err != nil {
+		return nil, err
 	}
+	return inst, inst.Start()
+}
+
+func (e *box) proxy() *proxyOutbound {
+	managed, _ := e.inst.Outbound().Outbound(tagProxy)
+	return managed.(*proxyOutbound)
 }
 
 func (e *box) swap(ctx context.Context, n domain.Node) error {
-	if err := ctx.Err(); err != nil {
-		return err
-	}
-	managed, _ := e.inst.Outbound().Outbound(tagProxy)
-	if err := managed.(*proxyOutbound).swap(ctx, e.runtime, n); err != nil {
+	if err := e.proxy().swap(ctx, e.runtime, n); err != nil {
 		return err
 	}
 	if invalidator, ok := e.inst.Router().(adapter.ReachabilityInvalidator); ok {
@@ -166,14 +183,13 @@ func (e *box) swap(ctx context.Context, n domain.Node) error {
 		}
 		service.FromContext[adapter.DNSRouter](e.runtime).ClearCache()
 	}
-	e.node = n
 	return nil
 }
 
 func (e *box) tunAdd(ctx context.Context) error {
-	logger := e.inst.LogFactory().NewLogger("inbound/tun[tun-in]")
 	inbound, loaded := e.inst.Inbound().Get(tagTun)
 	if !loaded {
+		logger := e.inst.LogFactory().NewLogger("inbound/tun[tun-in]")
 		if err := e.inst.Inbound().Create(e.runtime, e.inst.Router(), logger, tagTun, C.TypeTun, tunInbound(e.settings).Options); err != nil {
 			return err
 		}
@@ -190,15 +206,13 @@ func (e *box) tunAdd(ctx context.Context) error {
 				err = managed.Start(stage, nil)
 			}
 		}
-		if err == nil {
-			err = ctx.Err()
-		}
+		err = cmp.Or(err, ctx.Err())
 		if err == nil {
 			e.tun = true
 			return nil
 		}
 		_ = managed.stop()
-		if !errors.Is(err, syscall.EBUSY) || attempt == 1 {
+		if !errors.Is(err, syscall.EBUSY) || attempt == 2 {
 			return err
 		}
 		link.Delete(domain.Interface)
@@ -220,26 +234,19 @@ func (e *box) Stop() error {
 		return nil
 	}
 	defer e.cancel()
-	inst := e.inst
-	tun := e.tun
-
-	e.inst = nil
-	e.runtime = nil
-	e.cancel = nil
-	e.tun = false
-
 	var err error
 	if e.systemProxy != nil {
 		err = errors.Join(e.systemProxy.Disable(), e.systemProxy.Close())
 		e.systemProxy = nil
 	}
-	if inbound, loaded := inst.Inbound().Get(tagTun); loaded {
+	if inbound, loaded := e.inst.Inbound().Get(tagTun); loaded {
 		err = errors.Join(err, inbound.(*managedTun).stop())
 	}
-	err = errors.Join(err, inst.Close())
-	if tun {
+	err = errors.Join(err, e.inst.Close())
+	if e.tun {
 		link.Delete(domain.Interface)
 	}
+	e.inst, e.runtime, e.cancel, e.tun = nil, nil, nil, false
 	return err
 }
 

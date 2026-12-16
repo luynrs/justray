@@ -1,7 +1,6 @@
 package parser
 
 import (
-	"encoding/json"
 	"errors"
 	"fmt"
 	"math"
@@ -9,6 +8,7 @@ import (
 	"strings"
 	"unicode/utf8"
 
+	"github.com/sagernet/sing-box/option"
 	"github.com/sagernet/sing-quic/hysteria"
 
 	"github.com/luynrs/justray/internal/domain"
@@ -16,13 +16,21 @@ import (
 )
 
 func validate(node domain.Node) error {
-	if !utf8.ValidString(node.Auth.Password) || !utf8.ValidString(node.Auth.Username) || !utf8.ValidString(node.ObfsPassword) || node.ShadowTLS != nil && !utf8.ValidString(node.ShadowTLS.Password) {
-		return errors.New("non-UTF8 credentials are not supported")
+	auth := node.Auth
+	var shadowPassword string
+	if node.ShadowTLS != nil {
+		shadowPassword = node.ShadowTLS.Password
 	}
-	if node.TLS != nil && node.TLS.Insecure {
-		return errors.New("insecure TLS is not supported")
+	for _, value := range []string{
+		auth.UUID, auth.Username, auth.Password, auth.Method, auth.Flow,
+		node.PacketEncoding, node.Obfs, node.ObfsPassword, shadowPassword,
+	} {
+		if !utf8.ValidString(value) {
+			return errors.New("non-UTF8 credentials are not supported")
+		}
 	}
-	if (node.Protocol == domain.SOCKS || node.Protocol == domain.SS && node.ShadowTLS == nil) && (node.TLS != nil || node.Reality != nil) {
+	plain := node.Protocol == domain.SOCKS || node.Protocol == domain.SS && node.ShadowTLS == nil
+	if plain && (node.TLS != nil || node.Reality != nil) {
 		return fmt.Errorf("%s: TLS is not supported", node.Protocol)
 	}
 	if node.Reality != nil && node.Reality.PublicKey == "" {
@@ -31,31 +39,26 @@ func validate(node domain.Node) error {
 	if node.Server == "" || !domain.ValidPort(node.Port) {
 		return errors.New("missing host or valid port")
 	}
-	if (node.Protocol == domain.HY1 || node.Protocol == domain.HY2) && (min(node.UpMbps, node.DownMbps) < 0 || max(node.UpMbps, node.DownMbps) > math.MaxInt/hysteria.MbpsToBps) {
-		return fmt.Errorf("%s: bandwidth out of range", node.Protocol)
+	if node.Protocol == domain.HY1 || node.Protocol == domain.HY2 {
+		if min(node.UpMbps, node.DownMbps) < 0 || max(node.UpMbps, node.DownMbps) > math.MaxInt/hysteria.MbpsToBps {
+			return fmt.Errorf("%s: bandwidth out of range", node.Protocol)
+		}
 	}
-	if node.Protocol == domain.WG {
-		var wireguard outbound.WireGuard
-		if err := json.Unmarshal(node.WireGuard, &wireguard); err != nil {
+	endpoint, _, err := outbound.New(node, "node")
+	if err != nil || endpoint == nil {
+		return err
+	}
+	wg := endpoint.Options.(*option.WireGuardEndpointOptions)
+	junkBytes := uint64(wg.Jc) * (uint64(wg.Jmax) + 8)
+	if wg.Jc > math.MaxUint16 || max(wg.Jmin, wg.Jmax) > maxDatagramSize || junkBytes > 8<<20 {
+		return errors.New("amneziawg: junk count or packet size exceeds allocation limits")
+	}
+	for _, packet := range []string{wg.I1, wg.I2, wg.I3, wg.I4, wg.I5} {
+		if err := validatePacket(packet); err != nil {
 			return err
 		}
-		if wireguard.PrivateKey == "" || wireguard.PeerPublicKey == "" || len(wireguard.Address) == 0 {
-			return errors.New("wireguard: missing keys or address")
-		}
-		if len(wireguard.Reserved) != 0 && len(wireguard.Reserved) != 3 {
-			return errors.New("wireguard: reserved must be three bytes")
-		}
-		if wireguard.Jc > math.MaxUint16 || wireguard.Jmin > maxDatagramSize || wireguard.Jmax > maxDatagramSize || uint64(wireguard.Jc)*(uint64(wireguard.Jmax)+8) > 8<<20 {
-			return errors.New("amneziawg: junk count or packet size exceeds allocation limits")
-		}
-		for _, packet := range []string{wireguard.I1, wireguard.I2, wireguard.I3, wireguard.I4, wireguard.I5} {
-			if err := validatePacket(packet); err != nil {
-				return err
-			}
-		}
 	}
-	_, _, err := outbound.New(node, "node")
-	return err
+	return nil
 }
 
 const maxDatagramSize = 65507

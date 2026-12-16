@@ -51,12 +51,7 @@ func (c *Client) open(ctx context.Context, req Request) (net.Conn, func(), error
 
 func receive[T any](decoder *json.Decoder) (T, error) {
 	var out T
-	var resp struct {
-		Version string
-		Success bool
-		Result  json.RawMessage
-		Error   json.RawMessage
-	}
+	var resp Response
 	if err := decoder.Decode(&resp); err != nil {
 		return out, err
 	}
@@ -64,16 +59,10 @@ func receive[T any](decoder *json.Decoder) (T, error) {
 		return out, fmt.Errorf("%w (client %s, daemon %s)", ErrVersion, version.Version, cmp.Or(resp.Version, "unversioned"))
 	}
 	if !resp.Success {
-		var failure *Error
-		if len(resp.Error) > 0 {
-			if err := json.Unmarshal(resp.Error, &failure); err != nil {
-				return out, err
-			}
-		}
-		if failure == nil {
+		if resp.Error == nil || resp.Error.Message == "" {
 			return out, errors.New("daemon returned an empty error")
 		}
-		return out, failure
+		return out, resp.Error
 	}
 	if resp.Result != nil {
 		return out, json.Unmarshal(resp.Result, &out)
@@ -99,7 +88,7 @@ func call[T any](ctx context.Context, c *Client, method string, args Arguments) 
 }
 
 func transportError(ctx context.Context, err error) error {
-	if errors.Is(err, net.ErrClosed) || errors.Is(err, io.EOF) {
+	if errors.Is(err, net.ErrClosed) || errors.Is(err, io.EOF) || errors.Is(err, io.ErrUnexpectedEOF) {
 		return cmp.Or(ctx.Err(), err)
 	}
 	return err

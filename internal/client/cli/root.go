@@ -245,11 +245,11 @@ func (a *app) connect(ctx context.Context, startMissing bool, warnings io.Writer
 }
 
 func spawn(bin, dir string) error {
-	errLog, err := os.OpenFile(ipc.DaemonLog(dir), os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o600)
+	errLog, err := ipc.OpenLog(ipc.DaemonLog(dir))
 	if err != nil {
 		return err
 	}
-	defer func() { _ = errLog.Close() }()
+	defer lock.Close(errLog)
 
 	cmd := exec.Command(bin)
 	cmd.Stderr = errLog
@@ -262,20 +262,17 @@ func spawn(bin, dir string) error {
 }
 
 func justrayd() (string, error) {
-	name := "justrayd"
-	if runtime.GOOS == "windows" {
-		name += ".exe"
-	}
-	if self, err := os.Executable(); err == nil {
-		path := filepath.Join(filepath.Dir(self), name)
-		if _, err := os.Stat(path); err == nil {
+	if runtime.GOOS == "linux" {
+		if path, err := exec.LookPath("/run/wrappers/bin/justrayd"); err == nil {
 			return path, nil
 		}
 	}
-	if path, err := exec.LookPath(name); err == nil {
-		return path, nil
+	if self, err := os.Executable(); err == nil {
+		if path, err := exec.LookPath(filepath.Join(filepath.Dir(self), "justrayd")); err == nil {
+			return path, nil
+		}
 	}
-	return "", errors.New("justrayd not found")
+	return exec.LookPath("justrayd")
 }
 
 func (a *app) waitForDaemon(ctx context.Context, warnings io.Writer, checkStatus bool) error {

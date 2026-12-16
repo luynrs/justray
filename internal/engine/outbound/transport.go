@@ -1,6 +1,7 @@
 package outbound
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -29,14 +30,13 @@ func transport(n domain.Node) (*option.V2RayTransportOptions, error) {
 	if n.Protocol != domain.VLESS && n.Protocol != domain.VMess && n.Protocol != domain.Trojan {
 		return nil, fmt.Errorf("%s: unsupported transport: %s", n.Protocol, n.Transport.Network)
 	}
-	if n.Transport.Network == "xhttp" || n.Transport.Network == "splithttp" {
+	switch n.Transport.Network {
+	case "xhttp", "splithttp":
 		options, err := xhttp(n.Transport)
 		if err != nil {
 			return nil, err
 		}
 		return &option.V2RayTransportOptions{Type: C.V2RayTransportTypeXHTTP, XHTTPOptions: options}, nil
-	}
-	switch n.Transport.Network {
 	case "ws":
 		ws := option.V2RayWebsocketOptions{Path: n.Transport.Path}
 		if n.Transport.Host != "" {
@@ -60,12 +60,13 @@ func transport(n domain.Node) (*option.V2RayTransportOptions, error) {
 		}
 		return &option.V2RayTransportOptions{Type: C.V2RayTransportTypeHTTP, HTTPOptions: h}, nil
 	case "httpupgrade":
-		options := option.V2RayHTTPUpgradeOptions{Path: n.Transport.Path, Host: n.Transport.Host}
+		var options option.V2RayHTTPUpgradeOptions
 		if n.Transport.Extra != "" {
 			if err := SJSON.Unmarshal([]byte(n.Transport.Extra), &options); err != nil {
 				return nil, fmt.Errorf("httpupgrade: %w", err)
 			}
 		}
+		options.Path, options.Host = cmp.Or(n.Transport.Path, options.Path), cmp.Or(n.Transport.Host, options.Host)
 		return &option.V2RayTransportOptions{Type: C.V2RayTransportTypeHTTPUpgrade, HTTPUpgradeOptions: options}, nil
 	}
 	return nil, fmt.Errorf("unsupported transport: %s", n.Transport.Network)

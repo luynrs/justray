@@ -5,6 +5,7 @@ import (
 	"io"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"runtime"
 	"testing"
 	"time"
@@ -114,14 +115,18 @@ func TestLifecycle(t *testing.T) {
 		wait(cmd, done, !crash)
 	}
 	if runtime.GOOS == "linux" {
+		target := filepath.Join(home, "victim")
+		requireNoError(t, os.WriteFile(target, []byte("untouched"), 0o600))
 		requireNoError(t, os.Remove(ipc.DaemonLog(dir)))
-		requireNoError(t, os.Symlink("/dev/full", ipc.DaemonLog(dir)))
-		requireNoError(t, os.WriteFile(ipc.Config(dir), []byte("{"), 0o600))
+		requireNoError(t, os.Symlink(target, ipc.DaemonLog(dir)))
 		var stderr bytes.Buffer
 		cmd, done := start(&stderr)
 		wait(cmd, done, false)
-		if !bytes.Contains(stderr.Bytes(), []byte("FATAL daemon: cannot start:")) {
-			t.Fatalf("fatal error missing from stderr when log is full: %q", stderr.String())
+		if data, err := os.ReadFile(target); err != nil || string(data) != "untouched" {
+			t.Fatalf("daemon followed log symlink: %q, %v", data, err)
+		}
+		if !bytes.Contains(stderr.Bytes(), []byte("FATAL")) || !bytes.Contains(stderr.Bytes(), []byte("cannot open daemon log:")) {
+			t.Fatalf("fatal error missing from stderr when log is a symlink: %q", stderr.String())
 		}
 	}
 }

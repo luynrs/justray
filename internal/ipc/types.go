@@ -49,6 +49,15 @@ type Error struct {
 	Message string
 }
 
+func (failure *Error) UnmarshalJSON(data []byte) error {
+	if len(data) > 0 && data[0] == '"' {
+		failure.Type = ""
+		return json.Unmarshal(data, &failure.Message)
+	}
+	type plain Error
+	return json.Unmarshal(data, (*plain)(failure))
+}
+
 func ErrorType(err error) string {
 	var joined interface{ Unwrap() []error }
 	if errors.As(err, &joined) {

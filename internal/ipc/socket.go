@@ -6,6 +6,8 @@ import (
 	"path/filepath"
 	"runtime"
 	"strconv"
+
+	"github.com/luynrs/justray/internal/platform/lock"
 )
 
 func Dir() (string, error) {
@@ -31,11 +33,27 @@ func EngineLog(dir string) string { return filepath.Join(dir, "logs", "engine.lo
 func Config(dir string) string    { return filepath.Join(dir, "config.json") }
 func State(dir string) string     { return filepath.Join(dir, "state.json") }
 
+func OpenLog(path string) (*os.File, error) {
+	file, err := lock.Open(path, os.O_CREATE|os.O_WRONLY|os.O_APPEND)
+	if err != nil {
+		return nil, err
+	}
+	if err := Chown(path, file); err != nil {
+		lock.Close(file)
+		return nil, err
+	}
+	return file, nil
+}
+
 func ClearLog(path string) error {
-	if err := os.Truncate(path, 0); err != nil && !errors.Is(err, os.ErrNotExist) {
+	file, err := lock.Open(path, os.O_WRONLY)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
 		return err
 	}
-	return nil
+	return errors.Join(file.Truncate(0), file.Close())
 }
 
 func Chown(path string, file *os.File) error {

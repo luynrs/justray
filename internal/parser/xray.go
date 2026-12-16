@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"maps"
 	"strings"
 
 	"github.com/luynrs/justray/internal/domain"
@@ -100,25 +99,15 @@ func (result *parseResult) xray(outbound xrayOutbound, remarks string, count int
 		name += " (" + outbound.Tag + ")"
 	}
 	protocol := strings.ToLower(outbound.Protocol)
-	switch protocol {
-	case "vless", "vmess":
-		if len(outbound.Settings.Servers) > 0 || len(outbound.Settings.Vnext) == 0 {
-			result.add(domain.Node{}, errors.New("incompatible outbound settings"))
-			return
-		}
-	case "shadowsocks", "ss":
-		if len(outbound.Settings.Vnext) > 0 || len(outbound.Settings.Servers) == 0 {
-			result.add(domain.Node{}, errors.New("incompatible outbound settings"))
-			return
-		}
-	case "trojan":
-		if len(outbound.Settings.Servers) == 0 && len(outbound.Settings.Vnext) == 0 {
-			result.add(domain.Node{}, errors.New("incompatible outbound settings"))
-			return
-		}
+	servers, vnext := outbound.Settings.Servers, outbound.Settings.Vnext
+	if len(servers)+len(vnext) == 0 ||
+		len(servers) > 0 && (protocol == "vless" || protocol == "vmess") ||
+		len(vnext) > 0 && (protocol == "ss" || protocol == "shadowsocks") {
+		result.add(domain.Node{}, errors.New("incompatible outbound settings"))
+		return
 	}
-	for _, server := range outbound.Settings.Servers {
-		node := domain.Node{Name: name, Server: server.Address, Port: server.Port}
+	for _, server := range servers {
+		node := domain.Node{Name: cmp.Or(name, server.Address), Server: server.Address, Port: server.Port}
 		switch protocol {
 		case "trojan":
 			node.Protocol, node.Auth = domain.Trojan, domain.Auth{Password: server.Password}
@@ -127,13 +116,13 @@ func (result *parseResult) xray(outbound xrayOutbound, remarks string, count int
 		}
 		result.add(xray(node, outbound.StreamSettings))
 	}
-	for _, next := range outbound.Settings.Vnext {
+	for _, next := range vnext {
 		if len(next.Users) == 0 {
 			result.add(domain.Node{}, errors.New("incompatible outbound settings"))
 			continue
 		}
 		for _, user := range next.Users {
-			node := domain.Node{Name: name, Server: next.Address, Port: next.Port}
+			node := domain.Node{Name: cmp.Or(name, next.Address), Server: next.Address, Port: next.Port}
 			switch protocol {
 			case "vmess":
 				node.Protocol, node.Auth = domain.VMess, domain.Auth{UUID: user.ID, AlterID: user.AlterID, Method: strings.ToLower(cmp.Or(user.Security, "auto"))}
@@ -162,12 +151,13 @@ func xray(node domain.Node, stream xrayStreamSettings) (domain.Node, error) {
 	case "tls":
 		fingerprint, insecure := fingerprint(stream.TLSSettings.Fingerprint, stream.TLSSettings.AllowInsecure)
 		node.TLS = &domain.TLS{SNI: stream.TLSSettings.ServerName, Insecure: insecure, ALPN: stream.TLSSettings.ALPN, Fingerprint: fingerprint}
-	case "", "none":
+	case "":
+		if node.Protocol == domain.Trojan {
+			node.TLS = &domain.TLS{SNI: node.Server}
+		}
+	case "none":
 	default:
 		return domain.Node{}, fmt.Errorf("unsupported xray security: %s", security)
-	}
-	if node.Protocol == domain.Trojan && node.TLS == nil && stream.Security == "" {
-		node.TLS = &domain.TLS{SNI: node.Server}
 	}
 	return node, nil
 }
@@ -180,28 +170,20 @@ func xrayTransport(s xrayStreamSettings) (domain.Transport, error) {
 		}
 		return domain.Transport{Network: "tcp", Mode: strings.ToLower(s.TCPSettings.Header.Type)}, nil
 	case "ws":
-		return domain.Transport{Network: network, Path: s.WSSettings.Path, Host: cmp.Or(s.WSSettings.Host, xrayHostHeader(s.WSSettings.Headers))}, nil
+		ws := s.WSSettings
+		return domain.Transport{Network: network, Path: ws.Path, Host: cmp.Or(ws.Host, hostHeader(ws.Headers))}, nil
 	case "httpupgrade":
-		settings := s.HTTPUpgradeSettings
-		transport := domain.Transport{Network: network, Path: upgradePath(settings.Path), Host: cmp.Or(settings.Host, xrayHostHeader(settings.Headers))}
-		headers := maps.Clone(settings.Headers)
-		for name := range headers {
-			if strings.EqualFold(name, "Host") {
-				delete(headers, name)
-			}
-		}
-		if len(headers) > 0 {
-			data, _ := json.Marshal(map[string]any{"headers": headers})
-			transport.Extra = string(data)
-		}
-		return transport, nil
+		upgrade := s.HTTPUpgradeSettings
+		return httpUpgrade(upgrade.Path, upgrade.Host, upgrade.Headers), nil
 	case "grpc":
 		return domain.Transport{Network: network, ServiceName: s.GRPCSettings.ServiceName}, nil
 	case "http", "h2":
+		hosts := s.HTTPSettings.Host
+		if len(hosts) == 0 {
+			hosts = hostHeader(s.HTTPSettings.Headers)
+		}
 		transport := domain.Transport{Network: "http", Path: s.HTTPSettings.Path}
-		if len(s.HTTPSettings.Host) > 0 {
-			transport.Host = s.HTTPSettings.Host[0]
-		} else if hosts := xrayHostHeader(s.HTTPSettings.Headers); len(hosts) > 0 {
+		if len(hosts) > 0 {
 			transport.Host = hosts[0]
 		}
 		return transport, nil
@@ -210,17 +192,4 @@ func xrayTransport(s xrayStreamSettings) (domain.Transport, error) {
 	default:
 		return domain.Transport{}, fmt.Errorf("unsupported xray transport: %s", network)
 	}
-}
-
-func xrayHostHeader[V any](headers map[string]V) V {
-	if host, ok := headers["Host"]; ok {
-		return host
-	}
-	for name, host := range headers {
-		if strings.EqualFold(name, "Host") {
-			return host
-		}
-	}
-	var zero V
-	return zero
 }

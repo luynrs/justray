@@ -92,10 +92,7 @@ func TestProbeHTTPStatus(t *testing.T) {
 				w.WriteHeader(status)
 			}))
 			defer server.Close()
-			result, err := probe(t.Context(), domain.Node{}, nil, "direct", server.URL, dialer)
-			if err != nil {
-				t.Fatal(err)
-			}
+			result := probe(t.Context(), domain.Node{}, nil, "direct", server.URL, dialer)
 			if status < http.StatusBadRequest {
 				if !result.Alive || result.Failure != "" || result.Error != "" {
 					t.Fatalf("HTTP %d: %+v", status, result)

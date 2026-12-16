@@ -48,22 +48,20 @@ func Listen(socket string) (net.Listener, func(), error) {
 	if reservation != nil {
 		defer lock.Close(reservation)
 	}
-	var unlock func()
-	for {
-		if reservation == nil && elevate.Needed(syscall.EPERM) {
-			var release func()
-			release, err = lock.File(socket + ".elevation.lock")
-			if err == nil {
-				unlock, err = lock.File(socket + ".lock")
-				release()
+	reserve := reservation == nil && elevate.Needed(syscall.EPERM)
+	acquire := func() (*os.File, error) {
+		if reserve {
+			release, err := lock.File(socket + ".elevation.lock")
+			if err != nil {
+				return nil, err
 			}
-		} else {
-			unlock, err = lock.File(socket + ".lock")
+			defer release()
 		}
-		if !errors.Is(err, lock.ErrLocked) {
-			break
-		}
-		pingErr := ipc.New(socket).Ping(ctx)
+		return lock.Acquire(socket + ".lock")
+	}
+	file, err := acquire()
+	for client := ipc.New(socket); errors.Is(err, lock.ErrLocked); {
+		pingErr := client.Ping(ctx)
 		if pingErr == nil || errors.Is(pingErr, ipc.ErrVersion) {
 			return nil, nil, ErrRunning
 		}
@@ -71,13 +69,13 @@ func Listen(socket string) (net.Listener, func(), error) {
 		case <-ctx.Done():
 			return nil, nil, ctx.Err()
 		case <-time.After(ipc.Poll):
+			file, err = acquire()
 		}
 	}
-
 	if err != nil {
 		return nil, nil, err
 	}
-
+	unlock := func() { lock.Close(file) }
 	if conn, err := net.DialTimeout("unix", socket, ipc.Check); err == nil {
 		_ = conn.Close()
 		unlock()
@@ -90,12 +88,7 @@ func Listen(socket string) (net.Listener, func(), error) {
 		unlock()
 		return nil, nil, err
 	}
-	if err := os.Chmod(socket, 0o600); err != nil {
-		_ = listener.Close()
-		unlock()
-		return nil, nil, err
-	}
-	if err := ipc.Chown(socket, nil); err != nil {
+	if err := errors.Join(os.Chmod(socket, 0o600), ipc.Chown(socket, nil), ipc.Chown(file.Name(), file)); err != nil {
 		_ = listener.Close()
 		unlock()
 		return nil, nil, err
@@ -108,17 +101,15 @@ func (s *Server) Serve(listener net.Listener) error {
 	var handlers sync.WaitGroup
 	stop := context.AfterFunc(s.ctx, func() { _ = listener.Close() })
 	defer func() {
+		if stop() {
+			_ = listener.Close()
+		}
 		s.cancel()
-		_ = listener.Close()
-		stop()
 		handlers.Wait()
 		close(s.done)
 	}()
 
 	for {
-		if s.ctx.Err() != nil {
-			return nil
-		}
 		conn, err := listener.Accept()
 		if err != nil {
 			if s.ctx.Err() != nil {

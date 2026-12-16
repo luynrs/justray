@@ -229,9 +229,6 @@ func wireguard(n domain.Node, tag string) (*option.Endpoint, error) {
 	if err := json.Unmarshal(n.WireGuard, &w); err != nil {
 		return nil, fmt.Errorf("wireguard: %w", err)
 	}
-	if w.PrivateKey == "" || len(w.Address) == 0 {
-		return nil, errors.New("wireguard: no key material")
-	}
 	address := make([]netip.Prefix, 0, len(w.Address))
 	for _, s := range w.Address {
 		p, err := netip.ParsePrefix(s)
@@ -244,7 +241,7 @@ func wireguard(n domain.Node, tag string) (*option.Endpoint, error) {
 	if w.PersistentKeepaliveInterval != nil {
 		keepalive = *w.PersistentKeepaliveInterval
 	}
-	return &option.Endpoint{Type: C.TypeWireGuard, Tag: tag, Options: &option.WireGuardEndpointOptions{
+	wg := &option.WireGuardEndpointOptions{
 		AmneziaWGOptions: w.AmneziaWGOptions,
 		Address:          address,
 		PrivateKey:       w.PrivateKey,
@@ -258,7 +255,8 @@ func wireguard(n domain.Node, tag string) (*option.Endpoint, error) {
 			Reserved:                    w.Reserved,
 			PersistentKeepaliveInterval: keepalive,
 		}},
-	}}, nil
+	}
+	return &option.Endpoint{Type: C.TypeWireGuard, Tag: tag, Options: wg}, validate(wg)
 }
 
 func server(n domain.Node) option.ServerOptions {
@@ -302,10 +300,24 @@ func validate(options any) error {
 		valid, message = settings.UUID != "", "tuic: missing uuid"
 	case *option.TrojanOutboundOptions:
 		valid, message = settings.Password != "", "trojan: missing password"
+	case *option.HysteriaOutboundOptions:
+		valid, message = settings.AuthString != "" || len(settings.Auth) != 0, "hysteria: missing auth"
 	case *option.Hysteria2OutboundOptions:
 		valid, message = settings.Password != "", "hysteria2: missing password"
 	case *option.AnyTLSOutboundOptions:
 		valid, message = settings.Password != "", "anytls: missing password"
+	case *option.WireGuardEndpointOptions:
+		if settings.PrivateKey == "" || len(settings.Address) == 0 || len(settings.Peers) == 0 {
+			return errors.New("wireguard: missing private key, address or peer")
+		}
+		for _, peer := range settings.Peers {
+			if peer.PublicKey == "" {
+				return errors.New("wireguard: missing peer public key")
+			}
+			if len(peer.Reserved) != 0 && len(peer.Reserved) != 3 {
+				return errors.New("wireguard: reserved must be three bytes")
+			}
+		}
 	case *option.ShadowsocksOutboundOptions:
 		valid, message = settings.Method != "" && settings.Password != "", "shadowsocks: missing method or password"
 	case *option.ShadowTLSOutboundOptions:

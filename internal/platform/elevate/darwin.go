@@ -4,24 +4,25 @@ package elevate
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"os/exec"
 	"strconv"
 	"strings"
-	"syscall"
 	"time"
 
 	"github.com/luynrs/justray/internal/ipc"
+	"github.com/luynrs/justray/internal/platform/lock"
 )
 
 const helper = "/Library/PrivilegedHelperTools/justrayd"
 
 func Needed(err error) bool {
-	return err != nil && strings.Contains(err.Error(), "operation not permitted") && os.Geteuid() != 0
+	return errors.Is(err, os.ErrPermission) && os.Geteuid() != 0
 }
 
-func Restart(_ string, _ *os.File) error {
+func Restart(*os.File) error {
 	self, err := os.Executable()
 	if err != nil {
 		return err
@@ -36,7 +37,9 @@ func Restart(_ string, _ *os.File) error {
 		command += " " + quote(arg)
 	}
 	command += " </dev/null >/dev/null 2>&1 &"
-	if !sameHelper(self) {
+	if cached := open(self, helper, 0, 0o755); cached != nil {
+		lock.Close(cached)
+	} else {
 		command = "/usr/bin/install -d -o root -g wheel -m 0755 /Library/PrivilegedHelperTools && " +
 			"/usr/bin/install -o root -g wheel -m 0755 " + quote(self) + " " + helper +
 			" && { " + command + " }"
@@ -56,19 +59,5 @@ func Restart(_ string, _ *os.File) error {
 }
 
 func TakeReservation(string) (*os.File, error) { return nil, nil }
-
-func sameHelper(source string) bool {
-	info, err := os.Lstat(helper)
-	if err != nil || !info.Mode().IsRegular() {
-		return false
-	}
-	stat, ok := info.Sys().(*syscall.Stat_t)
-	if !ok || stat.Uid != 0 || info.Mode().Perm()&0o111 == 0 || info.Mode().Perm()&0o022 != 0 {
-		return false
-	}
-	sourceSum, sourceErr := hash(source)
-	helperSum, helperErr := hash(helper)
-	return sourceErr == nil && helperErr == nil && sourceSum == helperSum
-}
 
 func quote(s string) string { return "'" + strings.ReplaceAll(s, "'", "'\\''") + "'" }

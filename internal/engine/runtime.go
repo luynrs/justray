@@ -192,14 +192,12 @@ func (proxy *proxyOutbound) InterfaceUpdated(ctx context.Context) {
 				listener.InterfaceUpdated(ctx)
 			}
 		}
+		for _, endpoint := range runtime.endpoints.Endpoints() {
+			if listener, ok := endpoint.(adapter.InterfaceUpdateListener); ok {
+				listener.InterfaceUpdated(ctx)
+			}
+		}
 	}
-}
-
-func (proxy *proxyOutbound) CloneEndpoints() []adapter.Endpoint {
-	if runtime := proxy.current.Load(); runtime != nil {
-		return runtime.endpoints.Endpoints()
-	}
-	return nil
 }
 
 func (proxy *proxyOutbound) SetKeepIdleConnections(keep bool) {

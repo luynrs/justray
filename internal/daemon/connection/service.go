@@ -55,6 +55,8 @@ func (s *Service) Disconnect(ctx context.Context) error {
 }
 
 func (s *Service) SetError(err error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
 	status := s.Status()
 	status.Error = ""
 	if err != nil {

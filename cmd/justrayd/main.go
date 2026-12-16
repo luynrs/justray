@@ -44,11 +44,11 @@ func main() {
 	}
 	socket := ipc.Socket(dir)
 
-	logFile, err := os.OpenFile(ipc.DaemonLog(dir), os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o600)
+	logFile, err := ipc.OpenLog(ipc.DaemonLog(dir))
 	if err != nil {
 		log.Fatal("cannot open daemon log: ", err)
 	}
-	defer func() { _ = logFile.Close() }()
+	defer lock.Close(logFile)
 
 	output := logWriter{logFile}
 	stderrInfo, stderrErr := os.Stderr.Stat()
@@ -62,9 +62,6 @@ func main() {
 	}, output, "", nil, false)
 	_ = factory.Start()
 	log.SetStdLogger(factory.NewLogger("daemon"))
-	if err := ipc.Chown(ipc.DaemonLog(dir), logFile); err != nil {
-		log.Warn("cannot chown daemon log: ", err)
-	}
 	if mirror {
 		if err := debug.SetCrashOutput(logFile, debug.CrashOptions{}); err != nil {
 			log.Warn("cannot configure crash output: ", err)
@@ -82,18 +79,6 @@ func main() {
 				return
 			}
 			log.Fatal("cannot listen: ", err)
-		}
-		for _, path := range []string{ipc.Config(dir) + ".lock", ipc.State(dir) + ".lock"} {
-			info, err := os.Lstat(path)
-			if err == nil {
-				if !info.Mode().IsRegular() {
-					log.Fatal("write lock is not a regular file: ", path)
-				}
-				err = os.Remove(path)
-			}
-			if err != nil && !errors.Is(err, os.ErrNotExist) {
-				log.Fatal("cannot remove stale write lock: ", err)
-			}
 		}
 		for _, path := range []string{ipc.DaemonLog(dir), ipc.EngineLog(dir)} {
 			if err := ipc.ClearLog(path); err != nil {
@@ -135,15 +120,15 @@ func main() {
 				log.Fatal("cannot restore state: ", err)
 			}
 			log.Info("restoring TUN requires elevation")
-			reservation, err := lock.Open(socket + ".elevation.lock")
+			reservation, err := lock.Acquire(socket + ".elevation.lock")
 			for deadline := time.Now().Add(ipc.Timeout); errors.Is(err, lock.ErrLocked) && time.Now().Before(deadline); {
 				time.Sleep(ipc.Poll)
-				reservation, err = lock.Open(socket + ".elevation.lock")
+				reservation, err = lock.Acquire(socket + ".elevation.lock")
 			}
 			if err != nil {
 				log.Fatal("cannot reserve elevation: ", err)
 			}
-			if err := elevate.Restart(dir, reservation); err != nil {
+			if err := elevate.Restart(reservation); err != nil {
 				lock.Close(reservation)
 				app.RestoreFailed(err)
 			} else {

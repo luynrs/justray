@@ -42,16 +42,13 @@ func singbox(entry singboxOutbound, companions map[string]singboxOutbound) (doma
 	options.Tag = "node"
 	if entry.Detour != "" {
 		companion, ok := companions[entry.Detour]
-		if !ok || options.Type != "shadowsocks" {
+		if !ok || options.Type != "shadowsocks" || companion.Detour != "" {
 			return domain.Node{}, errors.New("unsupported native outbound detour")
 		}
 		var stls option.Outbound
 		err := SJSON.UnmarshalContext(outbound.Context, companion.raw, &stls)
 		if err != nil {
 			return domain.Node{}, err
-		}
-		if companion.Detour != "" {
-			return domain.Node{}, errors.New("unsupported native outbound detour")
 		}
 		stls.Tag = "node-stls"
 		wrapper := options.Options.(option.DialerOptionsWrapper)

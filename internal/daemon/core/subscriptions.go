@@ -1,6 +1,7 @@
 package core
 
 import (
+	"cmp"
 	"context"
 	"fmt"
 	"slices"
@@ -22,7 +23,9 @@ func (c *Core) AddSubscription(ctx context.Context, rawURL string) (ipc.Subscrip
 	}
 	err = c.change(ctx, true, func(context.Context) error {
 		next := c.current()
-		sub.Nodes = assignNodeIDs(sub.Nodes, nil)
+		for i := range sub.Nodes {
+			sub.Nodes[i].ID = store.NewNodeID()
+		}
 		if parser.IsLink(sub.URL) {
 			i := slices.IndexFunc(next.Subscriptions, func(sub store.Subscription) bool { return sub.ID == "default" })
 			if i < 0 {
@@ -42,43 +45,38 @@ func (c *Core) AddSubscription(ctx context.Context, rawURL string) (ipc.Subscrip
 	return subView(sub, false), nil
 }
 
-func assignNodeIDs(nodes, previous []domain.Node) []domain.Node {
+func assign(nodes, previous []domain.Node) {
 	type nodeMatch struct{ config, name string }
-	byName := make(map[nodeMatch][]string, len(previous))
-	byConfig := make(map[string][]string, len(previous))
-	for _, node := range previous {
-		key := nodeMatch{outbound.ConfigKey(node), node.Name}
-		byName[key] = append(byName[key], node.ID)
-		byConfig[key.config] = append(byConfig[key.config], node.ID)
+	byName := make(map[nodeMatch][]int, len(previous))
+	configs := make([]string, len(previous))
+	for i, node := range previous {
+		configs[i] = outbound.ConfigKey(node)
+		key := nodeMatch{configs[i], node.Name}
+		byName[key] = append(byName[key], i)
 	}
-	used := make(map[string]bool, len(previous))
+
+	unmatched := make(map[string][]int)
 	for i := range nodes {
 		key := nodeMatch{outbound.ConfigKey(nodes[i]), nodes[i].Name}
-		if ids := byName[key]; len(ids) > 0 {
-			nodes[i].ID = ids[0]
-			byName[key] = ids[1:]
-			used[nodes[i].ID] = true
+		if matches := byName[key]; len(matches) > 0 {
+			nodes[i].ID = previous[matches[0]].ID
+			configs[matches[0]] = ""
+			byName[key] = matches[1:]
+		} else {
+			unmatched[key.config] = append(unmatched[key.config], i)
 		}
 	}
-	for i := range nodes {
-		if nodes[i].ID != "" {
-			continue
+	for i, config := range configs {
+		if matches := unmatched[config]; config != "" && len(matches) > 0 {
+			nodes[matches[0]].ID = previous[i].ID
+			unmatched[config] = matches[1:]
 		}
-		key := outbound.ConfigKey(nodes[i])
-		ids := byConfig[key]
-		for len(ids) > 0 && used[ids[0]] {
-			ids = ids[1:]
-		}
-		if len(ids) > 0 {
-			nodes[i].ID = ids[0]
-			ids = ids[1:]
-		} else {
+	}
+	for _, indices := range unmatched {
+		for _, i := range indices {
 			nodes[i].ID = store.NewNodeID()
 		}
-		byConfig[key] = ids
-		used[nodes[i].ID] = true
 	}
-	return nodes
 }
 
 func (c *Core) RemoveSubscription(ctx context.Context, id string) error {
@@ -118,10 +116,7 @@ func (c *Core) RemoveNode(ctx context.Context, ref domain.NodeRef) error {
 func (c *Core) MoveSubscription(ctx context.Context, id string, dir int) error {
 	c.opMu.Lock()
 	defer c.opMu.Unlock()
-	if err := c.ctx.Err(); err != nil {
-		return err
-	}
-	if err := ctx.Err(); err != nil {
+	if err := cmp.Or(c.ctx.Err(), ctx.Err()); err != nil {
 		return err
 	}
 	if c.changing != nil {

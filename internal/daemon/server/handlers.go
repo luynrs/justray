@@ -15,16 +15,14 @@ import (
 )
 
 func (s *Server) handle(conn net.Conn) {
-	held := true
+	slots := s.slots
 	stop := context.AfterFunc(s.ctx, func() { _ = conn.Close() })
 	defer func() {
 		stop()
 		_ = conn.Close()
-		if held {
-			<-s.slots
-		}
+		<-slots
 	}()
-	_ = conn.SetDeadline(time.Now().Add(ipc.Timeout))
+	_ = conn.SetReadDeadline(time.Now().Add(ipc.Timeout))
 
 	var req ipc.Request
 	if err := json.NewDecoder(io.LimitReader(conn, 32<<20)).Decode(&req); err != nil { // max req size
@@ -33,11 +31,11 @@ func (s *Server) handle(conn net.Conn) {
 		}
 		return
 	}
-	if req.Method == "Ping" {
+	switch req.Method {
+	case "Ping":
 		_ = reply(conn, "pong", nil)
 		return
-	}
-	if req.Method == "Shutdown" {
+	case "Shutdown":
 		_ = reply(conn, nil, nil)
 		select {
 		case s.stop <- struct{}{}:
@@ -49,39 +47,33 @@ func (s *Server) handle(conn net.Conn) {
 		_ = reply(conn, nil, ipc.ErrVersion)
 		return
 	}
-	ctx, cancel := context.WithCancel(s.ctx)
-	defer cancel()
-	go func() {
-		_, _ = io.Copy(io.Discard, conn) // blocks until the client disconnects
-		cancel()
-	}()
+	if req.Method == "Snapshot" {
+		_ = reply(conn, s.core.Snapshot(), nil)
+		return
+	}
+	_ = conn.SetReadDeadline(time.Time{})
 	if req.Method == "Watch" {
 		select {
 		case s.watchSlots <- struct{}{}:
-			defer func() { <-s.watchSlots }()
+			<-slots
+			slots = s.watchSlots
+			s.watch(conn)
 		default:
-			return
+			_ = reply(conn, nil, errors.New("too many watchers"))
 		}
-		<-s.slots
-		held = false
-		s.watch(ctx, conn)
 		return
 	}
-	ctx, finish := context.WithTimeout(ctx, ipc.Timeout)
-	defer finish()
-	_ = conn.SetDeadline(time.Time{})
+	ctx, cancel := context.WithTimeout(s.ctx, ipc.Timeout)
+	defer cancel()
+	go drain(conn, cancel)
 	result, err := s.dispatch(ctx, req)
-	_ = conn.SetDeadline(time.Now().Add(ipc.Timeout))
-	if reply(conn, result, err) == nil {
-		s.core.RequestRestart(err)
-	}
+	_ = reply(conn, result, err)
+	s.core.RequestRestart(err)
 }
 
 func (s *Server) dispatch(ctx context.Context, req ipc.Request) (any, error) {
 	a := req.Arguments
 	switch req.Method {
-	case "Snapshot":
-		return s.core.Snapshot(), nil
 	case "AddSubscription":
 		return s.core.AddSubscription(ctx, a.URL)
 	case "RemoveSubscription":
@@ -91,11 +83,10 @@ func (s *Server) dispatch(ctx context.Context, req ipc.Request) (any, error) {
 	case "MoveSubscription":
 		return nil, s.core.MoveSubscription(ctx, a.SubscriptionID, a.Direction)
 	case "RefreshSubscriptions":
-		var ids []string
-		if a.SubscriptionID != "" {
-			ids = []string{a.SubscriptionID}
+		if a.SubscriptionID == "" {
+			return nil, s.core.RefreshSubscriptions(ctx)
 		}
-		return nil, s.core.RefreshSubscriptions(ctx, ids...)
+		return nil, s.core.RefreshSubscriptions(ctx, a.SubscriptionID)
 	case "Probe":
 		return nil, s.core.Probe(ctx, a.SubscriptionID, a.NodeID)
 	case "Connect":
@@ -115,23 +106,22 @@ func (s *Server) dispatch(ctx context.Context, req ipc.Request) (any, error) {
 	return nil, fmt.Errorf("unknown method: %s", req.Method)
 }
 
-func (s *Server) watch(ctx context.Context, conn net.Conn) {
-	_ = conn.SetDeadline(time.Time{}) // stays open
+func drain(conn net.Conn, cancel context.CancelFunc) {
+	_, _ = io.Copy(io.Discard, conn)
+	cancel()
+}
 
-	initial, ch, stop := s.core.Watch()
+func (s *Server) watch(conn net.Conn) {
+	ctx, cancel := context.WithCancel(s.ctx)
+	defer cancel()
+	go drain(conn, cancel)
+	snapshot, updates, stop := s.core.Watch()
 	defer stop()
-
-	if err := reply(conn, initial, nil); err != nil {
-		return
-	}
-	for {
+	for reply(conn, snapshot, nil) == nil {
 		select {
 		case <-ctx.Done():
 			return
-		case changed := <-ch:
-			if err := reply(conn, changed, nil); err != nil {
-				return
-			}
+		case snapshot = <-updates:
 		}
 	}
 }

@@ -349,6 +349,11 @@ func TestSubscriptionRefresh(t *testing.T) {
 	if len(current) != 2 || current[0].ID != old[1].ID || current[1].ID != old[0].ID {
 		t.Fatal("refresh did not preserve separate IDs across reordering")
 	}
+	renamed := refresh(t, first+"-renamed\n"+second+"\n"+second).Subscriptions[0].Nodes
+	if len(renamed) != 3 || renamed[0].ID != old[0].ID || renamed[1].ID != old[1].ID ||
+		renamed[2].ID == "" || renamed[2].ID == old[0].ID || renamed[2].ID == old[1].ID {
+		t.Fatal("renaming and duplicating nodes did not preserve exact matches")
+	}
 	shadowsocks := "ss://" + base64.StdEncoding.EncodeToString([]byte("aes-256-gcm:pa%2Fss@word@example.com:8388")) + "#ss"
 	partial := refresh(t, base64.StdEncoding.EncodeToString([]byte(first+"\n"+shadowsocks+"\nv2rayn://hysteria2/opaque\nvless://uuid@example.com:443?type=quic")))
 	if nodes := partial.Subscriptions[0].Nodes; len(nodes) != 2 || nodes[0].Name != "first" || nodes[1].Protocol != domain.SS || nodes[1].Server != "example.com" || nodes[1].Auth.Password != "pa%2Fss@word" {

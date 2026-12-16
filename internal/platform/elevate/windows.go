@@ -4,19 +4,17 @@ package elevate
 
 import (
 	"errors"
+	"fmt"
 	"os"
 
 	"golang.org/x/sys/windows"
 )
 
 func Needed(err error) bool {
-	if err == nil || windows.GetCurrentProcessToken().IsElevated() {
-		return false
-	}
-	return errors.Is(err, os.ErrPermission)
+	return errors.Is(err, os.ErrPermission) && !windows.GetCurrentProcessToken().IsElevated()
 }
 
-func Restart(_ string, _ *os.File) error {
+func Restart(*os.File) error {
 	self, err := os.Executable()
 	if err != nil {
 		return err
@@ -26,7 +24,7 @@ func Restart(_ string, _ *os.File) error {
 	file, _ := windows.UTF16PtrFromString(self)
 	args, _ := windows.UTF16PtrFromString(windows.ComposeCommandLine(os.Args[1:]))
 	if err := windows.ShellExecute(0, verb, file, args, nil, windows.SW_HIDE); err != nil {
-		return errors.New("could not grant permissions")
+		return fmt.Errorf("could not grant permissions: %w", err)
 	}
 	return nil
 }

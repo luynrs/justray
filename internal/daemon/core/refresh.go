@@ -26,34 +26,41 @@ type refreshCall struct {
 func (c *Core) RefreshSubscriptions(ctx context.Context, ids ...string) error {
 	ctx, cancel := c.context(ctx)
 	defer cancel()
-	if err := cmp.Or(c.ctx.Err(), ctx.Err()); err != nil {
+	if err := ctx.Err(); err != nil {
 		return err
 	}
-	subs := c.current().Subscriptions
-	var refreshErr error
+	missing := make(map[string]bool, len(ids))
 	for _, id := range ids {
-		if !slices.ContainsFunc(subs, func(sub store.Subscription) bool { return sub.ID == id && sub.URL != "" }) {
-			refreshErr = errors.Join(refreshErr, fmt.Errorf("subscription not found: %s", id))
+		missing[id] = true
+	}
+	var selected []string
+	c.stMu.Lock()
+	for _, sub := range c.state.Subscriptions {
+		if sub.URL != "" && (len(ids) == 0 || missing[sub.ID]) {
+			selected = append(selected, sub.ID)
+			delete(missing, sub.ID)
 		}
 	}
-	subs = slices.DeleteFunc(subs, func(sub store.Subscription) bool {
-		return sub.URL == "" || len(ids) > 0 && !slices.Contains(ids, sub.ID)
-	})
-	if len(subs) == 0 {
-		return refreshErr
+	c.stMu.Unlock()
+
+	var failures []error
+	for _, id := range ids {
+		if missing[id] {
+			failures = append(failures, fmt.Errorf("subscription not found: %s", id))
+		}
 	}
-	errs := make([]error, len(subs))
+	errs := make([]error, len(selected))
 	jobs := make(chan int)
 	var wg sync.WaitGroup
-	for range min(8, len(subs)) {
+	for range min(8, len(selected)) {
 		wg.Go(func() {
 			for i := range jobs {
-				errs[i] = c.refresh(ctx, subs[i])
+				errs[i] = c.refresh(ctx, selected[i])
 			}
 		})
 	}
 dispatch:
-	for i := range subs {
+	for i := range selected {
 		select {
 		case jobs <- i:
 		case <-ctx.Done():
@@ -62,14 +69,13 @@ dispatch:
 	}
 	close(jobs)
 	wg.Wait()
-	if len(subs) == 1 && refreshErr == nil {
-		return cmp.Or(errs[0], ctx.Err())
-	}
-	for i, sub := range subs {
-		if errs[i] != nil {
-			refreshErr = errors.Join(refreshErr, fmt.Errorf("%s: %w", sub.ID, errs[i]))
+
+	for i, err := range errs {
+		if err != nil {
+			failures = append(failures, fmt.Errorf("%s: %w", selected[i], err))
 		}
 	}
+	refreshErr := errors.Join(failures...)
 	if err := ctx.Err(); err != nil && !errors.Is(refreshErr, err) {
 		return errors.Join(refreshErr, err)
 	}
@@ -92,7 +98,7 @@ func (c *Core) sanitizeRefs(state *store.State, updated store.Subscription) bool
 	return status.Connected && status.NodeRef.SubscriptionID == updated.ID && !nodeExists(status.NodeRef)
 }
 
-func (c *Core) refresh(ctx context.Context, sub store.Subscription) error {
+func (c *Core) refresh(ctx context.Context, id string) error {
 	var call *refreshCall
 	for {
 		c.stMu.Lock()
@@ -100,7 +106,7 @@ func (c *Core) refresh(ctx context.Context, sub store.Subscription) error {
 			c.stMu.Unlock()
 			return err
 		}
-		call = c.refreshes[sub.ID]
+		call = c.refreshes[id]
 		if call != nil && call.ctx.Err() != nil {
 			c.stMu.Unlock()
 			select {
@@ -111,34 +117,31 @@ func (c *Core) refresh(ctx context.Context, sub store.Subscription) error {
 			continue
 		}
 		if call == nil {
-			index := slices.IndexFunc(c.state.Subscriptions, func(current store.Subscription) bool { return current.ID == sub.ID })
+			index := slices.IndexFunc(c.state.Subscriptions, func(sub store.Subscription) bool { return sub.ID == id })
 			if index < 0 {
 				c.stMu.Unlock()
-				return fmt.Errorf("subscription not found: %s", sub.ID)
+				return fmt.Errorf("subscription not found: %s", id)
 			}
-			sub = c.state.Subscriptions[index]
 			jobCtx, cancel := context.WithTimeout(c.ctx, ipc.Timeout)
 			call = &refreshCall{ctx: jobCtx, cancel: cancel, done: make(chan struct{})}
-			c.refreshes[sub.ID] = call
+			c.refreshes[id] = call
 			c.publishLocked()
-			go c.runRefresh(call, sub)
+			go c.runRefresh(call, c.state.Subscriptions[index])
 		}
 		call.waiters++
 		c.stMu.Unlock()
 		break
 	}
-	defer func() {
+	select {
+	case <-call.done:
+		return call.err
+	case <-ctx.Done():
 		c.stMu.Lock()
 		call.waiters--
 		if call.waiters == 0 {
 			call.cancel()
 		}
 		c.stMu.Unlock()
-	}()
-	select {
-	case <-call.done:
-		return call.err
-	case <-ctx.Done():
 		return ctx.Err()
 	}
 }
@@ -149,7 +152,7 @@ func (c *Core) runRefresh(call *refreshCall, sub store.Subscription) {
 		if err != nil && call.ctx.Err() != nil {
 			err = call.ctx.Err()
 		}
-		if err != nil {
+		if err != nil && !errors.Is(err, context.Canceled) {
 			log.Error("cannot refresh subscription ", sub.ID, ": ", err)
 		}
 		call.cancel()
@@ -170,7 +173,7 @@ func (c *Core) runRefresh(call *refreshCall, sub store.Subscription) {
 		if index < 0 {
 			return fmt.Errorf("subscription not found: %s", sub.ID)
 		}
-		sub.Nodes = assignNodeIDs(sub.Nodes, next.Subscriptions[index].Nodes)
+		assign(sub.Nodes, next.Subscriptions[index].Nodes)
 		next.Subscriptions[index] = sub
 		dropConn := c.sanitizeRefs(&next, sub)
 		if err := c.commit(next); err != nil {

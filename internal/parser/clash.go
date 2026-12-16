@@ -62,11 +62,12 @@ type clashProxy struct {
 	PluginOpts    *clashShadowTLSOpts `yaml:"plugin-opts"`
 	ShadowTLSOpts *clashShadowTLSOpts `yaml:"shadow-tls-opts"`
 
-	WSOpts *struct {
-		Path    string            `yaml:"path"`
-		Headers map[string]string `yaml:"headers"`
+	WSOpts struct {
+		Path             string            `yaml:"path"`
+		Headers          map[string]string `yaml:"headers"`
+		V2rayHTTPUpgrade bool              `yaml:"v2ray-http-upgrade"`
 	} `yaml:"ws-opts"`
-	GRPCOpts *struct {
+	GRPCOpts struct {
 		ServiceName string `yaml:"service-name"`
 	} `yaml:"grpc-opts"`
 	H2Opts struct {
@@ -106,13 +107,13 @@ func normalizeClashYAML(node *yaml.Node) {
 			node.Content[i].Value = canonical
 			seen[canonical] = true
 		}
-		if key == "grpc-opts" || key == "reality-opts" {
+		if key == "grpc-opts" || key == "reality-opts" || key == "plugin-opts" || key == "shadow-tls-opts" {
 			normalizeClashYAML(node.Content[i+1])
 		}
 	}
 }
 
-type xhttpYAML string
+type xhttpYAML domain.Transport
 
 func (settings *xhttpYAML) UnmarshalYAML(node *yaml.Node) error {
 	var fields map[string]any
@@ -120,8 +121,14 @@ func (settings *xhttpYAML) UnmarshalYAML(node *yaml.Node) error {
 		return err
 	}
 	data, err := json.Marshal(fields)
-	*settings = xhttpYAML(data)
-	return err
+	if err != nil {
+		return err
+	}
+	settings.Extra = string(data)
+	settings.Path, _ = fields["path"].(string)
+	settings.Host, _ = fields["host"].(string)
+	settings.Mode, _ = fields["mode"].(string)
+	return nil
 }
 
 // Clash/Mihomo "proxies:" list
@@ -144,11 +151,10 @@ func clash(p clashProxy) (domain.Node, error) {
 		Port:   p.Port,
 	}
 	fp, insecure := fingerprint(p.Fingerprint, p.SkipCertVerify)
-	clientFP := cmp.Or(p.ClientFingerprint, fp)
 	tls := &domain.TLS{
 		SNI:         cmp.Or(p.SNI, p.ServerName, p.Server),
 		ALPN:        p.ALPN,
-		Fingerprint: clientFP,
+		Fingerprint: cmp.Or(p.ClientFingerprint, fp),
 		Insecure:    insecure,
 	}
 
@@ -162,9 +168,7 @@ func clash(p clashProxy) (domain.Node, error) {
 			n.TLS = tls
 		}
 		if p.RealityOpts != nil {
-			if clientFP == "" && p.RealityOpts.Fingerprint != "" {
-				tls.Fingerprint = p.RealityOpts.Fingerprint
-			}
+			tls.Fingerprint = cmp.Or(tls.Fingerprint, p.RealityOpts.Fingerprint)
 			n.Reality = &domain.Reality{
 				PublicKey: p.RealityOpts.PublicKey,
 				ShortID:   p.RealityOpts.ShortID,
@@ -189,14 +193,15 @@ func clash(p clashProxy) (domain.Node, error) {
 	case "ss", "shadowsocks":
 		n.Protocol = domain.SS
 		n.Auth = domain.Auth{Method: p.Cipher, Password: p.Password}
-		if strings.Contains(p.Plugin, ";") {
+		plugin := strings.ToLower(strings.TrimSpace(p.Plugin))
+		if strings.Contains(plugin, ";") {
 			return domain.Node{}, errors.New("clash: inline plugin options are not supported")
 		}
-		if p.Plugin != "" && p.Plugin != "shadow-tls" {
+		if plugin != "" && plugin != "shadow-tls" {
 			return domain.Node{}, fmt.Errorf("clash: unsupported plugin: %s", p.Plugin)
 		}
-		stlsOpts := cmp.Or(p.PluginOpts, p.ShadowTLSOpts)
-		if p.Plugin == "shadow-tls" || p.ShadowTLSOpts != nil {
+		if plugin == "shadow-tls" || p.ShadowTLSOpts != nil {
+			stlsOpts := cmp.Or(p.PluginOpts, p.ShadowTLSOpts)
 			if stlsOpts == nil {
 				return domain.Node{}, errors.New("shadowtls: missing settings")
 			}
@@ -230,12 +235,8 @@ func clash(p clashProxy) (domain.Node, error) {
 		n.Obfs, n.ObfsPassword = hysteria2Obfs(p.Obfs, cmp.Or(p.ObfsPassword, p.ObfsParam))
 
 	case "hysteria", "hy", "hy1":
-		auth := cmp.Or(p.AuthStr, p.Password)
-		if auth == "" {
-			return domain.Node{}, errors.New("clash: hysteria missing auth")
-		}
 		n.Protocol = domain.HY1
-		n.Auth = domain.Auth{Password: auth}
+		n.Auth = domain.Auth{Password: cmp.Or(p.AuthStr, p.Password)}
 		n.TLS = tls
 		n.ObfsPassword = hysteriaObfs(p.Obfs, cmp.Or(p.ObfsPassword, p.ObfsParam))
 		n.UpMbps, n.DownMbps = cmp.Or(int(p.Up), 100), cmp.Or(int(p.Down), 100)
@@ -339,23 +340,19 @@ type clashShadowTLSOpts struct {
 func clashTransport(p clashProxy) domain.Transport {
 	t := domain.Transport{Network: strings.ToLower(cmp.Or(p.Network, "tcp"))}
 	switch t.Network {
-	case "ws":
-		if p.WSOpts != nil {
-			t.Path = p.WSOpts.Path
-			for k, v := range p.WSOpts.Headers {
-				if strings.EqualFold(k, "Host") {
-					t.Host = v
-				}
-			}
+	case "ws", "httpupgrade":
+		ws := p.WSOpts
+		if t.Network == "httpupgrade" || ws.V2rayHTTPUpgrade {
+			return httpUpgrade(ws.Path, "", ws.Headers)
 		}
+		t.Path, t.Host = ws.Path, hostHeader(ws.Headers)
 	case "grpc":
-		if p.GRPCOpts != nil {
-			t.ServiceName = p.GRPCOpts.ServiceName
-		}
+		t.ServiceName = p.GRPCOpts.ServiceName
 	case "h2": // sing-box names the HTTP/2 transport "http"
 		t.Network, t.Path, t.Host = "http", p.H2Opts.Path, cmp.Or(p.H2Opts.Host...)
 	case "xhttp", "splithttp":
-		t.Network, t.Extra = "xhttp", string(p.XHTTPOpts)
+		t = domain.Transport(p.XHTTPOpts)
+		t.Network = "xhttp"
 	}
 	return t
 }

@@ -42,40 +42,34 @@ type Pending struct {
 type Disk struct{ Dir string }
 
 func (d Disk) Load() (State, error) {
-	state := State{
-		Settings:      domain.Settings{General: domain.General{RefreshEvery: domain.DefaultRefresh}},
-		Subscriptions: []Subscription{},
+	var state State
+	state.Settings.RefreshEvery = domain.DefaultRefresh
+	if err := read(ipc.Config(d.Dir), &state.Settings); err != nil {
+		return state, err
 	}
-	cfgData, cfgErr := os.ReadFile(ipc.Config(d.Dir))
-	stateData, stateErr := os.ReadFile(ipc.State(d.Dir))
-
-	if cfgErr == nil {
-		if err := json.Unmarshal(cfgData, &state.Settings); err != nil {
-			return state, err
-		}
-	} else if !errors.Is(cfgErr, os.ErrNotExist) {
-		return state, cfgErr
+	err := read(ipc.State(d.Dir), &state)
+	if state.Subscriptions == nil {
+		state.Subscriptions = []Subscription{}
 	}
+	return state, err
+}
 
-	if stateErr == nil {
-		if err := json.Unmarshal(stateData, &state); err != nil {
-			return state, err
-		}
-		if state.Subscriptions == nil {
-			state.Subscriptions = []Subscription{}
-		}
-	} else if !errors.Is(stateErr, os.ErrNotExist) {
-		return state, stateErr
+func read(path string, value any) error {
+	data, err := os.ReadFile(path)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil
 	}
-
-	return state, nil
+	if err != nil {
+		return err
+	}
+	return json.Unmarshal(data, value)
 }
 
 func (d Disk) SaveState(state State) error {
 	if state.Subscriptions == nil {
 		state.Subscriptions = []Subscription{}
 	}
-	return writeJSON(ipc.State(d.Dir), state)
+	return write(ipc.State(d.Dir), state)
 }
 
 func (d Disk) SaveConfig(settings domain.Settings) error {
@@ -85,40 +79,34 @@ func (d Disk) SaveConfig(settings domain.Settings) error {
 			*l = []string{}
 		}
 	}
-	return writeJSON(ipc.Config(d.Dir), settings)
+	return write(ipc.Config(d.Dir), settings)
 }
 
-func writeJSON(path string, value any) (err error) {
-	data, err := json.MarshalIndent(value, "", "  ")
+func write(path string, value any) error {
+	dir := filepath.Dir(path)
+	tmp, err := os.CreateTemp(dir, "."+filepath.Base(path)+".*.tmp")
 	if err != nil {
 		return err
 	}
-	tmp, err := os.OpenFile(path+".lock", os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
+	name := tmp.Name()
+	encoder := json.NewEncoder(tmp)
+	encoder.SetIndent("", "  ")
+	if err = encoder.Encode(value); err == nil {
+		err = ipc.Chown(name, tmp)
+	}
+	if err == nil {
+		err = tmp.Sync()
+	}
+	if err = errors.Join(err, tmp.Close()); err == nil {
+		err = os.Rename(name, path)
+	}
 	if err != nil {
+		_ = os.Remove(name)
 		return err
 	}
-	defer func() {
-		_ = tmp.Close()
-		if err != nil {
-			_ = os.Remove(tmp.Name())
-		}
-	}() // no-op once the rename below succeeds
-
-	if _, err := tmp.Write(append(data, '\n')); err != nil {
-		return err
-	}
-	if err := ipc.Chown(tmp.Name(), tmp); err != nil {
-		return err
-	}
-	if err := errors.Join(tmp.Sync(), tmp.Close()); err != nil {
-		return err
-	}
-	if err := os.Rename(tmp.Name(), path); err != nil {
-		return err
-	}
-	if dir, err := os.Open(filepath.Dir(path)); err == nil {
-		_ = dir.Sync()
-		_ = dir.Close()
+	if d, dirErr := os.Open(dir); dirErr == nil {
+		_ = d.Sync()
+		_ = d.Close()
 	}
 	return nil
 }

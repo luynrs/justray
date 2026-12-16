@@ -98,10 +98,15 @@ func TestNodeSwitch(t *testing.T) {
 	}
 	request()
 	instance := box.inst
+	proxy := box.proxy()
 	for _, nodeID := range []string{first.ID, second.ID} {
+		previous := proxy.current.Load()
 		second.ID = nodeID
 		if err := box.Apply(t.Context(), Spec{Node: second, Settings: settings}); err != nil {
 			t.Fatal(err)
+		}
+		if nodeID != first.ID && proxy.current.Load() != previous {
+			t.Fatal("changing only the node ID replaced the active proxy")
 		}
 		request()
 	}

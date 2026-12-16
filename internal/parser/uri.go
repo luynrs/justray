@@ -18,9 +18,10 @@ func link(uri string, protocol domain.Proto) (domain.Node, error) {
 	}
 	var host string
 	var port int
+	https := strings.EqualFold(parsedURL.Scheme, "https")
 	if protocol == domain.HTTP {
 		host, port = parsedURL.Hostname(), 80
-		if strings.EqualFold(parsedURL.Scheme, "https") {
+		if https {
 			port = 443
 		}
 		if value := parsedURL.Port(); value != "" {
@@ -99,7 +100,7 @@ func link(uri string, protocol domain.Proto) (domain.Node, error) {
 		if protocol == domain.SOCKS && node.Auth.Password == "" && node.Auth.Username != "" {
 			node.Auth.Username, node.Auth.Password = credentials(node.Auth.Username)
 		}
-		if protocol == domain.HTTP && (strings.EqualFold(parsedURL.Scheme, "https") || truthy(query.Get("tls")) || query.Get("security") == "tls") {
+		if protocol == domain.HTTP && (https || truthy(query.Get("tls")) || strings.EqualFold(query.Get("security"), "tls")) {
 			node.TLS = tls(query, host)
 		}
 	case domain.TUIC:
@@ -118,7 +119,7 @@ func link(uri string, protocol domain.Proto) (domain.Node, error) {
 		var version int
 		if value := strings.TrimSpace(query.Get("version")); value != "" {
 			version, err = strconv.Atoi(value)
-			if err != nil || version < 0 || version > 3 {
+			if err != nil {
 				return domain.Node{}, errors.New("shadowtls: invalid version")
 			}
 		}

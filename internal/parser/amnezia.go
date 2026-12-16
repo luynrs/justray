@@ -171,6 +171,9 @@ func amneziaField(name string) string {
 }
 
 func amneziaWG(values map[string]any) (option.AmneziaWGOptions, error) {
+	if len(values) == 0 {
+		return option.AmneziaWGOptions{}, nil
+	}
 	fields := make(map[string]any, len(values))
 	for name, value := range values {
 		if name == "version" {

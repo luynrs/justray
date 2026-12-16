@@ -80,6 +80,9 @@ func TestParseURIRejects(t *testing.T) {
 		"ss://not-base64-and-no-at@x:1",     // undecodable
 		"vmess://not-base64-json",           // undecodable
 		"hysteria2://user:pass@example.com", // missing port
+		"hysteria://example.com:443?upmbps=50&downmbps=100",
+		"vless://%ff@example.com:443",
+		"wireguard://priv@example.com:51820?publickey=pub&address=10.0.0.2/32&mtu=%zz",
 		"ss://YWVzLTI1Ni1nY206cGFzcw@example.com:8388/?plugin=shadow-tls;version=4;password=p",
 		"vless://11111111-1111-1111-1111-111111111111@example.com:443?security=invalid",
 		"vmess://" + base64.StdEncoding.EncodeToString([]byte(`{"add":"example.com","port":443,"id":"11111111-1111-1111-1111-111111111111","tls":{}}`)),
@@ -116,7 +119,7 @@ func TestParseSubscriptionXray(t *testing.T) {
 			 "settings": {"vnext": [{"address": "1.2.3.4", "port": 443, "users": [{"id": "uuid", "flow": "xtls-rprx-vision"}]}]},
 			 "streamSettings": {"security": "reality", "realitySettings": {"publicKey": "pubkey", "shortId": "shortid"}}},
 			{"protocol": "vmess", "settings": {"vnext": [{"address": "1.2.3.4", "port": 443, "users": [{"id": "uuid", "security": "AES-128-GCM"}]}]},
-			 "streamSettings": {"network": "ws", "wsSettings": {"headers": {"host": "cdn.example"}}}},
+			 "streamSettings": {"network": "tcp", "method": "ws", "wsSettings": {"headers": {"host": "cdn.example"}}}},
 			{"tag": "direct", "protocol": "freedom"}
 		]
 	}]`))
@@ -155,6 +158,8 @@ func TestParseClashProtocols(t *testing.T) {
     uuid: 11111111-1111-1111-1111-111111111111
     cipher: auto
     tls: true
+    network: ws
+    ws-opts: {v2ray-http-upgrade: true, path: "/ws?ed=2048&token=abc", headers: {host: cdn.example}}
   - name: ss
     type: ss
     server: 1.1.1.1
@@ -212,6 +217,9 @@ func TestParseClashProtocols(t *testing.T) {
 	if nodes[1].Protocol != domain.VMess || nodes[1].TLS == nil {
 		t.Fatalf("unexpected vmess: %+v", nodes[1])
 	}
+	if tr := nodes[1].Transport; tr.Network != "httpupgrade" || tr.Host != "cdn.example" || tr.Path != "/ws?token=abc" {
+		t.Fatalf("unexpected HTTP upgrade: %+v", tr)
+	}
 	if nodes[2].Protocol != domain.SS || nodes[2].ShadowTLS == nil || nodes[2].ShadowTLS.SNI != "cloud.example" {
 		t.Fatalf("unexpected ss: %+v", nodes[2])
 	}
@@ -263,13 +271,15 @@ func TestParseSingBox(t *testing.T) {
 		{"type":"shadowtls","tag":"stls","server":"example.com","server_port":443,"password":"p","version":3},
 		{"type":"shadowsocks","tag":"ss","server":"example.com","server_port":8388,"method":"aes-128-gcm","password":"p","detour":"stls"},
 		{"type":"hysteria2","tag":"hy2","server":"example.com","server_port":443,"password":"p",
-		 "obfs":{"type":"salamander","password":"obfs"}}
+		 "obfs":{"type":"salamander","password":"obfs"}},
+		{"type":"hysteria","server":"example.com","server_port":443,"auth":"AP8="}
 	],"endpoints":[
 		{"type":"WireGuard","tag":"wg","private_key":"priv","address":["10.0.0.2/32"],
-		 "peers":[{"address":"example.com","port":51820,"public_key":"pub","reserved":[1,2,3]}]}
+		 "peers":[{"address":"example.com","port":51820,"public_key":"pub","reserved":[1,2,3]},
+		          {"address":"other.example","port":51821,"public_key":"other"}]}
 	]}`
 	nodes, _, err := ParseSubscription([]byte(raw))
-	if err != nil || len(nodes) != 4 {
+	if err != nil || len(nodes) != 5 {
 		t.Fatalf("unexpected nodes len %d, err=%v", len(nodes), err)
 	}
 	_, vless, err := outbound.New(nodes[0], "vless")
@@ -285,8 +295,15 @@ func TestParseSingBox(t *testing.T) {
 		t.Fatalf("unexpected hy2: %+v", nodes[2])
 	}
 	var wg outbound.WireGuard
-	if nodes[3].Protocol != domain.WG || json.Unmarshal(nodes[3].WireGuard, &wg) != nil || wg.PeerPublicKey != "pub" || !slices.Equal(wg.Reserved, []byte{1, 2, 3}) {
-		t.Fatalf("unexpected wg: %+v", nodes[3])
+	if nodes[4].Protocol != domain.WG || json.Unmarshal(nodes[4].WireGuard, &wg) != nil || wg.PeerPublicKey != "pub" || !slices.Equal(wg.Reserved, []byte{1, 2, 3}) {
+		t.Fatalf("unexpected wg: %+v", nodes[4])
+	}
+	endpoint, _, err := outbound.New(nodes[4], "wg")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if peers := endpoint.Options.(*option.WireGuardEndpointOptions).Peers; len(peers) != 2 || peers[1].PublicKey != "other" {
+		t.Fatalf("unexpected WireGuard peers: %+v", peers)
 	}
 	if _, _, err := ParseSubscription([]byte(`{"outbounds":[{"type":"wireguard","server":"example.com","server_port":51820,"private_key":"priv","peer_public_key":"pub","local_address":["10.0.0.2/32"]}]}`)); err == nil {
 		t.Fatal("legacy WireGuard outbound accepted")
