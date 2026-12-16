@@ -4,9 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"os/exec"
-	"strings"
-	"time"
 )
 
 func Current(ctx context.Context) (string, error) {
@@ -20,30 +17,17 @@ func Current(ctx context.Context) (string, error) {
 	return "off", nil
 }
 
-func Set(ctx context.Context, wantEnabled bool) error {
+func Set(ctx context.Context, want bool) error {
 	change := disable
-	if wantEnabled {
+	if want {
 		change = enable
 	}
 	if err := change(ctx); err != nil {
 		return err
 	}
-	actual, err := enabled(ctx)
-	if err == nil && actual != wantEnabled {
+	got, err := enabled(ctx)
+	if err == nil && got != want {
 		err = errors.New("autostart state did not change")
 	}
 	return err
-}
-
-func run(ctx context.Context, name string, args ...string) ([]byte, error) {
-	cmd := exec.CommandContext(ctx, name, args...)
-	cmd.WaitDelay = time.Second
-	output, err := cmd.CombinedOutput()
-	if ctx.Err() != nil {
-		return output, ctx.Err()
-	}
-	if err != nil {
-		err = fmt.Errorf("%s: %w: %s", name, err, strings.TrimSpace(string(output)))
-	}
-	return output, err
 }
