@@ -72,19 +72,20 @@ func transport(n domain.Node) (*option.V2RayTransportOptions, error) {
 	return nil, fmt.Errorf("unsupported transport: %s", n.Transport.Network)
 }
 
-func ValidateTransportOptions(options *option.V2RayTransportOptions) error {
+func validateTransport(options *option.V2RayTransportOptions, importing bool) error {
 	if options == nil || options.Type != C.V2RayTransportTypeXHTTP {
 		return nil
 	}
-	// These two values allocate HTTP metadata; the transport doesn't limit them.
 	for _, raw := range []string{options.XHTTPOptions.XPaddingBytes, options.XHTTPOptions.SessionLength} {
-		for _, part := range strings.Split(raw, "-") {
+		for part := range strings.SplitSeq(raw, "-") {
 			if size, err := strconv.ParseInt(strings.TrimSpace(part), 10, 64); err == nil && size > http.DefaultMaxHeaderBytes {
 				return errors.New("xhttp: metadata exceeds size limit")
 			}
 		}
 	}
-	// Construction validates the engine's options without opening a connection.
+	if !importing {
+		return nil
+	}
 	client, err := v2rayxhttp.NewClient(context.Background(), nil, M.Socksaddr{}, options.XHTTPOptions, nil)
 	if err != nil {
 		return fmt.Errorf("xhttp: %w", err)

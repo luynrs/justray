@@ -37,37 +37,32 @@ func TestProbeStartError(t *testing.T) {
 	}
 }
 
-func TestProbeCancel(t *testing.T) {
-	ctx, cancel := context.WithCancel(t.Context())
-	defer cancel()
+func probeBadGateway(t *testing.T, ctx context.Context, onRequest func()) (Result, error) {
+	t.Helper()
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-		cancel()
+		onRequest()
 		w.WriteHeader(http.StatusBadGateway)
 	}))
 	defer server.Close()
 	settings, _ := (domain.Settings{}).Normalize()
 	settings.ProbeURL = "http://example.test/"
 	var result Result
-	err := New(t.Context(), "").Probe(ctx, []domain.Node{{ID: "node", Protocol: domain.HTTP, Server: "127.0.0.1", Port: server.Listener.Addr().(*net.TCPAddr).Port}}, settings, func(_ int, next Result) {
-		result = next
-	})
+	node := domain.Node{ID: "node", Protocol: domain.HTTP, Server: "127.0.0.1", Port: server.Listener.Addr().(*net.TCPAddr).Port}
+	err := New(t.Context(), "").Probe(ctx, []domain.Node{node}, settings, func(_ int, next Result) { result = next })
+	return result, err
+}
+
+func TestProbeCancel(t *testing.T) {
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	result, err := probeBadGateway(t, ctx, cancel)
 	if !errors.Is(err, context.Canceled) || result != (Result{}) {
 		t.Fatalf("canceled probe: result=%+v, error=%v", result, err)
 	}
 }
 
 func TestProbeFailure(t *testing.T) {
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-		time.Sleep(10 * time.Millisecond)
-		w.WriteHeader(http.StatusBadGateway)
-	}))
-	defer server.Close()
-	settings, _ := (domain.Settings{}).Normalize()
-	settings.ProbeURL = "http://example.test/"
-	var result Result
-	err := New(t.Context(), "").Probe(t.Context(), []domain.Node{{ID: "node", Protocol: domain.HTTP, Server: "127.0.0.1", Port: server.Listener.Addr().(*net.TCPAddr).Port}}, settings, func(_ int, next Result) {
-		result = next
-	})
+	result, err := probeBadGateway(t, t.Context(), func() { time.Sleep(10 * time.Millisecond) })
 	if err != nil || result.Alive || result.Duration != 0 || result.Failure != "failed" || result.Error == "" {
 		t.Fatalf("failed request: result=%+v, error=%v", result, err)
 	}
@@ -75,11 +70,7 @@ func TestProbeFailure(t *testing.T) {
 
 func TestProbeHTTPStatus(t *testing.T) {
 	settings, _ := (domain.Settings{}).Normalize()
-	instance, err := start(withRegistry(t.Context()), *probeConfig(settings))
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer func() { _ = instance.Close() }()
+	instance := startTestBox(t, withRegistry(t.Context()), base(settings, ""))
 	dialer, _ := instance.Outbound().Outbound("direct")
 
 	for _, status := range []int{http.StatusNoContent, http.StatusFound, http.StatusBadRequest, http.StatusBadGateway} {

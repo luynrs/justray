@@ -16,11 +16,11 @@ func builtXHTTP(t *testing.T, extra string) option.V2RayXHTTPOptions {
 	if err != nil {
 		t.Fatal(err)
 	}
-	_, outbounds, err := outbound.New(node, "proxy")
+	config, err := outbound.New(node, "proxy")
 	if err != nil {
 		t.Fatal(err)
 	}
-	return outbounds[0].Options.(*option.VLESSOutboundOptions).Transport.XHTTPOptions
+	return config.Outbounds[0].Options.(*option.VLESSOutboundOptions).Transport.XHTTPOptions
 }
 
 func TestXHTTPOptions(t *testing.T) {

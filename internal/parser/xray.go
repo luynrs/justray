@@ -93,7 +93,7 @@ type xrayTCPTransport struct {
 	} `json:"header"`
 }
 
-func (result *parseResult) xray(outbound xrayOutbound, remarks string, count int) {
+func (r *parseResult) xray(outbound xrayOutbound, remarks string, count int) {
 	name := cmp.Or(remarks, outbound.Tag)
 	if count > 1 && remarks != "" && outbound.Tag != "" && !strings.EqualFold(outbound.Tag, "proxy") {
 		name += " (" + outbound.Tag + ")"
@@ -103,7 +103,7 @@ func (result *parseResult) xray(outbound xrayOutbound, remarks string, count int
 	if len(servers)+len(vnext) == 0 ||
 		len(servers) > 0 && (protocol == "vless" || protocol == "vmess") ||
 		len(vnext) > 0 && (protocol == "ss" || protocol == "shadowsocks") {
-		result.add(domain.Node{}, errors.New("incompatible outbound settings"))
+		r.add(domain.Node{}, errors.New("incompatible outbound settings"))
 		return
 	}
 	for _, server := range servers {
@@ -114,11 +114,11 @@ func (result *parseResult) xray(outbound xrayOutbound, remarks string, count int
 		case "shadowsocks", "ss":
 			node.Protocol, node.Auth = domain.SS, domain.Auth{Password: server.Password, Method: server.Method}
 		}
-		result.add(xray(node, outbound.StreamSettings))
+		r.add(xray(node, outbound.StreamSettings))
 	}
 	for _, next := range vnext {
 		if len(next.Users) == 0 {
-			result.add(domain.Node{}, errors.New("incompatible outbound settings"))
+			r.add(domain.Node{}, errors.New("incompatible outbound settings"))
 			continue
 		}
 		for _, user := range next.Users {
@@ -131,7 +131,7 @@ func (result *parseResult) xray(outbound xrayOutbound, remarks string, count int
 			case "trojan":
 				node.Protocol, node.Auth = domain.Trojan, domain.Auth{Password: cmp.Or(user.Password, user.ID)}
 			}
-			result.add(xray(node, outbound.StreamSettings))
+			r.add(xray(node, outbound.StreamSettings))
 		}
 	}
 }

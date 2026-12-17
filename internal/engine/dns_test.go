@@ -43,20 +43,17 @@ func TestDNSResolution(t *testing.T) {
 		settings, _ := (domain.Settings{}).Normalize()
 		settings.DNS = server
 		settings.IPVersion = "ipv4"
-		options := probeConfig(settings)
+		options := base(settings, "")
 		if configure != nil {
-			configure(options)
+			configure(&options)
 		}
 		ctx := withRegistry(t.Context())
-		box, err := start(ctx, *options)
-		if err != nil {
-			t.Fatal(err)
-		}
-		defer func() { _ = box.Close() }()
-		addresses, err := service.FromContext[adapter.DNSRouter](ctx).Lookup(t.Context(), "example.test", adapter.DNSQueryOptions{})
+		startTestBox(t, ctx, options)
+		router := service.FromContext[adapter.DNSRouter](ctx)
+		addresses, err := router.Lookup(t.Context(), "example.test", adapter.DNSQueryOptions{})
 		// The initial interface update can reset an in-flight lookup, as in delay.
 		if errors.Is(err, net.ErrClosed) {
-			addresses, err = service.FromContext[adapter.DNSRouter](ctx).Lookup(t.Context(), "example.test", adapter.DNSQueryOptions{})
+			addresses, err = router.Lookup(t.Context(), "example.test", adapter.DNSQueryOptions{})
 		}
 		if err != nil || len(addresses) != 1 || addresses[0] != netip.MustParseAddr("203.0.113.7") {
 			t.Fatalf("DNS lookup via %s: %v, %v", server, addresses, err)
@@ -64,9 +61,7 @@ func TestDNSResolution(t *testing.T) {
 	}
 
 	packetConn, err := net.ListenPacket("udp", "127.0.0.1:0")
-	if err != nil {
-		t.Fatal(err)
-	}
+	must(t, err)
 	udpServer := &dns.Server{PacketConn: packetConn, Handler: dns.HandlerFunc(func(w dns.ResponseWriter, query *dns.Msg) {
 		_ = w.WriteMsg(answer(query))
 	})}
@@ -114,11 +109,12 @@ func TestDNSResolution(t *testing.T) {
 		lookup(t, "203.0.113.53", func(options *option.Options) {
 			settings, _ := (domain.Settings{}).Normalize()
 			settings.DNS, settings.IPVersion = "203.0.113.53", "ipv4"
-			built := build(domain.Node{Protocol: domain.HTTP, Server: "proxy.example.test", Port: proxy.Listener.Addr().(*net.TCPAddr).Port}, settings, "", false)
+			node := domain.Node{Protocol: domain.HTTP, Server: "proxy.example.test", Port: proxy.Listener.Addr().(*net.TCPAddr).Port}
+			built := build(testConfig(t, node), settings, "", false)
 			built.Inbounds = nil
 			built.DNS.Servers[1].Options.(*option.RemoteDNSServerOptions).Server = "127.0.0.1"
 			built.DNS.Servers[1].Options.(*option.RemoteDNSServerOptions).ServerPort = uint16(packetConn.LocalAddr().(*net.UDPAddr).Port)
-			*options = *built
+			*options = built
 		})
 		if queries.Load() == 0 {
 			t.Fatal("DNS lookup bypassed the HTTP proxy")
@@ -168,7 +164,7 @@ func TestDNSResolution(t *testing.T) {
 
 	settings, _ := (domain.Settings{}).Normalize()
 	settings.DNS = "https://dns.example/dns-query"
-	options := probeConfig(settings)
+	options := base(settings, "")
 	servers := options.DNS.Servers
 	resolver := servers[0].Options.(*option.RemoteHTTPSDNSServerOptions).DomainResolver
 	if len(servers) != 2 || resolver == nil || resolver.Server != "remote-bootstrap" || servers[1].Type != "local" {
@@ -178,7 +174,7 @@ func TestDNSResolution(t *testing.T) {
 
 func TestDNSRouting(t *testing.T) {
 	settings, _ := (domain.Settings{}).Normalize()
-	node := domain.Node{ID: "node", Protocol: domain.VLESS, Server: "node.example", Port: 443, Auth: domain.Auth{UUID: "11111111-1111-1111-1111-111111111111"}}
+	node := testConfig(t, domain.Node{ID: "node", Protocol: domain.VLESS, Server: "node.example", Port: 443, Auth: domain.Auth{UUID: "11111111-1111-1111-1111-111111111111"}})
 	settings.DNS = "1.1.1.1"
 	options := build(node, settings, "", true)
 	servers := options.DNS.Servers
