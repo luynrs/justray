@@ -29,13 +29,13 @@ func (c *Core) AddSubscription(ctx context.Context, rawURL string) (ipc.Subscrip
 		if parser.IsLink(sub.URL) {
 			i := slices.IndexFunc(next.Subscriptions, func(sub store.Subscription) bool { return sub.ID == "default" })
 			if i < 0 {
-				i = len(next.Subscriptions)
-				next.Subscriptions = append(next.Subscriptions, store.Subscription{ID: "default", Name: "Default"})
+				next.Subscriptions = slices.Insert(next.Subscriptions, 0, store.Subscription{ID: "default", Name: "Default"})
+				i = 0
 			}
-			next.Subscriptions[i].Nodes = append(next.Subscriptions[i].Nodes, sub.Nodes...)
+			next.Subscriptions[i].Nodes = append(slices.Clone(next.Subscriptions[i].Nodes), sub.Nodes...)
 			sub = next.Subscriptions[i]
 		} else {
-			next.Subscriptions = append(next.Subscriptions, sub)
+			next.Subscriptions = slices.Insert(next.Subscriptions, 0, sub)
 		}
 		return c.commit(next)
 	})

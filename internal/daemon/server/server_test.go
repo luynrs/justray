@@ -651,7 +651,7 @@ func TestSubscriptionRefresh(t *testing.T) {
 	body.Store(second)
 	requireNoError(t, client.RefreshSubscriptions(t.Context(), added.SubscriptionID))
 	snapshot, err = client.Snapshot(t.Context())
-	if err != nil || len(snapshot.Nodes) != 2 || snapshot.Nodes[0].Name != "second" || snapshot.Nodes[1].Name != "first" {
+	if err != nil || len(snapshot.Nodes) != 2 || snapshot.Nodes[0].Name != "first" || snapshot.Nodes[1].Name != "second" {
 		t.Fatalf("selected refresh changed the wrong subscriptions: %+v, %v", snapshot.Nodes, err)
 	}
 	requireNoError(t, client.RefreshSubscriptions(t.Context(), ""))
@@ -666,9 +666,9 @@ func TestSubscriptionRefresh(t *testing.T) {
 		requireNoError(t, err)
 		state, err := disk.Load()
 		requireNoError(t, err)
-		last := state.Subscriptions[len(state.Subscriptions)-1]
-		if last.ID != imported.SubscriptionID || last.URL != rawURL || len(last.Nodes) != 1 || last.Nodes[0].Name != "second" {
-			t.Fatalf("large escaped URL import: matching ID=%v, matching URL=%v, nodes=%d, name=%q", last.ID == imported.SubscriptionID, last.URL == rawURL, len(last.Nodes), last.Name)
+		first := state.Subscriptions[0]
+		if first.ID != imported.SubscriptionID || first.URL != rawURL || len(first.Nodes) != 1 || first.Nodes[0].Name != "second" {
+			t.Fatalf("large escaped URL import: matching ID=%v, matching URL=%v, nodes=%d, name=%q", first.ID == imported.SubscriptionID, first.URL == rawURL, len(first.Nodes), first.Name)
 		}
 	})
 }

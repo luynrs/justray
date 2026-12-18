@@ -193,8 +193,8 @@ func TestSubscriptions(t *testing.T) {
 		t.Fatal(err)
 	}
 	state, err := app.store.Load()
-	if err != nil || len(state.Subscriptions) != 2 || state.Subscriptions[0].ID != "second" || state.Subscriptions[1].ID != added.SubscriptionID ||
-		len(state.Subscriptions[1].Nodes) != 1 || state.Active.NodeID != "" {
+	if err != nil || len(state.Subscriptions) != 2 || state.Subscriptions[0].ID != added.SubscriptionID ||
+		len(state.Subscriptions[0].Nodes) != 1 || state.Subscriptions[1].ID != "second" || state.Active.NodeID != "" {
 		t.Fatalf("saved subscriptions: %+v, %v", state, err)
 	}
 }

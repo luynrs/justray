@@ -57,11 +57,9 @@ func (e *box) Apply(ctx context.Context, spec Spec) error {
 	}
 	nodeChanged := outbound.ConfigKey(e.node) != outbound.ConfigKey(spec.Node)
 	tunChanged := spec.Tun != e.tun
-	wasWG, isWG := e.node.Protocol == domain.WG, spec.Node.Protocol == domain.WG
 	proxyChanged := (e.systemProxy != nil) != spec.systemProxy()
-	rebuildTun := nodeChanged && (tunChanged || spec.Tun && (wasWG || isWG))
-	detourChanged := wasWG != isWG && final(spec.Settings) == tagProxy && len(ruleSets(spec.Settings, isWG)) > 0
-	if proxyChanged || rebuildTun || detourChanged || rebuilds(e.settings, spec.Settings, spec.Tun) {
+	rebuildTun := nodeChanged && tunChanged
+	if proxyChanged || rebuildTun || rebuilds(e.settings, spec.Settings, spec.Tun) {
 		if err := e.Stop(); err != nil {
 			return err
 		}
