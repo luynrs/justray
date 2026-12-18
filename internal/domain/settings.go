@@ -14,7 +14,7 @@ import (
 
 const (
 	DefaultPort      = 10808
-	DefaultDNS       = "8.8.8.8"
+	DefaultDNS       = "https://1.1.1.1/dns-query"
 	DefaultLogLevel  = "error"
 	DefaultTunMTU    = 9000
 	DefaultTunStack  = "gvisor"

@@ -27,7 +27,7 @@ This directory contains your settings, subscription URLs, node credentials and l
 - **Proxy traffic:** Traffic follows your routing settings and may pass through the server you choose. Your provider's privacy policy applies.
 - **Subscriptions:** JustRay requests the subscription URLs you add. The provider can see the request and its source IP address. Automatic refresh defaults to six hours and can be changed or disabled in settings.
 - **Device:** Subscription requests include the JustRay version and `X-Hwid`, an identifier derived from your machine ID and the request hostname. OS name, OS version and device model are included when available. The identifier differs between hostnames and does not guarantee anonymity. On a redirect to a different host, JustRay removes its version and device information headers and generates an identifier for the destination hostname.
-- **DNS:** JustRay uses `8.8.8.8` by default. The DNS provider can see the domain names it resolves. You can change the server in settings.
+- **DNS:** JustRay uses `https://1.1.1.1/dns-query` by default. The DNS provider can see the domain names it resolves. You can change the server in settings.
 - **Latency tests:** When you test nodes, JustRay sends a request through each node to `http://www.gstatic.com/generate_204` by default. You can change the test URL in settings.
 - **Local proxy:** The proxy listens on `127.0.0.1:10808` by default. You can change the port or allow access from your local network in settings.
 
