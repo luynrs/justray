@@ -1,6 +1,7 @@
 package core
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -8,7 +9,6 @@ import (
 
 	"github.com/sagernet/sing-box/log"
 
-	"github.com/luynrs/justray/internal/daemon/store"
 	"github.com/luynrs/justray/internal/domain"
 )
 
@@ -89,24 +89,21 @@ func (c *Core) SetSettings(ctx context.Context, expected, settings domain.Settin
 func (c *Core) SetCollapsed(ctx context.Context, id string, collapsed *bool) error {
 	c.opMu.Lock()
 	defer c.opMu.Unlock()
-	if err := c.ctx.Err(); err != nil {
-		return err
-	}
-	if err := ctx.Err(); err != nil {
+	if err := cmp.Or(c.ctx.Err(), ctx.Err()); err != nil {
 		return err
 	}
 	next := c.current()
-	if !slices.ContainsFunc(next.Subscriptions, func(sub store.Subscription) bool { return sub.ID == id }) {
-		return fmt.Errorf("subscription not found: %s", id)
+	if _, err := subIndex(next.Subscriptions, id); err != nil {
+		return err
 	}
-	index := slices.Index(next.Collapsed, id)
-	if collapsed != nil && (index >= 0) == *collapsed {
+	i := slices.Index(next.Collapsed, id)
+	if collapsed != nil && (i >= 0) == *collapsed {
 		return nil
 	}
-	if index < 0 {
+	if i < 0 {
 		next.Collapsed = append(next.Collapsed, id)
 	} else {
-		next.Collapsed = slices.Delete(next.Collapsed, index, index+1)
+		next.Collapsed = slices.Delete(next.Collapsed, i, i+1)
 	}
 	if err := c.commit(next); err != nil {
 		return err

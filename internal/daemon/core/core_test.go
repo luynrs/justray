@@ -15,6 +15,13 @@ import (
 	"github.com/luynrs/justray/internal/engine"
 )
 
+func must(t *testing.T, err error) {
+	t.Helper()
+	if err != nil {
+		t.Fatal(err)
+	}
+}
+
 type fakeEngine struct {
 	closeErr error
 	stopped  bool
@@ -23,34 +30,33 @@ type fakeEngine struct {
 	probe    func(context.Context, []domain.Node, domain.Settings, func(int, engine.Result)) error
 }
 
-func (fake *fakeEngine) Apply(_ context.Context, spec engine.Spec) error {
-	fake.spec = spec
-	fake.applies++
+func (f *fakeEngine) Apply(_ context.Context, spec engine.Spec) error {
+	f.spec = spec
+	f.applies++
 	return nil
 }
-func (fake *fakeEngine) Stop() error   { fake.stopped = true; return fake.closeErr }
-func (fake *fakeEngine) Running() bool { return !fake.stopped }
 
-func (fake *fakeEngine) Probe(ctx context.Context, nodes []domain.Node, settings domain.Settings, onResult func(int, engine.Result)) error {
-	if fake.probe == nil {
+func (f *fakeEngine) Stop() error {
+	f.stopped = true
+	return f.closeErr
+}
+
+func (f *fakeEngine) Running() bool { return !f.stopped }
+
+func (f *fakeEngine) Probe(ctx context.Context, nodes []domain.Node, settings domain.Settings, onResult func(int, engine.Result)) error {
+	if f.probe == nil {
 		return errors.New("unexpected probe")
 	}
-	return fake.probe(ctx, nodes, settings, onResult)
+	return f.probe(ctx, nodes, settings, onResult)
 }
 
 func testCore(t *testing.T, instance engine.Engine, state store.State) *Core {
 	t.Helper()
 	disk := store.Disk{Dir: t.TempDir()}
-	if err := disk.SaveState(state); err != nil {
-		t.Fatal(err)
-	}
-	if err := disk.SaveConfig(state.Settings); err != nil {
-		t.Fatal(err)
-	}
+	must(t, disk.SaveState(state))
+	must(t, disk.SaveConfig(state.Settings))
 	app, err := New(t.Context(), disk, connection.New(t.Context(), "", func(context.Context, string) engine.Engine { return instance }), subscription.New(t.Context()))
-	if err != nil {
-		t.Fatal(err)
-	}
+	must(t, err)
 	return app
 }
 
@@ -62,17 +68,13 @@ func TestConnection(t *testing.T) {
 		Settings:      settings,
 		Subscriptions: []store.Subscription{{ID: "sub", Nodes: []domain.Node{{ID: "node"}}}},
 	})
-	if err := app.Connect(t.Context(), "node", "sub", nil); err != nil {
-		t.Fatal(err)
-	}
+	must(t, app.Connect(t.Context(), "node", "sub", nil))
 	if status := app.Snapshot().Status; !status.Connected || status.Port != 1080 {
 		t.Fatalf("connected status: %+v", status)
 	}
 	settings = app.Snapshot().Settings
 	settings.DNS = "1.1.1.1"
-	if err := app.SetSettings(t.Context(), app.Snapshot().Settings, settings); err != nil {
-		t.Fatal(err)
-	}
+	must(t, app.SetSettings(t.Context(), app.Snapshot().Settings, settings))
 	if fake.spec.Settings.DNS != settings.DNS || app.Snapshot().Settings.DNS != settings.DNS {
 		t.Fatalf("DNS setting did not reach engine and status: %q, %q", fake.spec.Settings.DNS, app.Snapshot().Settings.DNS)
 	}
@@ -81,16 +83,12 @@ func TestConnection(t *testing.T) {
 	if err := app.SetSettings(t.Context(), app.Snapshot().Settings, invalid); err == nil || app.Snapshot().Settings.DNS != settings.DNS || fake.spec.Settings.DNS != settings.DNS {
 		t.Fatalf("invalid DNS changed active settings: %v", err)
 	}
-	if err := app.SetTun(t.Context(), true); err != nil {
-		t.Fatal(err)
-	}
+	must(t, app.SetTun(t.Context(), true))
 	state, err := app.store.Load()
 	if err != nil || !state.Tun || state.Active.NodeID != "node" || state.Settings.DNS != settings.DNS || !fake.spec.Tun {
 		t.Fatalf("saved state: %+v, %v", state, err)
 	}
-	if err := app.Disconnect(t.Context()); err != nil {
-		t.Fatal(err)
-	}
+	must(t, app.Disconnect(t.Context()))
 	state, err = app.store.Load()
 	if err != nil || state.Active != (domain.NodeRef{}) || app.Snapshot().Status.Connected {
 		t.Fatalf("disconnected state: %+v, %v", state, err)
@@ -109,9 +107,7 @@ func TestRestore(t *testing.T) {
 	app.stMu.Lock()
 	app.state.Settings.Autostart = "on"
 	app.stMu.Unlock()
-	if err := app.Restore(); err != nil {
-		t.Fatal(err)
-	}
+	must(t, app.Restore())
 	if status := app.Snapshot().Status; !status.Connected || status.Tun || fake.spec.Node.ID != "node" || status.Error != "insecure TLS is not supported" {
 		t.Fatalf("expected the saved connection and the pending TUN error, got %+v", status)
 	}
@@ -126,9 +122,7 @@ func TestDisconnectError(t *testing.T) {
 	app := testCore(t, &fakeEngine{closeErr: io.ErrUnexpectedEOF}, store.State{
 		Subscriptions: []store.Subscription{{ID: "sub", Nodes: []domain.Node{{ID: "node"}}}},
 	})
-	if err := app.Connect(t.Context(), "node", "sub", nil); err != nil {
-		t.Fatal(err)
-	}
+	must(t, app.Connect(t.Context(), "node", "sub", nil))
 	if err := app.Disconnect(t.Context()); err == nil {
 		t.Fatal("expected disconnect error")
 	}
@@ -149,15 +143,11 @@ func TestProbeResults(t *testing.T) {
 		{ID: "default", Nodes: []domain.Node{{ID: "first"}}},
 		{ID: "sub", URL: "https://example.com/sub", Nodes: []domain.Node{{ID: "second"}}},
 	}})
-	if err := app.Probe(t.Context(), "default", ""); err != nil {
-		t.Fatal(err)
-	}
+	must(t, app.Probe(t.Context(), "default", ""))
 	if nodes := app.Snapshot().Nodes; !nodes[0].Probed || nodes[1].Probed {
 		t.Fatalf("default group probe: %+v", nodes)
 	}
-	if err := app.Probe(t.Context(), "", ""); err != nil {
-		t.Fatal(err)
-	}
+	must(t, app.Probe(t.Context(), "", ""))
 	for _, node := range app.Snapshot().Nodes {
 		if !node.Probed || !node.Alive || node.Duration != 10 {
 			t.Fatalf("probe result: %+v", node)
@@ -171,27 +161,19 @@ func TestSubscriptions(t *testing.T) {
 		{ID: "first", Nodes: []domain.Node{{ID: "node"}}},
 		{ID: "second"},
 	}})
-	if err := app.Connect(t.Context(), "node", "first", nil); err != nil {
-		t.Fatal(err)
-	}
+	must(t, app.Connect(t.Context(), "node", "first", nil))
 	_, updates, cancel := app.Watch()
 	defer cancel()
-	if err := app.MoveSubscription(t.Context(), "first", 1); err != nil {
-		t.Fatal(err)
-	}
+	must(t, app.MoveSubscription(t.Context(), "first", 1))
 	if snapshot := <-updates; len(snapshot.Subscriptions) != 2 || snapshot.Subscriptions[0].SubscriptionID != "second" {
 		t.Fatalf("subscription order: %+v", snapshot.Subscriptions)
 	}
-	if err := app.RemoveSubscription(t.Context(), "first"); err != nil {
-		t.Fatal(err)
-	}
+	must(t, app.RemoveSubscription(t.Context(), "first"))
 	if snapshot := <-updates; snapshot.Status.Connected || snapshot.Selected.NodeID != "" || !fake.stopped {
 		t.Fatalf("removed active subscription remained connected: %+v", snapshot)
 	}
 	added, err := app.AddSubscription(t.Context(), "vless://11111111-1111-1111-1111-111111111111@example.com:443?security=tls#new")
-	if err != nil {
-		t.Fatal(err)
-	}
+	must(t, err)
 	state, err := app.store.Load()
 	if err != nil || len(state.Subscriptions) != 2 || state.Subscriptions[0].ID != added.SubscriptionID ||
 		len(state.Subscriptions[0].Nodes) != 1 || state.Subscriptions[1].ID != "second" || state.Active.NodeID != "" {
@@ -240,9 +222,7 @@ func TestContextCancelled(t *testing.T) {
 func TestNewMalformed(t *testing.T) {
 	dir := t.TempDir()
 	path := filepath.Join(dir, "config.json")
-	if err := os.WriteFile(path, []byte("invalid: {json: broken"), 0o600); err != nil {
-		t.Fatal(err)
-	}
+	must(t, os.WriteFile(path, []byte("invalid: {json: broken"), 0o600))
 	conn := connection.New(context.Background(), "", nil)
 	subs := subscription.New(context.Background())
 	if _, err := New(t.Context(), store.Disk{Dir: dir}, conn, subs); err == nil {

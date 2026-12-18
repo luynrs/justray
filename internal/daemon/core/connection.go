@@ -234,10 +234,11 @@ func find(subs []store.Subscription, target domain.NodeRef) (domain.Node, domain
 			if !strings.HasPrefix(n.ID, target.NodeID) {
 				continue
 			}
-			if ref.NodeID != "" && ref != (domain.NodeRef{SubscriptionID: sub.ID, NodeID: n.ID}) {
+			match := domain.NodeRef{SubscriptionID: sub.ID, NodeID: n.ID}
+			if ref.NodeID != "" && ref != match {
 				return domain.Node{}, domain.NodeRef{}, fmt.Errorf("ambiguous node ID: %s", target.NodeID)
 			}
-			node, ref = n, domain.NodeRef{SubscriptionID: sub.ID, NodeID: n.ID}
+			node, ref = n, match
 		}
 	}
 	if ref.NodeID == "" {

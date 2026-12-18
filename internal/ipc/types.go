@@ -49,13 +49,13 @@ type Error struct {
 	Message string
 }
 
-func (failure *Error) UnmarshalJSON(data []byte) error {
+func (e *Error) UnmarshalJSON(data []byte) error {
 	if len(data) > 0 && data[0] == '"' {
-		failure.Type = ""
-		return json.Unmarshal(data, &failure.Message)
+		e.Type = ""
+		return json.Unmarshal(data, &e.Message)
 	}
 	type plain Error
-	return json.Unmarshal(data, (*plain)(failure))
+	return json.Unmarshal(data, (*plain)(e))
 }
 
 func ErrorType(err error) string {
@@ -84,18 +84,18 @@ func ErrorType(err error) string {
 	return "failure"
 }
 
-func (failure *Error) Error() string { return failure.Message }
+func (e *Error) Error() string { return e.Message }
 
-func (failure *Error) Is(target error) bool {
+func (e *Error) Is(target error) bool {
 	switch target {
 	case ErrElevate:
-		return failure.Type == "elevation"
+		return e.Type == "elevation"
 	case ErrVersion:
-		return failure.Type == "mismatch"
+		return e.Type == "mismatch"
 	case context.Canceled:
-		return failure.Type == "canceled"
+		return e.Type == "canceled"
 	case context.DeadlineExceeded:
-		return failure.Type == "timeout"
+		return e.Type == "timeout"
 	}
 	return false
 }

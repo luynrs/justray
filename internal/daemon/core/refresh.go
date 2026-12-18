@@ -83,19 +83,19 @@ dispatch:
 }
 
 func (c *Core) sanitizeRefs(state *store.State, updated store.Subscription) bool {
-	nodeExists := func(ref domain.NodeRef) bool {
-		return slices.ContainsFunc(updated.Nodes, func(n domain.Node) bool { return n.ID == ref.NodeID })
+	missing := func(ref domain.NodeRef) bool {
+		return ref.SubscriptionID == updated.ID && !slices.ContainsFunc(updated.Nodes, func(n domain.Node) bool { return n.ID == ref.NodeID })
 	}
 	status := c.conn.Status()
 	for _, ref := range []*domain.NodeRef{&state.Active, &state.Last} {
-		if ref.SubscriptionID == updated.ID && ref.NodeID != "" && !nodeExists(*ref) {
+		if ref.NodeID != "" && missing(*ref) {
 			*ref = domain.NodeRef{}
 		}
 	}
-	if state.Pending != nil && state.Pending.Ref.SubscriptionID == updated.ID && !nodeExists(state.Pending.Ref) {
+	if state.Pending != nil && missing(state.Pending.Ref) {
 		state.Pending = nil
 	}
-	return status.Connected && status.NodeRef.SubscriptionID == updated.ID && !nodeExists(status.NodeRef)
+	return status.Connected && missing(status.NodeRef)
 }
 
 func (c *Core) refresh(ctx context.Context, id string) error {
@@ -117,16 +117,16 @@ func (c *Core) refresh(ctx context.Context, id string) error {
 			continue
 		}
 		if call == nil {
-			index := slices.IndexFunc(c.state.Subscriptions, func(sub store.Subscription) bool { return sub.ID == id })
-			if index < 0 {
+			i, err := subIndex(c.state.Subscriptions, id)
+			if err != nil {
 				c.stMu.Unlock()
-				return fmt.Errorf("subscription not found: %s", id)
+				return err
 			}
 			jobCtx, cancel := context.WithTimeout(c.ctx, ipc.Timeout)
 			call = &refreshCall{ctx: jobCtx, cancel: cancel, done: make(chan struct{})}
 			c.refreshes[id] = call
 			c.publishLocked()
-			go c.runRefresh(call, c.state.Subscriptions[index])
+			go c.runRefresh(call, c.state.Subscriptions[i])
 		}
 		call.waiters++
 		c.stMu.Unlock()
@@ -169,12 +169,12 @@ func (c *Core) runRefresh(call *refreshCall, sub store.Subscription) {
 	}
 	change, err := c.begin(call.ctx, true, func(ctx context.Context) error {
 		next := c.current()
-		index := slices.IndexFunc(next.Subscriptions, func(current store.Subscription) bool { return current.ID == sub.ID })
-		if index < 0 {
-			return fmt.Errorf("subscription not found: %s", sub.ID)
+		i, err := subIndex(next.Subscriptions, sub.ID)
+		if err != nil {
+			return err
 		}
-		assign(sub.Nodes, next.Subscriptions[index].Nodes)
-		next.Subscriptions[index] = sub
+		assign(sub.Nodes, next.Subscriptions[i].Nodes)
+		next.Subscriptions[i] = sub
 		dropConn := c.sanitizeRefs(&next, sub)
 		if err := c.commit(next); err != nil {
 			return err

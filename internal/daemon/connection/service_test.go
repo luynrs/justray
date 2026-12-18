@@ -16,30 +16,32 @@ type fakeEngine struct {
 	applying, stopping         func()
 }
 
-func (fake *fakeEngine) Apply(_ context.Context, spec engine.Spec) error {
-	if fake.applying != nil {
-		fake.applying()
+func (f *fakeEngine) Apply(_ context.Context, spec engine.Spec) error {
+	if f.applying != nil {
+		f.applying()
 	}
-	err := fake.startErr
+	err := f.startErr
 	if spec.Tun {
-		err = fake.tunErr
+		err = f.tunErr
 	}
 	if err == nil {
-		fake.stopped = false
+		f.stopped = false
 	}
 	return err
 }
-func (fake *fakeEngine) Stop() error {
-	if fake.stopping != nil {
-		fake.stopping()
-	}
-	fake.closeCalls++
-	fake.stopped = true
-	return fake.closeErr
-}
-func (fake *fakeEngine) Running() bool { return !fake.stopped && fake.startErr == nil }
 
-func (fake *fakeEngine) Probe(context.Context, []domain.Node, domain.Settings, func(int, engine.Result)) error {
+func (f *fakeEngine) Stop() error {
+	if f.stopping != nil {
+		f.stopping()
+	}
+	f.closeCalls++
+	f.stopped = true
+	return f.closeErr
+}
+
+func (f *fakeEngine) Running() bool { return !f.stopped && f.startErr == nil }
+
+func (f *fakeEngine) Probe(context.Context, []domain.Node, domain.Settings, func(int, engine.Result)) error {
 	return errors.New("unexpected probe")
 }
 

@@ -30,8 +30,8 @@ type probeNode struct {
 	err     error
 }
 
-func (call *probeCall) waiting() bool {
-	for _, node := range call.pending {
+func (p *probeCall) waiting() bool {
+	for _, node := range p.pending {
 		if node != nil && node.waiters > 0 {
 			return true
 		}
