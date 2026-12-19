@@ -159,9 +159,6 @@ func (c *Core) runProbe(call *probeCall, nodes []domain.Node, settings domain.Se
 				call.cancel()
 			}
 			c.stMu.Unlock()
-			if accepted && result.Failure == "failed" && result.Error != "" {
-				log.Warn(fmt.Sprintf("probe failed for %q: %q", nodes[index].Name, result.Error))
-			}
 		})
 	}()
 	ticker := time.NewTicker(100 * time.Millisecond)

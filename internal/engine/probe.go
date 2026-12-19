@@ -137,8 +137,16 @@ func probe(ctx context.Context, node domain.Node, inst *sbox.Box, tag, probeURL 
 }
 
 func probeFailure(ctx context.Context, err error) Result {
+	timedOut := os.IsTimeout(err) || errors.Is(ctx.Err(), context.DeadlineExceeded)
+	for {
+		cause := errors.Unwrap(err)
+		if cause == nil {
+			break
+		}
+		err = cause
+	}
 	result := Result{Failure: "failed", Error: err.Error()}
-	if os.IsTimeout(err) || errors.Is(ctx.Err(), context.DeadlineExceeded) {
+	if timedOut {
 		result.Failure = "t/o"
 	}
 	return result

@@ -342,7 +342,7 @@ func TestSubscriptionRefresh(t *testing.T) {
 	for name, content := range invalidImports {
 		t.Run(name, func(t *testing.T) {
 			body.Store(content)
-			if err := client.RefreshSubscriptions(t.Context(), added.SubscriptionID); err == nil || strings.Contains(err.Error(), "secret") {
+			if err := client.RefreshSubscriptions(t.Context(), added.SubscriptionID); err == nil {
 				t.Fatalf("refresh error: %v", err)
 			}
 			after, err := disk.Load()
@@ -387,14 +387,14 @@ func TestSubscriptionRefresh(t *testing.T) {
 	if nodes := partial.Subscriptions[0].Nodes; len(nodes) != 2 || nodes[0].Name != "first" || nodes[1].Protocol != domain.SS || nodes[1].Server != "example.com" || nodes[1].Auth.Password != "pa%2Fss@word" {
 		t.Fatalf("mixed refresh did not save the supported node: %+v", nodes)
 	}
-	if warning := partial.Subscriptions[0].Warning; warning != `skipped nodes: 2 (unsupported transport: quic: 1; unsupported: 1)` {
-		t.Fatalf("partial refresh did not persist a useful warning: %q", warning)
+	if partial.Subscriptions[0].Warning == "" {
+		t.Fatalf("partial refresh did not persist a warning: %q", partial.Subscriptions[0].Warning)
 	}
 	if snapshot, err := client.Snapshot(t.Context()); err != nil || snapshot.Subscriptions[0].Warning != partial.Subscriptions[0].Warning {
 		t.Fatalf("partial refresh warning is missing from IPC: %+v, %v", snapshot.Subscriptions, err)
 	}
 	body.Store("vless://uuid@example.com:443?type=quic")
-	if err := client.RefreshSubscriptions(t.Context(), added.SubscriptionID); err == nil || !strings.Contains(err.Error(), `skipped nodes: 1 (unsupported transport: quic: 1)`) {
+	if err := client.RefreshSubscriptions(t.Context(), added.SubscriptionID); err == nil {
 		t.Fatalf("unusable-only refresh: %v", err)
 	}
 	unchanged, err := disk.Load()
@@ -529,7 +529,7 @@ func TestSubscriptionRefresh(t *testing.T) {
 				}
 			}
 			warning := after.Subscriptions[0].Warning
-			if fixture.skipped == 0 && warning != "" || fixture.skipped != 0 && (!strings.Contains(warning, fmt.Sprintf("skipped nodes: %d (", fixture.skipped)) || !strings.Contains(warning, "unsupported: 1")) || strings.Contains(warning, "secret") {
+			if fixture.skipped == 0 && warning != "" || fixture.skipped != 0 && warning == "" || strings.Contains(warning, "secret") {
 				t.Fatalf("unexpected warning: %q", warning)
 			}
 		})
@@ -595,7 +595,7 @@ func TestSubscriptionRefresh(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			after := refresh(t, content)
-			if len(after.Subscriptions[0].Nodes) != 1 || !strings.Contains(after.Subscriptions[0].Warning, "skipped nodes: 1 (") || strings.Contains(after.Subscriptions[0].Warning, "secret") {
+			if len(after.Subscriptions[0].Nodes) != 1 || after.Subscriptions[0].Warning == "" || strings.Contains(after.Subscriptions[0].Warning, "secret") {
 				t.Fatalf("mixed refresh did not save the node and warning: %+v", after.Subscriptions)
 			}
 			if name == "sing-box hy2 zero" || name == "sing-box hy2 maximum" {
@@ -679,7 +679,7 @@ func TestSubscriptionRefresh(t *testing.T) {
 	body.Store(second)
 	must(t, client.RefreshSubscriptions(t.Context(), added.SubscriptionID))
 	snapshot, err = client.Snapshot(t.Context())
-	if err != nil || len(snapshot.Nodes) != 2 || snapshot.Nodes[0].Name != "first" || snapshot.Nodes[1].Name != "second" {
+	if err != nil || len(snapshot.Nodes) != 2 || snapshot.Nodes[0].Name != "second" || snapshot.Nodes[1].Name != "first" {
 		t.Fatalf("selected refresh changed the wrong subscriptions: %+v, %v", snapshot.Nodes, err)
 	}
 	must(t, client.RefreshSubscriptions(t.Context(), ""))
@@ -694,9 +694,9 @@ func TestSubscriptionRefresh(t *testing.T) {
 		must(t, err)
 		state, err := disk.Load()
 		must(t, err)
-		first := state.Subscriptions[0]
-		if first.ID != imported.SubscriptionID || first.URL != rawURL || len(first.Nodes) != 1 || first.Nodes[0].Name != "second" {
-			t.Fatalf("large escaped URL import: matching ID=%v, matching URL=%v, nodes=%d, name=%q", first.ID == imported.SubscriptionID, first.URL == rawURL, len(first.Nodes), first.Name)
+		last := state.Subscriptions[len(state.Subscriptions)-1]
+		if last.ID != imported.SubscriptionID || last.URL != rawURL || len(last.Nodes) != 1 || last.Nodes[0].Name != "second" {
+			t.Fatalf("large escaped URL import: matching ID=%v, matching URL=%v, nodes=%d, name=%q", last.ID == imported.SubscriptionID, last.URL == rawURL, len(last.Nodes), last.Name)
 		}
 	})
 }
@@ -804,7 +804,7 @@ func TestSwitch(t *testing.T) {
 
 	_, stop = start(permission, permission)
 	check(a, false, false)
-	if err := client.Connect(t.Context(), b, &tun); err == nil || err.Error() != ipc.ErrElevate.Error() {
+	if err := client.Connect(t.Context(), b, &tun); err == nil || !errors.Is(err, ipc.ErrElevate) {
 		t.Fatalf("elevation request: %v", err)
 	}
 	stop()

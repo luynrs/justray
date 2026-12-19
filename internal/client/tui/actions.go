@@ -58,22 +58,8 @@ func (m *Model) probe() tea.Cmd {
 	}
 	m.err = ""
 	ref := row.Node.Ref()
-	return action(false, nil, func() error {
-		if err := request(m.start, func() error {
-			return m.client.Probe(m.watch, ref.SubscriptionID, ref.NodeID)
-		}); err != nil {
-			return err
-		}
-		snapshot, err := m.client.Snapshot(m.watch)
-		if err != nil {
-			return err
-		}
-		for _, node := range snapshot.Nodes {
-			if node.Ref() == ref && node.Latency() == "failed" && node.Error != "" {
-				return errors.New(node.Error)
-			}
-		}
-		return nil
+	return action(false, m.start, func() error {
+		return m.client.Probe(m.watch, ref.SubscriptionID, ref.NodeID)
 	})
 }
 

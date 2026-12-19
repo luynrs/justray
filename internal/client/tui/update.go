@@ -166,12 +166,21 @@ func (m *Model) updateSnapshot(msg pushed) tea.Cmd {
 		}
 	}
 	initial := m.snapshot.Settings.Port == 0
-	selected, selectedOK := m.list.At(m.cursor)
+	selected, ok := m.list.At(m.cursor)
 	follow := m.visible()
 	m.live = msg.live
+	var reveal string
 	if msg.live {
 		if !initial {
 			m.setErr(subWarning(m.snapshot.Subscriptions, msg.snapshot.Subscriptions))
+			for _, sub := range msg.snapshot.Subscriptions {
+				if !slices.ContainsFunc(m.snapshot.Subscriptions, func(old ipc.Subscription) bool {
+					return old.SubscriptionID == sub.SubscriptionID
+				}) {
+					reveal = sub.SubscriptionID
+					break
+				}
+			}
 		}
 		previous, current := m.snapshot.Status, msg.snapshot.Status
 		if current.Error != previous.Error || current.Error != "" && current.Connected != previous.Connected {
@@ -192,32 +201,48 @@ func (m *Model) updateSnapshot(msg pushed) tea.Cmd {
 		m.syncTTY()
 	}
 	m.list = m.data().List(m.groups, m.filter.Value())
-	switch {
-	case initial && m.snapshot.Status.Connected:
+	revealed := false
+	if reveal != "" {
 		for i, rowIndex := range m.list.Selectable {
-			if row := m.list.Rows[rowIndex]; row.Kind == tree.Node && row.Node.Ref() == m.snapshot.Status.NodeRef {
-				m.cursor = i
-				break
-			}
-		}
-	case selectedOK:
-		for i, rowIndex := range m.list.Selectable {
-			row := m.list.Rows[rowIndex]
-			if row.Sub.SubscriptionID != selected.Sub.SubscriptionID {
-				continue
-			}
-			if row.Kind == tree.Header {
-				m.cursor = i
-			}
-			if row.Kind == selected.Kind && (row.Kind == tree.Header || row.Node.Ref() == selected.Node.Ref()) {
-				m.cursor = i
+			if row := m.list.Rows[rowIndex]; row.Kind == tree.Header && row.Sub.SubscriptionID == reveal {
+				m.cursor, revealed = i, true
 				break
 			}
 		}
 	}
-	if initial || follow {
+	if !revealed {
+		switch {
+		case initial && m.snapshot.Status.Connected:
+			for i, rowIndex := range m.list.Selectable {
+				if row := m.list.Rows[rowIndex]; row.Kind == tree.Node && row.Node.Ref() == m.snapshot.Status.NodeRef {
+					m.cursor = i
+					break
+				}
+			}
+		case ok:
+			for i, rowIndex := range m.list.Selectable {
+				row := m.list.Rows[rowIndex]
+				if row.Sub.SubscriptionID != selected.Sub.SubscriptionID {
+					continue
+				}
+				if row.Kind == tree.Header {
+					m.cursor = i
+				}
+				if row.Kind == selected.Kind && (row.Kind == tree.Header || row.Node.Ref() == selected.Node.Ref()) {
+					m.cursor = i
+					break
+				}
+			}
+		}
+	}
+	switch {
+	case revealed:
+		m.cursor, m.scroll = m.list.Clamp(m.cursor, 0, m.height())
+		pos := m.list.Position(m.cursor)
+		m.scroll = min(max(pos, 0), max(len(m.list.Rows)-m.height(), 0))
+	case initial || follow:
 		m.cursor, m.scroll = m.list.Reveal(m.cursor, m.scroll, m.height())
-	} else {
+	default:
 		m.cursor, m.scroll = m.list.Clamp(m.cursor, m.scroll, m.height())
 	}
 	return next(m.watch, m.updates)

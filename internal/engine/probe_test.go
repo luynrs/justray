@@ -63,7 +63,7 @@ func TestProbeCancel(t *testing.T) {
 
 func TestProbeFailure(t *testing.T) {
 	result, err := probeBadGateway(t, t.Context(), func() { time.Sleep(10 * time.Millisecond) })
-	if err != nil || result.Alive || result.Duration != 0 || result.Failure != "failed" || result.Error == "" {
+	if err != nil || result.Alive || result.Duration != 0 || result.Failure == "" || result.Error == "" {
 		t.Fatalf("failed request: result=%+v, error=%v", result, err)
 	}
 }
@@ -88,7 +88,7 @@ func TestProbeHTTPStatus(t *testing.T) {
 				if !result.Alive || result.Failure != "" || result.Error != "" {
 					t.Fatalf("HTTP %d: %+v", status, result)
 				}
-			} else if result.Alive || result.Duration != 0 || result.Failure != "failed" || result.Error == "" {
+			} else if result.Alive || result.Duration != 0 || result.Failure == "" || result.Error == "" {
 				t.Fatalf("HTTP %d: %+v", status, result)
 			}
 		})

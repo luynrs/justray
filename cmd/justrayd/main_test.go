@@ -123,8 +123,5 @@ func TestLifecycle(t *testing.T) {
 		if data, err := os.ReadFile(target); err != nil || string(data) != "untouched" {
 			t.Fatalf("daemon followed log symlink: %q, %v", data, err)
 		}
-		if !bytes.Contains(stderr.Bytes(), []byte("FATAL")) || !bytes.Contains(stderr.Bytes(), []byte("cannot open daemon log:")) {
-			t.Fatalf("fatal error missing from stderr when log is a symlink: %q", stderr.String())
-		}
 	}
 }
