@@ -20,28 +20,28 @@ type parseResult struct {
 	skipped map[string]int
 }
 
-func (result *parseResult) add(node domain.Node, err error) {
+func (r *parseResult) add(node domain.Node, err error) {
 	if err == nil {
-		err = validate(node)
+		err = prepare(&node)
 	}
 	if err == nil {
-		result.nodes = append(result.nodes, node)
+		r.nodes = append(r.nodes, node)
 		return
 	}
 	reason := err.Error()
 	if errors.Is(err, errUnsupported) {
 		reason = "unsupported"
 	}
-	if result.skipped == nil {
-		result.skipped = make(map[string]int)
+	if r.skipped == nil {
+		r.skipped = make(map[string]int)
 	}
-	result.skipped[reason]++
+	r.skipped[reason]++
 }
 
-func (result *parseResult) finish() ([]domain.Node, string, error) {
+func (r *parseResult) finish() ([]domain.Node, string, error) {
 	var reasons []string
 	var total int
-	for reason, count := range result.skipped {
+	for reason, count := range r.skipped {
 		total += count
 		reasons = append(reasons, fmt.Sprintf("%s: %d", reason, count))
 	}
@@ -50,13 +50,13 @@ func (result *parseResult) finish() ([]domain.Node, string, error) {
 	if total > 0 {
 		warning = fmt.Sprintf("skipped nodes: %d (%s)", total, strings.Join(reasons, "; "))
 	}
-	if len(result.nodes) == 0 {
+	if len(r.nodes) == 0 {
 		if warning != "" {
 			return nil, "", fmt.Errorf("no supported nodes; %s", warning)
 		}
 		return nil, "", errors.New("no supported nodes in subscription")
 	}
-	return result.nodes, warning, nil
+	return r.nodes, warning, nil
 }
 
 func ParseSubscription(raw []byte) ([]domain.Node, string, error) {
@@ -66,20 +66,20 @@ func ParseSubscription(raw []byte) ([]domain.Node, string, error) {
 			body = bytes.TrimSpace(bytes.TrimPrefix(bytes.TrimSpace(decoded), []byte("\xef\xbb\xbf")))
 		}
 	}
-	var result parseResult
+	var r parseResult
 	jsonLike := len(body) > 0 && (body[0] == '{' || body[0] == '[')
 	if jsonLike && json.Valid(body) {
-		if err := result.json(body); err != nil {
+		if err := r.json(body); err != nil {
 			return nil, "", err
 		}
-		return result.finish()
+		return r.finish()
 	}
 	var document struct {
 		Proxies []yaml.Node `yaml:"proxies"`
 	}
 	if err := yaml.Unmarshal(body, &document); err == nil && document.Proxies != nil {
-		result.clash(document.Proxies)
-		return result.finish()
+		r.clash(document.Proxies)
+		return r.finish()
 	} else if err != nil {
 		for line := range strings.Lines(string(body)) {
 			if strings.HasPrefix(strings.TrimSpace(line), "proxies:") {
@@ -98,16 +98,16 @@ func ParseSubscription(raw []byte) ([]domain.Node, string, error) {
 		if !IsLink(line) {
 			scheme, _, found := strings.Cut(line, "://")
 			if found && !strings.EqualFold(scheme, "http") && !strings.EqualFold(scheme, "https") {
-				result.add(domain.Node{}, errUnsupported)
+				r.add(domain.Node{}, errUnsupported)
 			}
 			continue
 		}
-		result.add(parse(line))
+		r.add(parse(line))
 	}
-	return result.finish()
+	return r.finish()
 }
 
-func (result *parseResult) json(body []byte) error {
+func (r *parseResult) json(body []byte) error {
 	documents := []json.RawMessage{body}
 	if body[0] == '[' {
 		if err := json.Unmarshal(body, &documents); err != nil {
@@ -129,7 +129,7 @@ func (result *parseResult) json(body []byte) error {
 			pending = append(pending, raw)
 			continue
 		}
-		if err := result.outbounds(pending, nil); err != nil {
+		if err := r.outbounds(pending, nil); err != nil {
 			return err
 		}
 		pending = nil
@@ -144,7 +144,7 @@ func (result *parseResult) json(body []byte) error {
 			}
 			entries = append(entries, outbounds...)
 		}
-		if err := result.outbounds(entries, document.Remarks); err != nil {
+		if err := r.outbounds(entries, document.Remarks); err != nil {
 			return err
 		}
 		if document.Proxies != nil {
@@ -152,19 +152,26 @@ func (result *parseResult) json(body []byte) error {
 			if yaml.Unmarshal(document.Proxies, &proxies) != nil {
 				return errors.New("clash: invalid proxy list")
 			}
-			result.clash(proxies)
+			r.clash(proxies)
 		}
 	}
-	return result.outbounds(pending, nil)
+	return r.outbounds(pending, nil)
 }
 
-func (result *parseResult) outbounds(entries []json.RawMessage, remarks json.RawMessage) error {
+type singboxOutbound struct {
+	Type   string `json:"type"`
+	Tag    string `json:"tag"`
+	Detour string `json:"detour"`
+	raw    json.RawMessage
+}
+
+func (r *parseResult) outbounds(entries []json.RawMessage, remarks json.RawMessage) error {
 	type record struct {
 		singbox *singboxOutbound
 		xray    *xrayOutbound
 	}
 	outbounds := make([]record, 0, len(entries))
-	shadowTLS := make(map[string]singboxOutbound)
+	shadowTLS := make(map[string]json.RawMessage)
 	detoured := make(map[string]bool)
 	xrayCount := 0
 	for _, raw := range entries {
@@ -173,14 +180,14 @@ func (result *parseResult) outbounds(entries []json.RawMessage, remarks json.Raw
 			Protocol json.RawMessage `json:"protocol"`
 		}
 		if json.Unmarshal(raw, &kind) != nil || kind.Type == nil && kind.Protocol == nil {
-			result.add(domain.Node{}, errors.New("invalid outbound fields"))
+			r.add(domain.Node{}, errors.New("invalid outbound fields"))
 			continue
 		}
 		var entry record
 		if kind.Type != nil {
 			var outbound singboxOutbound
 			if json.Unmarshal(raw, &outbound) != nil || outbound.Type == "" {
-				result.add(domain.Node{}, errors.New("sing-box: invalid outbound fields"))
+				r.add(domain.Node{}, errors.New("sing-box: invalid outbound fields"))
 				continue
 			}
 			outbound.raw = raw
@@ -189,7 +196,7 @@ func (result *parseResult) outbounds(entries []json.RawMessage, remarks json.Raw
 				continue
 			case "shadowtls":
 				if outbound.Tag != "" {
-					shadowTLS[outbound.Tag] = outbound
+					shadowTLS[outbound.Tag] = raw
 				}
 			case "shadowsocks":
 				if outbound.Detour != "" {
@@ -197,14 +204,14 @@ func (result *parseResult) outbounds(entries []json.RawMessage, remarks json.Raw
 				}
 			case "vless", "vmess", "trojan", "hysteria", "hysteria2", "tuic", "anytls", "socks", "http", "wireguard":
 			default:
-				result.add(domain.Node{}, errUnsupported)
+				r.add(domain.Node{}, errUnsupported)
 				continue
 			}
 			entry.singbox = &outbound
 		} else {
 			var outbound xrayOutbound
 			if json.Unmarshal(raw, &outbound) != nil || outbound.Protocol == "" {
-				result.add(domain.Node{}, errors.New("xray: invalid outbound fields"))
+				r.add(domain.Node{}, errors.New("xray: invalid outbound fields"))
 				continue
 			}
 			switch strings.ToLower(outbound.Protocol) {
@@ -213,7 +220,7 @@ func (result *parseResult) outbounds(entries []json.RawMessage, remarks json.Raw
 			case "vless", "vmess", "trojan", "shadowsocks", "ss":
 				xrayCount++
 			default:
-				result.add(domain.Node{}, errUnsupported)
+				r.add(domain.Node{}, errUnsupported)
 				continue
 			}
 			entry.xray = &outbound
@@ -230,9 +237,13 @@ func (result *parseResult) outbounds(entries []json.RawMessage, remarks json.Raw
 			if strings.EqualFold(outbound.Type, "shadowtls") && detoured[outbound.Tag] {
 				continue
 			}
-			result.add(singbox(outbound, shadowTLS))
+			node := domain.Node{Name: outbound.Tag, Protocol: domain.Proto(strings.ToLower(outbound.Type)), Native: []json.RawMessage{outbound.raw}}
+			if companion := shadowTLS[outbound.Detour]; companion != nil {
+				node.Native = append(node.Native, companion)
+			}
+			r.add(node, nil)
 		} else {
-			result.xray(*entry.xray, name, xrayCount)
+			r.xray(*entry.xray, name, xrayCount)
 		}
 	}
 	return nil

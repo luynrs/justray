@@ -1,4 +1,4 @@
-//go:build !windows
+//go:build unix
 
 package device
 
@@ -16,7 +16,14 @@ import (
 func Info(ctx context.Context) (osName, hwid, ver, model string) {
 	switch runtime.GOOS {
 	case "linux":
-		return "Linux", cmp.Or(read("/etc/machine-id"), read("/var/lib/dbus/machine-id")), distro(), read("/sys/devices/virtual/dmi/id/product_name")
+		distro := ""
+		for line := range strings.Lines(cmp.Or(read("/etc/os-release"), read("/usr/lib/os-release"))) {
+			if name, ok := strings.CutPrefix(line, "PRETTY_NAME="); ok {
+				distro = strings.Trim(strings.TrimSpace(name), `"`)
+				break
+			}
+		}
+		return "Linux", cmp.Or(read("/etc/machine-id"), read("/var/lib/dbus/machine-id")), distro, read("/sys/devices/virtual/dmi/id/product_name")
 	case "darwin":
 		_, hwid, _ := strings.Cut(run(ctx, "ioreg", "-rd1", "-c", "IOPlatformExpertDevice"), `"IOPlatformUUID" = "`)
 		hwid, _, _ = strings.Cut(hwid, `"`)
@@ -24,15 +31,6 @@ func Info(ctx context.Context) (osName, hwid, ver, model string) {
 	default:
 		return runtime.GOOS, "", "", ""
 	}
-}
-
-func distro() string {
-	for line := range strings.Lines(cmp.Or(read("/etc/os-release"), read("/usr/lib/os-release"))) {
-		if name, ok := strings.CutPrefix(line, "PRETTY_NAME="); ok {
-			return strings.Trim(strings.TrimSpace(name), `"`)
-		}
-	}
-	return ""
 }
 
 func read(path string) string {

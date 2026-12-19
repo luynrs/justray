@@ -16,7 +16,6 @@ import (
 
 	"github.com/sagernet/sing-box/protocol/mixed"
 
-	"github.com/luynrs/justray/internal/domain"
 	nodeoutbound "github.com/luynrs/justray/internal/engine/outbound"
 )
 
@@ -42,7 +41,7 @@ func inboundRegistry() *inbound.Registry {
 
 func outboundRegistry() *outbound.Registry {
 	registry := nodeoutbound.Registry()
-	outbound.Register[domain.Node](registry, "justray-node", newProxy)
+	outbound.Register[nodeoutbound.Config](registry, "justray-node", newProxy)
 	return registry
 }
 

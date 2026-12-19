@@ -46,13 +46,6 @@ import (
 	"github.com/luynrs/justray/internal/platform/elevate"
 )
 
-func requireNoError(t *testing.T, err error) {
-	t.Helper()
-	if err != nil {
-		t.Fatal(err)
-	}
-}
-
 func TestStartup(t *testing.T) {
 	if runtime.GOOS == "darwin" {
 		t.Setenv("TMPDIR", "/tmp")
@@ -62,18 +55,13 @@ func TestStartup(t *testing.T) {
 	if output, err := exec.Command("go", "-C", "../..", "build", "-trimpath", "-tags=with_quic,with_utls,with_gvisor,with_xhttp,with_awg,badlinkname", "-ldflags=-s -w", "-o", bin+string(os.PathSeparator), "./cmd/justray", "./cmd/justrayd").CombinedOutput(); err != nil {
 		t.Fatalf("build: %s, %v", output, err)
 	}
-	for _, key := range []string{"HOME", "APPDATA", "XDG_CONFIG_HOME"} {
-		t.Setenv(key, home)
-	}
 	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
-	dir, err := ipc.Dir()
-	requireNoError(t, err)
-	requireNoError(t, ipc.EnsureDir(dir))
+	dir := testDir(t)
 	listener, err := net.Listen("tcp", "127.0.0.1:0")
-	requireNoError(t, err)
+	must(t, err)
 	port := listener.Addr().(*net.TCPAddr).Port
 	_ = listener.Close()
-	requireNoError(t, os.WriteFile(ipc.Config(dir), fmt.Appendf(nil, `{"general":{"log_level":"info"},"connection":{"port":%d}}`, port), 0o600))
+	must(t, os.WriteFile(ipc.Config(dir), fmt.Appendf(nil, `{"general":{"log_level":"info"},"connection":{"port":%d}}`, port), 0o600))
 	client := ipc.New(ipc.Socket(dir))
 	run := func(args ...string) string {
 		t.Helper()
@@ -90,7 +78,7 @@ func TestStartup(t *testing.T) {
 		t.Helper()
 		cmd := exec.Command(filepath.Join(bin, "justrayd"))
 		cmd.Stderr = t.Output()
-		requireNoError(t, cmd.Start())
+		must(t, cmd.Start())
 		done := make(chan struct{})
 		go func() { _ = cmd.Wait(); close(done) }()
 		t.Cleanup(func() { _ = cmd.Process.Kill(); <-done })
@@ -168,19 +156,20 @@ func TestStartup(t *testing.T) {
 		}
 	}
 	run("stop")
-	certificateServer := httptest.NewTLSServer(nil)
-	certificatePEM := pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: certificateServer.TLS.Certificates[0].Certificate[0]})
-	privateKey, err := x509.MarshalPKCS8PrivateKey(certificateServer.TLS.Certificates[0].PrivateKey)
-	requireNoError(t, err)
-	certificateServer.Close()
-	certificatePath := filepath.Join(home, "peer.pem")
-	requireNoError(t, os.WriteFile(certificatePath, certificatePEM, 0o600))
-	t.Setenv("SSL_CERT_FILE", certificatePath)
+	srv := httptest.NewTLSServer(nil)
+	cert := srv.TLS.Certificates[0]
+	srv.Close()
+	certPEM := pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: cert.Certificate[0]})
+	privateKey, err := x509.MarshalPKCS8PrivateKey(cert.PrivateKey)
+	must(t, err)
+	certPath := filepath.Join(home, "peer.pem")
+	must(t, os.WriteFile(certPath, certPEM, 0o600))
+	t.Setenv("SSL_CERT_FILE", certPath)
 	clientKey, err := ecdh.X25519().GenerateKey(rand.Reader)
-	requireNoError(t, err)
+	must(t, err)
 	serverKey, err := ecdh.X25519().GenerateKey(rand.Reader)
-	requireNoError(t, err)
-	blockedRequests := make(chan chan struct{}, 1)
+	must(t, err)
+	blocked := make(chan chan struct{}, 1)
 	requestStarted := make(chan struct{}, 1)
 	var peerPorts, targetPorts [4]int
 	var reservations [4]net.PacketConn
@@ -188,7 +177,7 @@ func TestStartup(t *testing.T) {
 		target := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			time.Sleep(25 * time.Millisecond)
 			select {
-			case release := <-blockedRequests:
+			case release := <-blocked:
 				requestStarted <- struct{}{}
 				select {
 				case <-release:
@@ -203,7 +192,7 @@ func TestStartup(t *testing.T) {
 		defer target.Close()
 		targetPorts[i] = target.Listener.Addr().(*net.TCPAddr).Port
 		packet, err := net.ListenPacket("udp", "0.0.0.0:0")
-		requireNoError(t, err)
+		must(t, err)
 		defer func() { _ = packet.Close() }()
 		reservations[i] = packet
 		peerPorts[i] = packet.LocalAddr().(*net.UDPAddr).Port
@@ -240,19 +229,19 @@ func TestStartup(t *testing.T) {
 		base64.StdEncoding.EncodeToString(clientKey.PublicKey().Bytes()),
 		base64.StdEncoding.EncodeToString(serverKey.Bytes()), peerPorts[2], awg2, base64.StdEncoding.EncodeToString(clientKey.PublicKey().Bytes()),
 		base64.StdEncoding.EncodeToString(serverKey.Bytes()), peerPorts[3], awg3, base64.StdEncoding.EncodeToString(clientKey.PublicKey().Bytes()),
-		peerPorts[1], certificatePEM,
+		peerPorts[1], certPEM,
 		pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: privateKey})))
-	requireNoError(t, err)
+	must(t, err)
 	peer, err := sbox.New(sbox.Options{Options: peerOptions, Context: peerCtx})
-	requireNoError(t, err)
+	must(t, err)
 	defer func() { _ = peer.Close() }()
 	for _, packet := range reservations {
-		requireNoError(t, packet.Close())
+		must(t, packet.Close())
 	}
-	requireNoError(t, peer.Start())
+	must(t, peer.Start())
 	peerAddress := ""
-	if networkInterface := peer.Network().InterfaceMonitor().DefaultInterface(); networkInterface != nil {
-		for _, address := range networkInterface.Addresses {
+	if iface := peer.Network().InterfaceMonitor().DefaultInterface(); iface != nil {
+		for _, address := range iface.Addresses {
 			if address.Addr().Is4() {
 				peerAddress = address.Addr().String()
 				break
@@ -291,7 +280,7 @@ func TestStartup(t *testing.T) {
 	}
 	uriOptions := url.Values{"address": {"10.0.0.2/32"}, "publickey": {base64.StdEncoding.EncodeToString(serverKey.PublicKey().Bytes())}}
 	var awgFields map[string]any
-	requireNoError(t, json.Unmarshal([]byte("{"+awg2+"}"), &awgFields))
+	must(t, json.Unmarshal([]byte("{"+awg2+"}"), &awgFields))
 	for name, value := range awgFields {
 		uriOptions.Set(name, fmt.Sprint(value))
 	}
@@ -304,8 +293,8 @@ func TestStartup(t *testing.T) {
 			encoded := bytes.NewBuffer(binary.BigEndian.AppendUint32(nil, uint32(len(content))))
 			compressor := zlib.NewWriter(encoded)
 			_, err := compressor.Write(content)
-			requireNoError(t, err)
-			requireNoError(t, compressor.Close())
+			must(t, err)
+			must(t, compressor.Close())
 			content = encoded.Bytes()
 		}
 		run("sub", "add", "vpn://"+base64.RawURLEncoding.EncodeToString(content))
@@ -315,14 +304,14 @@ func TestStartup(t *testing.T) {
 	wireguardProfile := fmt.Appendf(nil, `{"description":"vpn-wg","hostName":"ignored.example","port":22,"defaultContainer":"amnezia-wireguard","containers":[{"container":"amnezia-openvpn"},{"container":"amnezia-wireguard","wireguard":{"port":"1","last_config":%q}}]}`, clientConfig)
 	run("sub", "add", "vpn://"+base64.RawURLEncoding.EncodeToString(wireguardProfile))
 	snapshot, err := client.Snapshot(t.Context())
-	requireNoError(t, err)
-	peerSubscription := ""
+	must(t, err)
+	peerSub := ""
 	for _, node := range snapshot.Nodes {
 		if node.Name == "runtime-wg" {
-			peerSubscription = node.SubscriptionID
+			peerSub = node.SubscriptionID
 		}
 	}
-	if peerSubscription == "" {
+	if peerSub == "" {
 		t.Fatal("WG peer missing from subscription")
 	}
 	settings := snapshot.Settings
@@ -337,13 +326,13 @@ func TestStartup(t *testing.T) {
 		previous := settings
 		probeAddress = probeAddress.Next()
 		settings.ProbeURL = "http://" + probeAddress.String() + "/"
-		requireNoError(t, client.SetSettings(t.Context(), previous, settings))
+		must(t, client.SetSettings(t.Context(), previous, settings))
 		return settings.ProbeURL
 	}
 	traffic := func(protocol string) {
 		t.Helper()
 		resp, err := trafficClient.Head(nextURL())
-		requireNoError(t, err)
+		must(t, err)
 		_ = resp.Body.Close()
 		if resp.StatusCode != http.StatusNoContent || resp.Header.Get("X-Justray-Peer") != protocol {
 			t.Fatalf("traffic: %s, peer=%q, expected=%q", resp.Status, resp.Header.Get("X-Justray-Peer"), protocol)
@@ -356,15 +345,15 @@ func TestStartup(t *testing.T) {
 			t.Fatalf("probe through %s: %s\nengine log:\n%s", name, output, run("logs", "engine"))
 		}
 		snapshot, err := client.Snapshot(t.Context())
-		requireNoError(t, err)
+		must(t, err)
 		for _, result := range snapshot.Nodes {
-			if result.SubscriptionID == peerSubscription && (name == peerSubscription || result.Name == name) && (!result.Probed || result.Probing || !result.Alive) {
+			if result.SubscriptionID == peerSub && (name == peerSub || result.Name == name) && (!result.Probed || result.Probing || !result.Alive) {
 				t.Fatalf("missing successful probe result: %+v", result)
 			}
 		}
 	}
 	run("down")
-	probe(peerSubscription)
+	probe(peerSub)
 	for _, node := range []struct{ name, protocol, peer string }{
 		{"runtime-hy2", "hysteria2", "hysteria2"}, {"runtime-wg", "wireguard", "wireguard"},
 		{"vpn-wg", "wireguard", "wireguard"},
@@ -376,7 +365,7 @@ func TestStartup(t *testing.T) {
 		}
 		traffic(node.peer)
 		probe(node.name)
-		probe(peerSubscription)
+		probe(peerSub)
 		if node.protocol == "wireguard" {
 			probe("duplicate-peer")
 		}
@@ -401,7 +390,7 @@ func TestStartup(t *testing.T) {
 	} {
 		nextURL()
 		release := make(chan struct{})
-		blockedRequests <- release
+		blocked <- release
 		probeResult := make(chan error, 1)
 		probeCtx, probeCancel := context.WithTimeout(t.Context(), 10*time.Second)
 		defer probeCancel()
@@ -436,11 +425,11 @@ func TestStartup(t *testing.T) {
 
 	disk := store.Disk{Dir: dir}
 	state, err := disk.Load()
-	requireNoError(t, err)
+	must(t, err)
 	state.Pending = &store.Pending{Ref: state.Last}
-	requireNoError(t, disk.SaveState(state))
+	must(t, disk.SaveState(state))
 	listener, err = net.Listen("tcp", fmt.Sprintf("127.0.0.1:%d", port))
-	requireNoError(t, err)
+	must(t, err)
 	t.Cleanup(func() { _ = listener.Close() })
 	start()
 	ready(false)
@@ -454,10 +443,10 @@ func TestStartup(t *testing.T) {
 		return
 	}
 	state.Pending = &store.Pending{Ref: state.Last, Tun: true}
-	requireNoError(t, disk.SaveState(state))
+	must(t, disk.SaveState(state))
 	auth := filepath.Join(home, "auth")
 	t.Setenv("TEST_AUTH", auth)
-	requireNoError(t, os.WriteFile(filepath.Join(bin, "pkexec"), []byte("#!/bin/sh\necho request >> \"$TEST_AUTH\"\nwhile [ ! -f \"$TEST_AUTH.release\" ]; do sleep 0.02; done\nexit 1\n"), 0o700))
+	must(t, os.WriteFile(filepath.Join(bin, "pkexec"), []byte("#!/bin/sh\necho request >> \"$TEST_AUTH\"\nwhile [ ! -f \"$TEST_AUTH.release\" ]; do sleep 0.02; done\nexit 1\n"), 0o700))
 	t.Cleanup(func() { _ = os.WriteFile(auth+".release", nil, 0o600) })
 	start()
 	deadline := time.Now().Add(10 * time.Second)
@@ -485,7 +474,7 @@ func TestStartup(t *testing.T) {
 		t.Fatalf("client did not wait for authorization: %s", result)
 	default:
 	}
-	requireNoError(t, os.WriteFile(auth+".release", nil, 0o600))
+	must(t, os.WriteFile(auth+".release", nil, 0o600))
 	if result := <-statusResult; !strings.Contains(result, "Error: could not grant permissions") {
 		t.Fatalf("waiting client: %s", result)
 	}
@@ -500,7 +489,7 @@ func TestStartup(t *testing.T) {
 	if err != nil || string(data) != "request\n" {
 		t.Fatalf("elevation requests: %q, %v", data, err)
 	}
-	for attempt := 0; attempt < 2; attempt++ {
+	for attempt := range 2 {
 		ctx, cancel := context.WithTimeout(t.Context(), 15*time.Second)
 		output, err := exec.CommandContext(ctx, filepath.Join(bin, "justray"), "up", "--tun").CombinedOutput()
 		cancel()

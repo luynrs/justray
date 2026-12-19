@@ -115,7 +115,7 @@ func normalizeClashYAML(node *yaml.Node) {
 
 type xhttpYAML domain.Transport
 
-func (settings *xhttpYAML) UnmarshalYAML(node *yaml.Node) error {
+func (x *xhttpYAML) UnmarshalYAML(node *yaml.Node) error {
 	var fields map[string]any
 	if err := node.Decode(&fields); err != nil {
 		return err
@@ -124,23 +124,23 @@ func (settings *xhttpYAML) UnmarshalYAML(node *yaml.Node) error {
 	if err != nil {
 		return err
 	}
-	settings.Extra = string(data)
-	settings.Path, _ = fields["path"].(string)
-	settings.Host, _ = fields["host"].(string)
-	settings.Mode, _ = fields["mode"].(string)
+	x.Extra = string(data)
+	x.Path, _ = fields["path"].(string)
+	x.Host, _ = fields["host"].(string)
+	x.Mode, _ = fields["mode"].(string)
 	return nil
 }
 
 // Clash/Mihomo "proxies:" list
-func (result *parseResult) clash(entries []yaml.Node) {
+func (r *parseResult) clash(entries []yaml.Node) {
 	for _, entry := range entries {
 		normalizeClashYAML(&entry)
 		var proxy clashProxy
 		if entry.Decode(&proxy) != nil || proxy.Type == "" {
-			result.add(domain.Node{}, errors.New("clash: invalid proxy fields"))
+			r.add(domain.Node{}, errors.New("clash: invalid proxy fields"))
 			continue
 		}
-		result.add(clash(proxy))
+		r.add(clash(proxy))
 	}
 }
 
@@ -300,19 +300,19 @@ func clash(p clashProxy) (domain.Node, error) {
 
 type mbps int
 
-func (bandwidth *mbps) UnmarshalYAML(node *yaml.Node) error {
+func (m *mbps) UnmarshalYAML(node *yaml.Node) error {
 	value, _, _ := strings.Cut(strings.ToLower(strings.TrimSpace(node.Value)), " ")
 	parsed, err := strconv.Atoi(strings.TrimSpace(strings.TrimSuffix(value, "mbps")))
 	if err != nil || parsed < 0 {
 		return errors.New("invalid bandwidth")
 	}
-	*bandwidth = mbps(parsed)
+	*m = mbps(parsed)
 	return nil
 }
 
 type reserved []uint8
 
-func (value *reserved) UnmarshalYAML(node *yaml.Node) error {
+func (r *reserved) UnmarshalYAML(node *yaml.Node) error {
 	var data []uint8
 	if node.Kind == yaml.SequenceNode {
 		if err := node.Decode(&data); err != nil {
@@ -324,7 +324,7 @@ func (value *reserved) UnmarshalYAML(node *yaml.Node) error {
 	if len(data) != 3 {
 		return fmt.Errorf("invalid reserved bytes (expected 3): %d", len(data))
 	}
-	*value = data
+	*r = data
 	return nil
 }
 

@@ -13,38 +13,43 @@ import (
 	"github.com/luynrs/justray/internal/ipc"
 )
 
-func TestLifecycle(t *testing.T) {
-	if os.Getenv("JUSTRAY_TEST_DAEMON") == "1" {
-		main()
-		return
+func must(t *testing.T, err error) {
+	t.Helper()
+	if err != nil {
+		t.Fatal(err)
 	}
+}
+
+func testDir(t *testing.T) string {
+	t.Helper()
 	base := ""
 	if runtime.GOOS != "windows" {
 		base = "/tmp"
 	}
 	home, err := os.MkdirTemp(base, "jr-")
-	if err != nil {
-		t.Fatal(err)
-	}
+	must(t, err)
 	t.Cleanup(func() { _ = os.RemoveAll(home) })
 	for _, key := range []string{"HOME", "APPDATA", "XDG_CONFIG_HOME"} {
 		t.Setenv(key, home)
 	}
-	t.Setenv("JUSTRAY_TEST_DAEMON", "1")
 	dir, err := ipc.Dir()
-	if err != nil {
-		t.Fatal(err)
+	must(t, err)
+	must(t, ipc.EnsureDir(dir))
+	return dir
+}
+
+func TestLifecycle(t *testing.T) {
+	if os.Getenv("JUSTRAY_TEST_DAEMON") == "1" {
+		main()
+		return
 	}
-	if err := ipc.EnsureDir(dir); err != nil {
-		t.Fatal(err)
-	}
+	t.Setenv("JUSTRAY_TEST_DAEMON", "1")
+	dir := testDir(t)
 	client := ipc.New(ipc.Socket(dir))
 	start := func(stderr io.Writer) (*exec.Cmd, <-chan struct{}) {
 		cmd := exec.Command(os.Args[0], "-test.run=^TestLifecycle$")
 		cmd.Stdout, cmd.Stderr = t.Output(), stderr
-		if err := cmd.Start(); err != nil {
-			t.Fatal(err)
-		}
+		must(t, cmd.Start())
 		done := make(chan struct{})
 		go func() { _ = cmd.Wait(); close(done) }()
 		t.Cleanup(func() {
@@ -64,11 +69,10 @@ func TestLifecycle(t *testing.T) {
 			t.Fatalf("daemon exit: %s", cmd.ProcessState)
 		}
 	}
+	logs := []string{ipc.DaemonLog(dir), ipc.EngineLog(dir)}
 	for _, crash := range []bool{false, true, false} {
-		for _, path := range []string{ipc.DaemonLog(dir), ipc.EngineLog(dir)} {
-			if err := os.WriteFile(path, []byte("previous run\n"), 0o600); err != nil {
-				t.Fatal(err)
-			}
+		for _, path := range logs {
+			must(t, os.WriteFile(path, []byte("previous run\n"), 0o600))
 		}
 		cmd, done := start(t.Output())
 		end := time.Now().Add(10 * time.Second)
@@ -83,19 +87,15 @@ func TestLifecycle(t *testing.T) {
 			}
 			time.Sleep(20 * time.Millisecond)
 		}
-		for _, path := range []string{ipc.DaemonLog(dir), ipc.EngineLog(dir)} {
+		for _, path := range logs {
 			data, err := os.ReadFile(path)
 			if err != nil || bytes.Contains(data, []byte("previous run")) {
 				t.Fatalf("previous log survived startup: %s, %v", path, err)
 			}
 		}
-		if err := os.WriteFile(ipc.EngineLog(dir), []byte("beep boop"), 0o600); err != nil {
-			t.Fatal(err)
-		}
+		must(t, os.WriteFile(ipc.EngineLog(dir), []byte("beep boop"), 0o600))
 		daemonLog, err := os.ReadFile(ipc.DaemonLog(dir))
-		if err != nil {
-			t.Fatal(err)
-		}
+		must(t, err)
 		duplicate, duplicateDone := start(t.Output())
 		wait(duplicate, duplicateDone, true)
 		if data, err := os.ReadFile(ipc.DaemonLog(dir)); err != nil || !bytes.HasPrefix(data, daemonLog) {
@@ -109,16 +109,14 @@ func TestLifecycle(t *testing.T) {
 		} else {
 			err = client.Shutdown(t.Context())
 		}
-		if err != nil {
-			t.Fatal(err)
-		}
+		must(t, err)
 		wait(cmd, done, !crash)
 	}
 	if runtime.GOOS == "linux" {
-		target := filepath.Join(home, "victim")
-		requireNoError(t, os.WriteFile(target, []byte("untouched"), 0o600))
-		requireNoError(t, os.Remove(ipc.DaemonLog(dir)))
-		requireNoError(t, os.Symlink(target, ipc.DaemonLog(dir)))
+		target := filepath.Join(t.TempDir(), "victim")
+		must(t, os.WriteFile(target, []byte("untouched"), 0o600))
+		must(t, os.Remove(ipc.DaemonLog(dir)))
+		must(t, os.Symlink(target, ipc.DaemonLog(dir)))
 		var stderr bytes.Buffer
 		cmd, done := start(&stderr)
 		wait(cmd, done, false)

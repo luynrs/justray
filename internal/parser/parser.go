@@ -19,16 +19,16 @@ var uriProtocols = map[string]domain.Proto{
 }
 
 func IsLink(uri string) bool {
-	scheme, _, found := strings.Cut(strings.TrimSpace(uri), "://")
+	uri = strings.TrimSpace(uri)
+	scheme, _, found := strings.Cut(uri, "://")
 	protocol, supported := uriProtocols[strings.ToLower(scheme)]
 	if !found || !supported {
 		return false
 	}
 	if protocol == domain.HTTP {
-		parsedURL, err := url.Parse(strings.TrimSpace(uri))
-		return err == nil && parsedURL.Host != "" &&
-			(parsedURL.Path == "" || parsedURL.Path == "/") &&
-			(parsedURL.User != nil || parsedURL.Port() != "" && parsedURL.Fragment != "")
+		u, err := url.Parse(uri)
+		return err == nil && u.Host != "" && (u.Path == "" || u.Path == "/") &&
+			(u.User != nil || u.Port() != "" && u.Fragment != "")
 	}
 	return true
 }
@@ -39,7 +39,7 @@ func ParseURI(uri string) (domain.Node, error) {
 	}
 	node, err := parse(uri)
 	if err == nil {
-		err = validate(node)
+		err = prepare(&node)
 	}
 	if err != nil {
 		return domain.Node{}, err
@@ -67,8 +67,7 @@ func parse(uri string) (domain.Node, error) {
 	default:
 		node, err = link(uri, protocol)
 	}
-	var urlError *url.Error
-	if errors.As(err, &urlError) {
+	if _, ok := errors.AsType[*url.Error](err); ok {
 		err = errors.New("invalid URI")
 	}
 	return node, err

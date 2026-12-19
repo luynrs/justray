@@ -3,7 +3,6 @@ package engine
 import (
 	"net/netip"
 	"runtime"
-	"strings"
 
 	C "github.com/sagernet/sing-box/constant"
 	"github.com/sagernet/sing-box/option"
@@ -37,36 +36,6 @@ func match(list []string, action option.RuleAction) []option.Rule {
 		}})
 	}
 	return out
-}
-
-func ruleSets(s domain.Settings, directDownload bool) []option.RuleSet {
-	downloadDetour := final(s)
-	if directDownload {
-		downloadDetour = tagDirect
-	}
-	var sets []option.RuleSet
-	seen := make(map[string]bool)
-	for _, list := range [][]string{s.Block, s.Direct, s.Proxy} {
-		for _, rule := range list {
-			kind, name, ok := strings.Cut(rule, ":")
-			if !ok || kind != "geoip" && kind != "geosite" || seen[rule] {
-				continue
-			}
-			seen[rule] = true
-			tag := kind + "-" + name
-			sets = append(sets, option.RuleSet{
-				Type: C.RuleSetTypeRemote, Tag: []string{tag}, Format: C.RuleSetFormatBinary,
-				RemoteOptions: option.RemoteRuleSet{
-					URL: "https://raw.githubusercontent.com/SagerNet/sing-" + kind + "/rule-set/" + tag + ".srs",
-					HTTPClient: &option.HTTPClientOptions{
-						DialerOptions:           option.DialerOptions{Detour: downloadDetour},
-						DisableEmptyDirectCheck: downloadDetour == tagDirect,
-					},
-				},
-			})
-		}
-	}
-	return sets
 }
 
 func rules(s domain.Settings) []option.Rule {

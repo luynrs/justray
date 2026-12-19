@@ -38,36 +38,35 @@ func (e *box) Probe(ctx context.Context, nodes []domain.Node, settings domain.Se
 		server := domain.ServerAddress(strings.ToLower(node.Server), node.Port)
 		servers[server] = append(servers[server], indices)
 	}
-	wireguard := make(map[string][]int)
+	wg := make(map[string][]int)
 	for i, node := range nodes {
 		if node.Protocol == domain.WG {
 			key := outbound.ConfigKey(node)
-			wireguard[key] = append(wireguard[key], i)
+			wg[key] = append(wg[key], i)
 		} else {
 			add([]int{i})
 		}
 	}
-	for _, indices := range wireguard {
+	for _, indices := range wg {
 		add(indices)
 	}
-	var active []int
+	active := wg[e.node]
 	var current adapter.Outbound
-	if len(wireguard) > 0 && e.inst != nil && e.node.Protocol == domain.WG {
-		active = wireguard[outbound.ConfigKey(e.node)]
+	if len(active) > 0 && e.inst != nil {
 		current = e.proxy().Selected(tagProxy)
 	}
 
-	runtimeCtx, cancel := context.WithCancel(withRegistry(ctx))
+	ctx, cancel := context.WithCancel(withRegistry(ctx))
 	defer cancel()
-	var instance *sbox.Box
+	var inst *sbox.Box
 	if current == nil || len(active) != len(nodes) {
-		startup := time.AfterFunc(ipc.Wait, cancel)
-		instance, err = start(runtimeCtx, *probeConfig(settings))
-		stopped := startup.Stop()
+		timer := time.AfterFunc(ipc.Wait, cancel)
+		inst, err = startBox(ctx, base(settings, ""))
+		stopped := timer.Stop()
 		if err != nil {
 			return err
 		}
-		defer func() { _ = instance.Close() }()
+		defer func() { _ = inst.Close() }()
 		if !stopped {
 			return context.DeadlineExceeded
 		}
@@ -84,7 +83,7 @@ func (e *box) Probe(ctx context.Context, nodes []domain.Node, settings domain.Se
 				for indices := range jobs {
 					select {
 					case e.probeSlots <- struct{}{}:
-					case <-runtimeCtx.Done():
+					case <-ctx.Done():
 						return
 					}
 					i := indices[0]
@@ -92,10 +91,10 @@ func (e *box) Probe(ctx context.Context, nodes []domain.Node, settings domain.Se
 					if len(active) > 0 && i == active[0] {
 						dialer = current
 					}
-					result := probe(runtimeCtx, nodes[i], instance, "p"+strconv.Itoa(i), settings.ProbeURL, dialer)
+					result := probe(ctx, nodes[i], inst, "p"+strconv.Itoa(i), settings.ProbeURL, dialer)
 					<-e.probeSlots
 					for _, index := range indices {
-						if runtimeCtx.Err() != nil {
+						if ctx.Err() != nil {
 							return
 						}
 						onResult(index, result)
@@ -105,38 +104,41 @@ func (e *box) Probe(ctx context.Context, nodes []domain.Node, settings domain.Se
 		}
 	}
 	workers.Wait()
-	return runtimeCtx.Err()
+	return ctx.Err()
 }
 
-func probe(ctx context.Context, node domain.Node, instance *sbox.Box, tag, probeURL string, dialer adapter.Outbound) Result {
-	requestCtx, cancel := context.WithTimeout(ctx, ipc.Wait)
+func probe(ctx context.Context, node domain.Node, inst *sbox.Box, tag, probeURL string, dialer adapter.Outbound) Result {
+	ctx, cancel := context.WithTimeout(ctx, ipc.Wait)
 	defer cancel()
 	if dialer != nil {
 		tag = dialer.Tag()
 	}
-	requestCtx = adapter.WithContext(requestCtx, &adapter.InboundContext{Outbound: tag})
-	var err error
+	ctx = adapter.WithContext(ctx, &adapter.InboundContext{Outbound: tag})
 	if dialer == nil {
-		var runtime *nodeRuntime
-		runtime, err = newRuntime(requestCtx, instance.Router(), instance.LogFactory().NewLogger("probe/"+tag), tag, node)
-		if err == nil {
-			defer func() { _ = runtime.scope.Close() }()
-			err = runtime.start(adapter.ListStartStages[1:]...)
-			dialer = runtime
+		config, err := outbound.New(node, tag)
+		if err != nil {
+			return probeFailure(ctx, err)
 		}
-	}
-	var latency int
-	if err == nil {
-		latency, err = delay(requestCtx, dialer, probeURL)
-		if errors.Is(err, net.ErrClosed) {
-			latency, err = delay(requestCtx, dialer, probeURL)
+		r, err := start(ctx, inst.Router(), inst.LogFactory().NewLogger("probe/"+tag), tag, config)
+		if err != nil {
+			return probeFailure(ctx, err)
 		}
+		defer func() { _ = r.close() }()
+		dialer = r
 	}
-	if err == nil {
-		return Result{Alive: true, Duration: latency}
+	latency, err := delay(ctx, dialer, probeURL)
+	if errors.Is(err, net.ErrClosed) {
+		latency, err = delay(ctx, dialer, probeURL)
 	}
+	if err != nil {
+		return probeFailure(ctx, err)
+	}
+	return Result{Alive: true, Duration: latency}
+}
+
+func probeFailure(ctx context.Context, err error) Result {
 	result := Result{Failure: "failed", Error: err.Error()}
-	if os.IsTimeout(err) || errors.Is(requestCtx.Err(), context.DeadlineExceeded) {
+	if os.IsTimeout(err) || errors.Is(ctx.Err(), context.DeadlineExceeded) {
 		result.Failure = "t/o"
 	}
 	return result

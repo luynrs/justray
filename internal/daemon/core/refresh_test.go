@@ -45,17 +45,13 @@ func TestRefreshSelected(t *testing.T) {
 		{ID: "bad", Name: "original", URL: server.URL + "/bad"},
 		{ID: "unselected", URL: server.URL + "/unselected"},
 	}})
-	if err := app.Connect(t.Context(), "old", "good", nil); err != nil {
-		t.Fatal(err)
-	}
+	must(t, app.Connect(t.Context(), "old", "good", nil))
 	refreshErr := app.RefreshSubscriptions(t.Context(), "good", "bad", "missing")
 	if refreshErr == nil || !strings.Contains(refreshErr.Error(), "bad") || !strings.Contains(refreshErr.Error(), "503") || !strings.Contains(refreshErr.Error(), "missing") {
 		t.Fatalf("refresh errors: %v", refreshErr)
 	}
 	state, err := app.store.Load()
-	if err != nil {
-		t.Fatal(err)
-	}
+	must(t, err)
 	if len(state.Subscriptions[0].Nodes) != 1 || state.Subscriptions[0].UpdatedAt.IsZero() {
 		t.Fatalf("successful refresh was not saved: %+v", state.Subscriptions[0])
 	}
@@ -188,9 +184,7 @@ func TestRefreshOrdering(t *testing.T) {
 	go func() { mutated <- app.SetCollapsed(t.Context(), "b", new(true)) }()
 	select {
 	case err := <-mutated:
-		if err != nil {
-			t.Fatal(err)
-		}
+		must(t, err)
 	case <-time.After(time.Second):
 		t.Fatal("mutation blocked on refresh I/O")
 	}
@@ -204,22 +198,16 @@ func TestRefreshOrdering(t *testing.T) {
 	if !app.Snapshot().Subscriptions[1].Refreshing {
 		t.Fatal("b finished early")
 	}
-	if err := app.RefreshSubscriptions(ctx, "a"); err != nil {
-		t.Fatal(err)
-	}
+	must(t, app.RefreshSubscriptions(ctx, "a"))
 	close(release)
 	select {
 	case err := <-done:
-		if err != nil {
-			t.Fatal(err)
-		}
+		must(t, err)
 	case <-ctx.Done():
 		t.Fatal("refresh did not finish")
 	}
 	state, err := app.store.Load()
-	if err != nil {
-		t.Fatal(err)
-	}
+	must(t, err)
 	if len(state.Subscriptions[0].Nodes) == 0 || len(state.Subscriptions[1].Nodes) == 0 || state.Subscriptions[0].Nodes[0].Name != "A2" || state.Subscriptions[1].Nodes[0].Name != "B" || calls.Load() != 2 {
 		t.Fatalf("stale refresh overwrote newer result: %+v", state.Subscriptions)
 	}

@@ -57,9 +57,7 @@ func TestProbeBatch(t *testing.T) {
 		return engine.Result{Alive: true, Duration: 10}, nil
 	}
 	app = probeCore(t, n, probe)
-	if err := app.Probe(context.Background(), "s", ""); err != nil {
-		t.Fatal(err)
-	}
+	must(t, app.Probe(t.Context(), "s", ""))
 	after := app.Snapshot()
 	if updates >= n/4 {
 		t.Fatalf("probe published %d intermediate snapshots for a burst of %d results", updates, n)
@@ -169,9 +167,7 @@ func TestProbeOverlap(t *testing.T) {
 	for _, done := range []chan error{first, batch} {
 		select {
 		case err := <-done:
-			if err != nil {
-				t.Fatal(err)
-			}
+			must(t, err)
 		case <-ctx.Done():
 			t.Fatal(ctx.Err())
 		}

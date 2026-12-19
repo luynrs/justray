@@ -10,14 +10,39 @@ import (
 	"net/http/httptest"
 	"net/url"
 	"strconv"
-	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
 
+	sbox "github.com/sagernet/sing-box"
+	"github.com/sagernet/sing-box/option"
+
 	"github.com/luynrs/justray/internal/domain"
+	"github.com/luynrs/justray/internal/engine/outbound"
 	"github.com/luynrs/justray/internal/parser"
 )
+
+func must(t *testing.T, err error) {
+	t.Helper()
+	if err != nil {
+		t.Fatal(err)
+	}
+}
+
+func testConfig(t *testing.T, node domain.Node) outbound.Config {
+	t.Helper()
+	config, _, err := outbound.Prepare(node)
+	must(t, err)
+	return config
+}
+
+func startTestBox(t *testing.T, ctx context.Context, options option.Options) *sbox.Box {
+	t.Helper()
+	instance, err := startBox(ctx, options)
+	must(t, err)
+	t.Cleanup(func() { _ = instance.Close() })
+	return instance
+}
 
 func TestRebuilds(t *testing.T) {
 	settings, _ := (domain.Settings{}).Normalize()
@@ -54,29 +79,21 @@ func TestNodeSwitch(t *testing.T) {
 	defer secondProxy.Close()
 
 	listener, err := net.Listen("tcp", "127.0.0.1:0")
-	if err != nil {
-		t.Fatal(err)
-	}
+	must(t, err)
 	settings, _ := (domain.Settings{}).Normalize()
 	settings.Port = listener.Addr().(*net.TCPAddr).Port
 	_ = listener.Close()
 
 	nodes, _, err := parser.ParseSubscription([]byte(firstProxy.URL + "#first\n" + secondProxy.URL + "#second"))
-	if err != nil {
-		t.Fatal(err)
-	}
+	must(t, err)
 	first, second := nodes[0], nodes[1]
 	first.ID, second.ID = "first", "second"
 	box := New(t.Context(), "").(*box)
 	defer func() { _ = box.Stop() }()
-	if err := box.Apply(t.Context(), Spec{Node: first, Settings: settings}); err != nil {
-		t.Fatal(err)
-	}
+	must(t, box.Apply(t.Context(), Spec{Node: first, Settings: settings}))
 	pending := settings
 	pending.DNSHijack = "off"
-	if err := box.Apply(t.Context(), Spec{Node: first, Settings: pending}); err != nil {
-		t.Fatal(err)
-	}
+	must(t, box.Apply(t.Context(), Spec{Node: first, Settings: pending}))
 	if !rebuilds(box.settings, pending, true) {
 		t.Fatal("enabling TUN would reuse stale DNS hijack rules")
 	}
@@ -88,9 +105,7 @@ func TestNodeSwitch(t *testing.T) {
 	request := func() {
 		t.Helper()
 		resp, err := client.Head("http://example.test/")
-		if err != nil {
-			t.Fatal(err)
-		}
+		must(t, err)
 		_ = resp.Body.Close()
 		if resp.StatusCode != http.StatusNoContent {
 			t.Fatalf("proxy status: %s", resp.Status)
@@ -102,9 +117,7 @@ func TestNodeSwitch(t *testing.T) {
 	for _, nodeID := range []string{first.ID, second.ID} {
 		previous := proxy.current.Load()
 		second.ID = nodeID
-		if err := box.Apply(t.Context(), Spec{Node: second, Settings: settings}); err != nil {
-			t.Fatal(err)
-		}
+		must(t, box.Apply(t.Context(), Spec{Node: second, Settings: settings}))
 		if nodeID != first.ID && proxy.current.Load() != previous {
 			t.Fatal("changing only the node ID replaced the active proxy")
 		}
@@ -114,7 +127,7 @@ func TestNodeSwitch(t *testing.T) {
 		t.Fatalf("node switch used wrong proxy: first=%d, second=%d", firstCalls.Load(), secondCalls.Load())
 	}
 	broken := second
-	broken.ID = "broken"
+	broken.Auth.UUID = "11111111-1111-1111-1111-111111111111"
 	broken.Reality = &domain.Reality{PublicKey: "invalid-key"}
 	for _, protocol := range []domain.Proto{"unknown", domain.VLESS} {
 		broken.Protocol = protocol
@@ -123,13 +136,14 @@ func TestNodeSwitch(t *testing.T) {
 		}
 		request()
 	}
-	if box.node.ID != second.ID || secondCalls.Load() != 4 {
+	activeKey := outbound.ConfigKey(second)
+	if box.node != activeKey || secondCalls.Load() != 4 {
 		t.Fatal("failed node switch lost the working proxy")
 	}
 	canceled, cancel := context.WithCancel(t.Context())
 	cancel()
-	if err := box.Apply(canceled, Spec{Node: first, Settings: settings}); !errors.Is(err, context.Canceled) || box.node.ID != second.ID {
-		t.Fatalf("canceled switch: err=%v node=%s", err, box.node.ID)
+	if err := box.Apply(canceled, Spec{Node: first, Settings: settings}); !errors.Is(err, context.Canceled) || box.node != activeKey {
+		t.Fatalf("canceled switch: %v", err)
 	}
 
 	ready := make(chan struct{})
@@ -149,29 +163,19 @@ func TestNodeSwitch(t *testing.T) {
 	}))
 	defer holdProxy.Close()
 	holdNodes, _, err := parser.ParseSubscription([]byte(holdProxy.URL + "#hold"))
-	if err != nil {
-		t.Fatal(err)
-	}
+	must(t, err)
 	holdNodes[0].ID = "hold"
-	if err := box.Apply(t.Context(), Spec{Node: holdNodes[0], Settings: settings}); err != nil {
-		t.Fatal(err)
-	}
+	must(t, box.Apply(t.Context(), Spec{Node: holdNodes[0], Settings: settings}))
 	conn, err := net.Dial("tcp", net.JoinHostPort("127.0.0.1", strconv.Itoa(settings.Port)))
-	if err != nil {
-		t.Fatal(err)
-	}
+	must(t, err)
 	defer func() { _ = conn.Close() }()
 	_, _ = io.WriteString(conn, "CONNECT example.test:80 HTTP/1.1\r\nHost: example.test:80\r\n\r\n")
-	if resp, err := http.ReadResponse(bufio.NewReader(conn), nil); err != nil {
-		t.Fatal(err)
-	} else {
-		_ = resp.Body.Close()
-	}
+	resp, err := http.ReadResponse(bufio.NewReader(conn), nil)
+	must(t, err)
+	_ = resp.Body.Close()
 	_, _ = io.WriteString(conn, "x")
 	<-ready
-	if err := box.Apply(t.Context(), Spec{Node: second, Settings: settings}); err != nil {
-		t.Fatal(err)
-	}
+	must(t, box.Apply(t.Context(), Spec{Node: second, Settings: settings}))
 	select {
 	case <-holdClosed:
 	case <-time.After(2 * time.Second):
@@ -234,39 +238,32 @@ func TestProbeEngine(t *testing.T) {
 			}`),
 		},
 	}
-	results := make(map[string]Result)
-	var mutex sync.Mutex
-	if err := New(t.Context(), "").Probe(t.Context(), nodes, settings, func(index int, result Result) {
-		mutex.Lock()
-		defer mutex.Unlock()
-		results[nodes[index].ID] = result
-	}); err != nil {
-		t.Errorf("node failures must not fail the probe: %v", err)
-	}
-	if len(results) != len(nodes) {
-		t.Fatalf("expected %d results, got %d", len(nodes), len(results))
-	}
-	if !results["working"].Alive || calls.Load() != 1 || results["valid"].Alive || results["invalid"].Alive || results["wireguard"].Alive {
+	results := make([]Result, len(nodes))
+	must(t, New(t.Context(), "").Probe(t.Context(), nodes, settings, func(i int, result Result) {
+		results[i] = result
+	}))
+	if !results[0].Alive || calls.Load() != 1 {
 		t.Fatalf("probe results: %+v, proxy calls=%d", results, calls.Load())
 	}
-	for _, id := range []string{"valid", "invalid", "wireguard"} {
-		if results[id].Alive || results[id].Duration != 0 || results[id].Failure == "" || results[id].Error == "" {
-			t.Errorf("failed node %s: %+v", id, results[id])
+	for i, result := range results[1:] {
+		if result.Alive || result.Duration != 0 || result.Failure == "" || result.Error == "" {
+			t.Errorf("failed node %s: %+v", nodes[i+1].ID, result)
 		}
 	}
 }
 
-func TestWireGuardRuleSetDirectDetour(t *testing.T) {
+func TestRuleSetDetour(t *testing.T) {
 	settings, _ := (domain.Settings{}).Normalize()
 	settings.Direct = []string{"geoip:private"}
 
-	for proto, want := range map[domain.Proto]string{domain.WG: "direct", domain.HTTP: "proxy"} {
-		options := build(domain.Node{Protocol: proto}, settings, "", false)
+	for mode, want := range map[string]string{"proxy all": tagProxy, "direct all": ""} {
+		settings.Mode = mode
+		options := build(outbound.Config{}, settings, "", false)
 		if options.Experimental != nil || len(options.Route.RuleSet) != 1 {
-			t.Fatalf("%s: expected one remote rule-set without a disk cache", proto)
+			t.Fatal("expected one remote rule-set without a disk cache")
 		}
 		if got := options.Route.RuleSet[0].RemoteOptions.HTTPClient.Detour; got != want {
-			t.Errorf("%s rule-set detour = %q, want %q", proto, got, want)
+			t.Errorf("%s: rule-set detour = %q, want %q", mode, got, want)
 		}
 	}
 }

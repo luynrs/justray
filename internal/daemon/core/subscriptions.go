@@ -14,6 +14,15 @@ import (
 	"github.com/luynrs/justray/internal/parser"
 )
 
+func subIndex(subs []store.Subscription, id string) (int, error) {
+	for i, sub := range subs {
+		if sub.ID == id {
+			return i, nil
+		}
+	}
+	return -1, fmt.Errorf("subscription not found: %s", id)
+}
+
 func (c *Core) AddSubscription(ctx context.Context, rawURL string) (ipc.Subscription, error) {
 	ctx, cancel := c.context(ctx)
 	defer cancel()
@@ -27,8 +36,8 @@ func (c *Core) AddSubscription(ctx context.Context, rawURL string) (ipc.Subscrip
 			sub.Nodes[i].ID = store.NewNodeID()
 		}
 		if parser.IsLink(sub.URL) {
-			i := slices.IndexFunc(next.Subscriptions, func(sub store.Subscription) bool { return sub.ID == "default" })
-			if i < 0 {
+			i, err := subIndex(next.Subscriptions, "default")
+			if err != nil {
 				next.Subscriptions = slices.Insert(next.Subscriptions, 0, store.Subscription{ID: "default", Name: "Default"})
 				i = 0
 			}
@@ -90,9 +99,7 @@ func (c *Core) RemoveSubscription(ctx context.Context, id string) error {
 			return fmt.Errorf("subscription not found: %s", id)
 		}
 		dropConn := c.sanitizeRefs(&next, store.Subscription{ID: id})
-		next.Collapsed = slices.DeleteFunc(next.Collapsed, func(s string) bool {
-			return s == id
-		})
+		next.Collapsed = slices.DeleteFunc(next.Collapsed, func(s string) bool { return s == id })
 		return c.finishDisconnect(ctx, next, dropConn)
 	})
 }
@@ -100,16 +107,17 @@ func (c *Core) RemoveSubscription(ctx context.Context, id string) error {
 func (c *Core) RemoveNode(ctx context.Context, ref domain.NodeRef) error {
 	return c.change(ctx, false, func(ctx context.Context) error {
 		next := c.current()
-		i := slices.IndexFunc(next.Subscriptions, func(sub store.Subscription) bool {
-			return (ref.SubscriptionID == "" || sub.ID == ref.SubscriptionID) && sub.URL == "" &&
-				slices.ContainsFunc(sub.Nodes, func(node domain.Node) bool { return node.ID == ref.NodeID })
-		})
-		if i < 0 {
-			return fmt.Errorf("node not found: %s", ref.NodeID)
+		match := func(n domain.Node) bool { return n.ID == ref.NodeID }
+		for i, sub := range next.Subscriptions {
+			if sub.URL != "" || ref.SubscriptionID != "" && sub.ID != ref.SubscriptionID || !slices.ContainsFunc(sub.Nodes, match) {
+				continue
+			}
+			sub.Nodes = slices.DeleteFunc(slices.Clone(sub.Nodes), match)
+			next.Subscriptions[i] = sub
+			drop := c.sanitizeRefs(&next, sub)
+			return c.finishDisconnect(ctx, next, drop)
 		}
-		next.Subscriptions[i].Nodes = slices.DeleteFunc(slices.Clone(next.Subscriptions[i].Nodes), func(node domain.Node) bool { return node.ID == ref.NodeID })
-		dropConn := c.sanitizeRefs(&next, next.Subscriptions[i])
-		return c.finishDisconnect(ctx, next, dropConn)
+		return fmt.Errorf("node not found: %s", ref.NodeID)
 	})
 }
 
@@ -123,9 +131,9 @@ func (c *Core) MoveSubscription(ctx context.Context, id string, dir int) error {
 		return errChanging
 	}
 	next := c.current()
-	i := slices.IndexFunc(next.Subscriptions, func(sub store.Subscription) bool { return sub.ID == id })
-	if i < 0 {
-		return fmt.Errorf("subscription not found: %s", id)
+	i, err := subIndex(next.Subscriptions, id)
+	if err != nil {
+		return err
 	}
 	if !domain.Reorder(next.Subscriptions, i, dir) {
 		return nil

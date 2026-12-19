@@ -227,15 +227,15 @@ func (f *flexInt) UnmarshalJSON(b []byte) error {
 
 type flexString string
 
-func (value *flexString) UnmarshalJSON(data []byte) error {
+func (f *flexString) UnmarshalJSON(data []byte) error {
 	var text stringOrSlice
 	if err := json.Unmarshal(data, &text); err == nil {
-		*value = flexString(strings.Join(text, ","))
+		*f = flexString(strings.Join(text, ","))
 		return nil
 	}
 	var boolean bool
 	if err := json.Unmarshal(data, &boolean); err == nil {
-		*value = flexString(strconv.FormatBool(boolean))
+		*f = flexString(strconv.FormatBool(boolean))
 		return nil
 	}
 	return errors.New("invalid value: expected string, boolean or string array")

@@ -15,8 +15,8 @@ var downCmd = &cobra.Command{
 	Args:    cobra.NoArgs,
 }
 
-func (a *app) down(cmd *cobra.Command, args []string) error {
-	snapshot, err := a.client.Snapshot(cmd.Context())
+func (a *app) down(cmd *cobra.Command, _ []string) error {
+	snapshot, err := a.snapshot(cmd.Context())
 	if errors.Is(err, ipc.ErrNoDaemon) {
 		a.done("Already disconnected")
 		return nil
@@ -24,21 +24,19 @@ func (a *app) down(cmd *cobra.Command, args []string) error {
 	if err != nil {
 		return err
 	}
-	a.style(snapshot.Settings)
-	st := snapshot.Status
-	if !st.Connected {
-		if err := a.client.Disconnect(cmd.Context()); err != nil {
-			return err
-		}
-		a.done("Already disconnected")
-		return nil
+	msg := "Already disconnected"
+	var stop func()
+	if snapshot.Status.Connected {
+		msg = "Disconnected"
+		stop = a.spin("Disconnecting")
 	}
-	stop := a.spin("Disconnecting")
 	err = a.client.Disconnect(cmd.Context())
-	stop()
+	if stop != nil {
+		stop()
+	}
 	if err != nil {
 		return err
 	}
-	a.done("Disconnected")
+	a.done(msg)
 	return nil
 }

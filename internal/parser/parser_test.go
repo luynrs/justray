@@ -268,45 +268,55 @@ func TestParseSingBox(t *testing.T) {
 		{"type":"vless","tag":"vl","server":"example.com","server_port":443,"uuid":"uuid",
 		 "tls":{"enabled":true,"reality":{"enabled":true,"public_key":"pub","short_id":"1234"}},
 		 "transport":{"type":"ws","path":"/ws"}},
-		{"type":"shadowtls","tag":"stls","server":"example.com","server_port":443,"password":"p","version":3},
-		{"type":"shadowsocks","tag":"ss","server":"example.com","server_port":8388,"method":"aes-128-gcm","password":"p","detour":"stls"},
+		{"type":"shadowtls","tag":"stls","server":"example.com","server_port":443,"password":"p","version":3,"tls":{"enabled":true}},
+		{"type":"shadowsocks","method":"aes-128-gcm","password":"p","detour":"stls"},
 		{"type":"hysteria2","tag":"hy2","server":"example.com","server_port":443,"password":"p",
-		 "obfs":{"type":"salamander","password":"obfs"}},
-		{"type":"hysteria","server":"example.com","server_port":443,"auth":"AP8="}
+		 "tls":{"enabled":true},"obfs":{"type":"salamander","password":"obfs"}},
+		{"type":"hysteria","server":"example.com","server_port":443,"auth":"AP8=","tls":{"enabled":true}},
+		{"type":"shadowtls","tag":"standalone","server":"example.com","server_port":443,"password":"p","version":3,"tls":{"enabled":true}}
 	],"endpoints":[
 		{"type":"WireGuard","tag":"wg","private_key":"priv","address":["10.0.0.2/32"],
 		 "peers":[{"address":"example.com","port":51820,"public_key":"pub","reserved":[1,2,3]},
 		          {"address":"other.example","port":51821,"public_key":"other"}]}
 	]}`
 	nodes, _, err := ParseSubscription([]byte(raw))
-	if err != nil || len(nodes) != 5 {
+	if err != nil || len(nodes) != 6 {
 		t.Fatalf("unexpected nodes len %d, err=%v", len(nodes), err)
 	}
-	_, vless, err := outbound.New(nodes[0], "vless")
-	if err != nil || vless[0].Options.(*option.VLESSOutboundOptions).TLS.Reality.PublicKey != "pub" || nodes[0].Transport.Network != "ws" {
+	vless, err := outbound.New(nodes[0], "vless")
+	if err != nil || vless.Outbounds[0].Options.(*option.VLESSOutboundOptions).TLS.Reality.PublicKey != "pub" || nodes[0].Transport.Network != "ws" {
 		t.Fatalf("unexpected vless: %+v", nodes[0])
 	}
-	_, shadowsocks, err := outbound.New(nodes[1], "ss")
-	if err != nil || len(shadowsocks) != 2 || shadowsocks[0].Options.(*option.ShadowTLSOutboundOptions).Version != 3 || shadowsocks[1].Options.(*option.ShadowsocksOutboundOptions).Detour != shadowsocks[0].Tag {
+	ss, err := outbound.New(nodes[1], "ss")
+	shadowsocks := ss.Outbounds
+	if err != nil || nodes[1].Name != "example.com" || len(shadowsocks) != 2 ||
+		shadowsocks[0].Options.(*option.ShadowTLSOutboundOptions).Version != 3 || shadowsocks[1].Options.(*option.ShadowsocksOutboundOptions).Detour != shadowsocks[0].Tag {
 		t.Fatalf("unexpected ss+stls: %+v", nodes[1])
 	}
-	_, hysteria, err := outbound.New(nodes[2], "hy2")
-	if err != nil || hysteria[0].Options.(*option.Hysteria2OutboundOptions).Obfs.Password != "obfs" {
+	mismatched := nodes[1]
+	mismatched.Native = []json.RawMessage{nodes[1].Native[0], nodes[4].Native[0]}
+	if _, err := outbound.New(mismatched, "ss"); err == nil {
+		t.Fatal("accepted a ShadowTLS companion with the wrong tag")
+	}
+	hysteria, err := outbound.New(nodes[2], "hy2")
+	if err != nil || hysteria.Outbounds[0].Options.(*option.Hysteria2OutboundOptions).Obfs.Password != "obfs" {
 		t.Fatalf("unexpected hy2: %+v", nodes[2])
 	}
-	var wg outbound.WireGuard
-	if nodes[4].Protocol != domain.WG || json.Unmarshal(nodes[4].WireGuard, &wg) != nil || wg.PeerPublicKey != "pub" || !slices.Equal(wg.Reserved, []byte{1, 2, 3}) {
-		t.Fatalf("unexpected wg: %+v", nodes[4])
+	solo, err := outbound.New(nodes[4], "solo")
+	standalone := solo.Outbounds
+	if err != nil || len(standalone) != 1 || standalone[0].Tag != "solo" || standalone[0].Type != "shadowtls" {
+		t.Fatalf("standalone ShadowTLS: %+v, %v", standalone, err)
 	}
-	endpoint, _, err := outbound.New(nodes[4], "wg")
+	var wg outbound.WireGuard
+	if nodes[5].Protocol != domain.WG || json.Unmarshal(nodes[5].WireGuard, &wg) != nil || wg.PeerPublicKey != "pub" || !slices.Equal(wg.Reserved, []byte{1, 2, 3}) {
+		t.Fatalf("unexpected wg: %+v", nodes[5])
+	}
+	config, err := outbound.New(nodes[5], "wg")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if peers := endpoint.Options.(*option.WireGuardEndpointOptions).Peers; len(peers) != 2 || peers[1].PublicKey != "other" {
+	if peers := config.Endpoint.Options.(*option.WireGuardEndpointOptions).Peers; len(peers) != 2 || peers[1].PublicKey != "other" {
 		t.Fatalf("unexpected WireGuard peers: %+v", peers)
-	}
-	if _, _, err := ParseSubscription([]byte(`{"outbounds":[{"type":"wireguard","server":"example.com","server_port":51820,"private_key":"priv","peer_public_key":"pub","local_address":["10.0.0.2/32"]}]}`)); err == nil {
-		t.Fatal("legacy WireGuard outbound accepted")
 	}
 }
 

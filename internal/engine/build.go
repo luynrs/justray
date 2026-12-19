@@ -12,6 +12,7 @@ import (
 	"github.com/sagernet/sing/common/json/badoption"
 
 	"github.com/luynrs/justray/internal/domain"
+	"github.com/luynrs/justray/internal/engine/outbound"
 )
 
 const tagMixed, tagTun, tagDirect, tagProxy = "mixed-in", "tun-in", "direct", "proxy"
@@ -22,44 +23,43 @@ var dnsStrategy = map[string]option.DomainStrategy{
 	"mixed": option.DomainStrategy(C.DomainStrategyPreferIPv4),
 }
 
-func build(n domain.Node, s domain.Settings, logPath string, tun bool) *option.Options {
-	dnsDetour := detour(s)
-	options := &option.Options{
-		Log: &option.LogOptions{Level: s.LogLevel, Output: logPath, Timestamp: true},
-		Inbounds: []option.Inbound{
-			{Type: C.TypeMixed, Tag: tagMixed, Options: &option.HTTPMixedInboundOptions{
-				ListenOptions: option.ListenOptions{
-					Listen:     new(badoption.Addr(listenAddr(s))),
-					ListenPort: uint16(s.Port),
+func build(config outbound.Config, s domain.Settings, logPath string, tun bool) option.Options {
+	options := base(s, detour(s))
+	options.Log = &option.LogOptions{Level: s.LogLevel, Output: logPath, Timestamp: true}
+	options.Inbounds = []option.Inbound{{Type: C.TypeMixed, Tag: tagMixed, Options: &option.HTTPMixedInboundOptions{
+		Listen:     new(badoption.Addr(listenAddr(s))),
+		ListenPort: uint16(s.Port),
+	}}}
+	options.Outbounds = append(options.Outbounds, option.Outbound{Type: "justray-node", Tag: tagProxy, Options: &config})
+	options.DNS.ReverseMapping = true
+	options.Route.Final = final(s)
+	options.Route.Rules = rules(s)
+	detour := final(s)
+	if detour == tagDirect {
+		detour = ""
+	}
+	seen := make(map[string]bool)
+	for _, list := range [][]string{s.Block, s.Direct, s.Proxy} {
+		for _, rule := range list {
+			kind, name, ok := strings.Cut(rule, ":")
+			if !ok || kind != "geoip" && kind != "geosite" || seen[rule] {
+				continue
+			}
+			seen[rule] = true
+			tag := kind + "-" + name
+			options.Route.RuleSet = append(options.Route.RuleSet, option.RuleSet{
+				Type: C.RuleSetTypeRemote, Tag: []string{tag}, Format: C.RuleSetFormatBinary,
+				RemoteOptions: option.RemoteRuleSet{
+					URL:        "https://raw.githubusercontent.com/SagerNet/sing-" + kind + "/rule-set/" + tag + ".srs",
+					HTTPClient: &option.HTTPClientOptions{Detour: detour},
 				},
-			}},
-		},
-		Outbounds: []option.Outbound{
-			{Type: C.TypeDirect, Tag: tagDirect, Options: &option.DirectOutboundOptions{}},
-			{Type: "justray-node", Tag: tagProxy, Options: &n},
-		},
-		DNS: &option.DNSOptions{RawDNSOptions: option.RawDNSOptions{
-			ReverseMapping:   true,
-			DNSClientOptions: option.DNSClientOptions{Strategy: dnsStrategy[s.IPVersion]},
-			Servers:          dnsServers(s.DNS, dnsDetour, "remote"),
-			Final:            "remote",
-		}},
-		Route: &option.RouteOptions{
-			Final:                 final(s),
-			AutoDetectInterface:   true,
-			DefaultDomainResolver: &option.DomainResolveOptions{Server: "remote", Strategy: dnsStrategy[s.IPVersion]},
-			Rules:                 rules(s),
-			RuleSet:               ruleSets(s, n.Protocol == domain.WG),
-		},
+			})
+		}
 	}
 	if len(options.Route.RuleSet) > 0 && logPath != "" {
 		options.Experimental = &option.ExperimentalOptions{CacheFile: &option.CacheFileOptions{
 			Enabled: true, Path: filepath.Join(filepath.Dir(filepath.Dir(logPath)), "cache.db"),
 		}}
-	}
-	if dnsDetour != "" {
-		options.DNS.Servers = append(options.DNS.Servers, dnsServers(s.DNS, "", "node")...)
-		options.Route.DefaultDomainResolver.Server = "node"
 	}
 	if tun {
 		options.Inbounds = append(options.Inbounds, tunInbound(s))
@@ -67,19 +67,22 @@ func build(n domain.Node, s domain.Settings, logPath string, tun bool) *option.O
 	return options
 }
 
-func probeConfig(s domain.Settings) *option.Options {
-	return &option.Options{
+func base(s domain.Settings, detour string) option.Options {
+	strategy := dnsStrategy[s.IPVersion]
+	servers := dnsServers(s.DNS, detour, "remote")
+	resolver := "remote"
+	if detour != "" {
+		resolver = "node"
+		servers = append(servers, dnsServers(s.DNS, "", resolver)...)
+	}
+	return option.Options{
 		Log: &option.LogOptions{Disabled: true},
 		Route: &option.RouteOptions{
 			AutoDetectInterface:   true,
-			DefaultDomainResolver: &option.DomainResolveOptions{Server: "remote", Strategy: dnsStrategy[s.IPVersion]},
+			DefaultDomainResolver: &option.DomainResolveOptions{Server: resolver, Strategy: strategy},
 		},
 		Outbounds: []option.Outbound{{Type: C.TypeDirect, Tag: tagDirect, Options: &option.DirectOutboundOptions{}}},
-		DNS: &option.DNSOptions{RawDNSOptions: option.RawDNSOptions{
-			DNSClientOptions: option.DNSClientOptions{Strategy: dnsStrategy[s.IPVersion]},
-			Servers:          dnsServers(s.DNS, "", "remote"),
-			Final:            "remote",
-		}},
+		DNS:       &option.DNSOptions{Strategy: strategy, Servers: servers, Final: "remote"},
 	}
 }
 
@@ -103,12 +106,7 @@ func detour(s domain.Settings) string {
 }
 
 func dnsServers(address, detourTag, tag string) []option.DNSServerOptions {
-	remote := option.RemoteDNSServerOptions{
-		RawLocalDNSServerOptions: option.RawLocalDNSServerOptions{
-			DialerOptions: option.DialerOptions{Detour: detourTag},
-		},
-		DNSServerAddressOptions: option.DNSServerAddressOptions{Server: address},
-	}
+	remote := option.RemoteDNSServerOptions{Detour: detourTag, Server: address}
 	transportType := C.DNSTypeUDP
 	if detourTag != "" {
 		transportType = C.DNSTypeTCP
@@ -136,10 +134,8 @@ func dnsServers(address, detourTag, tag string) []option.DNSServerOptions {
 			Type: C.DNSTypeHTTPS,
 			Tag:  tag,
 			Options: &option.RemoteHTTPSDNSServerOptions{
-				RemoteTLSDNSServerOptions: option.RemoteTLSDNSServerOptions{
-					RemoteDNSServerOptions: remote,
-				},
-				Path: u.EscapedPath(),
+				RemoteDNSServerOptions: remote,
+				Path:                   u.EscapedPath(),
 			},
 		},
 	}

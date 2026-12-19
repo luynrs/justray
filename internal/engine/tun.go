@@ -23,7 +23,7 @@ type managedTun struct {
 	logger  log.ContextLogger
 	tag     string
 	options option.TunInboundOptions
-	access  sync.Mutex
+	mu      sync.Mutex
 	current *tunRuntime
 }
 
@@ -31,12 +31,12 @@ func newTun(_ context.Context, router adapter.Router, logger log.ContextLogger, 
 	return &managedTun{router: router, logger: logger, tag: tag, options: options}, nil
 }
 
-func (inbound *managedTun) Type() string { return C.TypeTun }
-func (inbound *managedTun) Tag() string  { return inbound.tag }
+func (t *managedTun) Type() string { return C.TypeTun }
+func (t *managedTun) Tag() string  { return t.tag }
 
-func (inbound *managedTun) initialize(ctx context.Context) error {
-	inbound.access.Lock()
-	defer inbound.access.Unlock()
+func (t *managedTun) init(ctx context.Context) error {
+	t.mu.Lock()
+	defer t.mu.Unlock()
 
 	if managed, loaded := service.FromContext[adapter.OutboundManager](ctx).Outbound(tagProxy); loaded {
 		if runtime := managed.(*proxyOutbound).current.Load(); runtime != nil {
@@ -44,49 +44,50 @@ func (inbound *managedTun) initialize(ctx context.Context) error {
 			service.MustRegister[adapter.EndpointManager](ctx, runtime.endpoints)
 		}
 	}
-	scope := adapter.NewScope(ctx, inbound.logger)
-	component, err := tun.NewInbound(scope.Context(), inbound.router, inbound.logger, inbound.tag, inbound.options)
+	scope := adapter.NewScope(ctx, t.logger)
+	in, err := tun.NewInbound(scope.Context(), t.router, t.logger, t.tag, t.options)
 	if err == nil {
-		err = component.Start(adapter.StartStateInitialize, scope)
+		err = in.Start(adapter.StartStateInitialize, scope)
 	}
 	if err != nil {
 		_ = scope.Close()
 		return err
 	}
-	inbound.current = &tunRuntime{inbound: component, scope: scope}
+	t.current = &tunRuntime{inbound: in, scope: scope}
 	return nil
 }
 
-func (inbound *managedTun) Start(stage adapter.StartStage, scope *adapter.Scope) error {
+func (t *managedTun) Start(stage adapter.StartStage, scope *adapter.Scope) error {
 	if stage == adapter.StartStateInitialize {
-		scope.Add(inbound.stop)
-		return inbound.initialize(scope.Context())
+		scope.Add(t.stop)
+		return t.init(scope.Context())
 	}
-	inbound.access.Lock()
-	defer inbound.access.Unlock()
-	runtime := inbound.current
-	if runtime == nil {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	r := t.current
+	if r == nil {
 		return net.ErrClosed
 	}
-	return runtime.inbound.Start(stage, runtime.scope)
+	return r.inbound.Start(stage, r.scope)
 }
 
-func (inbound *managedTun) stop() error {
-	inbound.access.Lock()
-	defer inbound.access.Unlock()
-	if runtime := inbound.current; runtime != nil {
-		inbound.current = nil
-		return runtime.scope.Close()
+func (t *managedTun) stop() error {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	if r := t.current; r != nil {
+		t.current = nil
+		return r.scope.Close()
 	}
 	return nil
 }
 
-func (inbound *managedTun) InterfaceUpdated(ctx context.Context) {
-	inbound.access.Lock()
-	defer inbound.access.Unlock()
-	if runtime := inbound.current; runtime != nil {
-		if listener, ok := runtime.inbound.(adapter.InterfaceUpdateListener); ok {
-			listener.InterfaceUpdated(ctx)
-		}
+func (t *managedTun) InterfaceUpdated(ctx context.Context) {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	if t.current == nil {
+		return
+	}
+	if listener, ok := t.current.inbound.(adapter.InterfaceUpdateListener); ok {
+		listener.InterfaceUpdated(ctx)
 	}
 }

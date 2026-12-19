@@ -1,6 +1,7 @@
 package core
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"time"
@@ -48,11 +49,7 @@ func (c *Core) context(ctx context.Context) (context.Context, context.CancelFunc
 func (c *Core) begin(ctx context.Context, wait bool, action func(context.Context) error) (*changeCall, error) {
 	for {
 		c.opMu.Lock()
-		if err := ctx.Err(); err != nil {
-			c.opMu.Unlock()
-			return nil, err
-		}
-		if err := c.ctx.Err(); err != nil {
+		if err := cmp.Or(ctx.Err(), c.ctx.Err()); err != nil {
 			c.opMu.Unlock()
 			return nil, err
 		}
@@ -90,9 +87,7 @@ func (c *Core) begin(ctx context.Context, wait bool, action func(context.Context
 			}
 		}
 		c.opMu.Lock()
-		if call.err = c.ctx.Err(); call.err == nil {
-			call.err = ctx.Err()
-		}
+		call.err = cmp.Or(c.ctx.Err(), ctx.Err())
 		if call.err == nil {
 			call.err = action(ctx)
 		}

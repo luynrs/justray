@@ -80,14 +80,13 @@ func TestJSONFlags(t *testing.T) {
 
 func TestMatchRegex(t *testing.T) {
 	items := []ipc.Node{{NodeID: "1", Name: "🇩🇪 Castor  "}, {NodeID: "2", Name: "🇩🇪 Frankfurt"}, {NodeID: "3", Name: "🇬🇧 London"}}
-	idName := func(n ipc.Node) (string, string) { return n.NodeID, n.Name }
 	for pattern, want := range map[string]string{`^🇬🇧`: "3", `castor$`: "1", `Castor$`: "1"} {
-		if got, err := match(false, pattern, "node", items, idName, true); err != nil || got.NodeID != want {
+		if got, err := match(false, pattern, "node", items, nodeName, true); err != nil || got.NodeID != want {
 			t.Errorf("match(%q, regex) = %q, %v; want %q", pattern, got.NodeID, err, want)
 		}
 	}
 	for _, pattern := range []string{`LONDON`, `zzz`, `^🇩🇪`, `[`} {
-		if _, err := match(false, pattern, "node", items, idName, true); err == nil {
+		if _, err := match(false, pattern, "node", items, nodeName, true); err == nil {
 			t.Errorf("match(%q, regex): want error", pattern)
 		}
 	}

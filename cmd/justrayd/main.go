@@ -182,11 +182,11 @@ func main() {
 
 type logWriter []*os.File
 
-func (writer logWriter) Write(data []byte) (int, error) {
+func (w logWriter) Write(data []byte) (int, error) {
 	record := strconv.Quote(strings.TrimSuffix(string(data), "\n"))
 	record = record[1:len(record)-1] + "\n"
 	var writeErr error
-	for _, file := range writer {
+	for _, file := range w {
 		_, err := file.WriteString(record)
 		writeErr = errors.Join(writeErr, err)
 	}

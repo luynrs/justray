@@ -35,45 +35,50 @@ import (
 	"github.com/luynrs/justray/internal/version"
 )
 
-type switchEngine struct {
-	running bool
-	failB   error
-	failTun error
-}
-
-func (fake *switchEngine) Apply(_ context.Context, spec engine.Spec) error {
-	if spec.Node.ID == "b" && fake.failB != nil {
-		fake.running = false
-		return fake.failB
-	}
-	if spec.Tun && fake.failTun != nil {
-		fake.running = false
-		return fake.failTun
-	}
-	fake.running = true
-	return nil
-}
-func (fake *switchEngine) Stop() error   { fake.running = false; return nil }
-func (fake *switchEngine) Running() bool { return fake.running }
-
-func (fake *switchEngine) Probe(context.Context, []domain.Node, domain.Settings, func(int, engine.Result)) error {
-	return errors.New("unexpected probe")
-}
-
-func requireNoError(t *testing.T, err error) {
+func must(t *testing.T, err error) {
 	t.Helper()
 	if err != nil {
 		t.Fatal(err)
 	}
 }
 
+type switchEngine struct {
+	running bool
+	failB   error
+	failTun error
+}
+
+func (f *switchEngine) Apply(_ context.Context, spec engine.Spec) error {
+	if spec.Node.ID == "b" && f.failB != nil {
+		f.running = false
+		return f.failB
+	}
+	if spec.Tun && f.failTun != nil {
+		f.running = false
+		return f.failTun
+	}
+	f.running = true
+	return nil
+}
+
+func (f *switchEngine) Stop() error {
+	f.running = false
+	return nil
+}
+
+func (f *switchEngine) Running() bool { return f.running }
+
+func (f *switchEngine) Probe(context.Context, []domain.Node, domain.Settings, func(int, engine.Result)) error {
+	return errors.New("unexpected probe")
+}
+
 func TestWatchLifecycle(t *testing.T) {
 	dir := t.TempDir()
-	requireNoError(t, ipc.EnsureDir(dir))
+	must(t, ipc.EnsureDir(dir))
 	listener, err := net.Listen("unix", filepath.Join(dir, "daemon.sock"))
-	requireNoError(t, err)
+	must(t, err)
 	app, err := core.New(t.Context(), store.Disk{Dir: dir}, connection.New(t.Context(), dir, engine.New), subscription.New(t.Context()))
-	requireNoError(t, err)
+	must(t, err)
 	server := New(t.Context(), app)
 	serveDone := make(chan error, 1)
 	go func() { serveDone <- server.Serve(listener) }()
@@ -107,7 +112,7 @@ func TestWatchLifecycle(t *testing.T) {
 	}
 	for _, ver := range []string{"", version.Version + "-other"} {
 		conn, err := net.Dial("unix", listener.Addr().String())
-		requireNoError(t, err)
+		must(t, err)
 		_ = conn.SetDeadline(time.Now().Add(time.Second))
 		err = json.NewEncoder(conn).Encode(ipc.Request{Version: ver, Method: "SetTun", Arguments: ipc.Arguments{Tun: new(true)}})
 		if err != nil {
@@ -134,25 +139,24 @@ func TestWatchLifecycle(t *testing.T) {
 		t.Fatalf("subscription snapshot: %+v, %v", snapshot, err)
 	}
 	for _, count := range []int{1, 0} {
-		requireNoError(t, client.SetCollapsed(t.Context(), added.SubscriptionID, nil))
+		must(t, client.SetCollapsed(t.Context(), added.SubscriptionID, nil))
 		if err := readSnapshot(); err != nil || len(snapshot.Collapsed) != count {
 			t.Fatalf("collapse toggle: %v, %v", snapshot.Collapsed, err)
 		}
 	}
-	if _, err := client.AddSubscription(t.Context(), link); err != nil {
-		t.Fatal(err)
-	}
+	_, err = client.AddSubscription(t.Context(), link)
+	must(t, err)
 	if err := readSnapshot(); err != nil || len(snapshot.Nodes) != 2 || snapshot.Nodes[0].NodeID == snapshot.Nodes[1].NodeID {
 		t.Fatalf("duplicate link snapshot: %+v, %v", snapshot, err)
 	}
-	requireNoError(t, client.SetTun(t.Context(), true))
+	must(t, client.SetTun(t.Context(), true))
 	if err := readSnapshot(); err != nil || !snapshot.Status.Tun {
 		t.Fatalf("TUN snapshot: %+v, %v", snapshot, err)
 	}
 	settings := snapshot.Settings
 	settings.DNS = "1.1.1.1"
 	settings.Details = domain.Details{Address: "off", Transport: "on", Protocol: "off"}
-	requireNoError(t, client.SetSettings(t.Context(), snapshot.Settings, settings))
+	must(t, client.SetSettings(t.Context(), snapshot.Settings, settings))
 	if err := readSnapshot(); err != nil || !snapshot.Settings.Equal(settings) {
 		t.Fatalf("saved settings snapshot: %+v, %v", snapshot.Settings, err)
 	}
@@ -185,13 +189,13 @@ func TestWatchLifecycle(t *testing.T) {
 	case <-time.After(time.Second):
 		t.Fatal("shutdown did not close Watch")
 	}
-	requireNoError(t, <-serveDone)
+	must(t, <-serveDone)
 }
 
 type refreshTransport func(*http.Request) (*http.Response, error)
 
-func (transport refreshTransport) RoundTrip(req *http.Request) (*http.Response, error) {
-	return transport(req)
+func (r refreshTransport) RoundTrip(req *http.Request) (*http.Response, error) {
+	return r(req)
 }
 
 func sendRequest(ctx context.Context, server *Server, req ipc.Request) error {
@@ -231,9 +235,9 @@ func TestSubscriptionRefresh(t *testing.T) {
 	dir := t.TempDir()
 	disk := store.Disk{Dir: dir}
 	app, err := core.New(t.Context(), disk, connection.New(t.Context(), dir, nil), subscription.New(t.Context()))
-	requireNoError(t, err)
+	must(t, err)
 	listener, err := net.Listen("unix", filepath.Join(dir, "daemon.sock"))
-	requireNoError(t, err)
+	must(t, err)
 	server := New(t.Context(), app)
 	serveDone := make(chan error, 1)
 	go func() { serveDone <- server.Serve(listener) }()
@@ -246,18 +250,18 @@ func TestSubscriptionRefresh(t *testing.T) {
 
 	client := ipc.New(listener.Addr().String())
 	added, err := client.AddSubscription(t.Context(), source.URL)
-	requireNoError(t, err)
+	must(t, err)
 	before, err := disk.Load()
-	requireNoError(t, err)
+	must(t, err)
 	if nodes := before.Subscriptions[0].Nodes; len(nodes) != 2 || nodes[0].ID == nodes[1].ID {
 		t.Fatalf("duplicate links were merged or given the same ID: %d nodes", len(nodes))
 	}
 	refresh := func(t *testing.T, content string) store.State {
 		t.Helper()
 		body.Store(content)
-		requireNoError(t, client.RefreshSubscriptions(t.Context(), added.SubscriptionID))
+		must(t, client.RefreshSubscriptions(t.Context(), added.SubscriptionID))
 		state, err := disk.Load()
-		requireNoError(t, err)
+		must(t, err)
 		return state
 	}
 	invalidImports := map[string]string{
@@ -274,7 +278,9 @@ func TestSubscriptionRefresh(t *testing.T) {
 		"sing-box transport":   `{"outbounds":[{"type":"shadowsocks","server":"example.com","server_port":443,"method":"aes-128-gcm","password":"secret","transport":{"type":"ws"}}]}`,
 		"sing-box no UUID":     `{"outbounds":[{"type":"vless","server":"example.com","server_port":443}]}`,
 		"sing-box no password": `{"outbounds":[{"type":"trojan","server":"example.com","server_port":443}]}`,
-		"shadowtls detour":     `{"outbounds":[{"type":"shadowtls","tag":"stls","server":"example.com","server_port":443,"detour":"missing"},{"type":"shadowsocks","server":"example.com","server_port":8388,"method":"aes-128-gcm","password":"secret","detour":"stls"}]}`,
+		"shadowtls no TLS":     `{"type":"shadowtls","server":"example.com","server_port":443,"password":"secret","version":3}`,
+		"shadowtls TLS off":    `{"outbounds":[{"type":"shadowtls","tag":"stls","server":"example.com","server_port":443,"password":"secret","version":3,"tls":{"enabled":false}},{"type":"shadowsocks","method":"aes-128-gcm","password":"secret","detour":"stls"}]}`,
+		"shadowtls detour":     `{"outbounds":[{"type":"shadowtls","tag":"stls","server":"example.com","server_port":443,"password":"secret","version":3,"tls":{"enabled":true},"detour":"missing"},{"type":"shadowsocks","server":"example.com","server_port":8388,"method":"aes-128-gcm","password":"secret","detour":"stls"}]}`,
 		"xray incompatible":    `{"outbounds":[{"protocol":"vless","settings":{"vnext":[{"address":"example.com","port":443,"users":[{"id":"uuid"}]}],"servers":[{"address":"ignored.example","port":443,"password":"secret"}]}}]}`,
 		"truncated json":       `{"outbounds":[{"type":"vless","server":"example.com"`,
 		"xhttp download":       `{"outbounds":[{"protocol":"trojan","settings":{"servers":[{"address":"example.com","port":443,"password":"secret"}]},"streamSettings":{"network":"xhttp","xhttpSettings":{"extra":{"downloadSettings":{"address":"download.example"}}}}}]}`,
@@ -284,8 +290,9 @@ func TestSubscriptionRefresh(t *testing.T) {
 		"xhttp placement":      `{"outbounds":[{"type":"vless","server":"example.com","server_port":443,"uuid":"uuid","transport":{"type":"xhttp","session_placement":"body"}}]}`,
 		"xhttp xmux":           `{"outbounds":[{"type":"vless","server":"example.com","server_port":443,"uuid":"uuid","transport":{"type":"xhttp","xmux":{"max_connections":2,"max_concurrency":2}}}]}`,
 		"xhttp range":          `{"outbounds":[{"type":"vless","server":"example.com","server_port":443,"uuid":"uuid","transport":{"type":"xhttp","sc_max_each_post_bytes":1.5}}]}`,
-		"hy2 negative up":      `{"outbounds":[{"type":"hysteria2","server":"example.com","server_port":443,"password":"secret","up_mbps":-1}]}`,
-		"hy2 negative down":    `{"outbounds":[{"type":"hysteria2","server":"example.com","server_port":443,"password":"secret","down_mbps":-1}]}`,
+		"hy2 no TLS":           `{"type":"hysteria2","server":"example.com","server_port":443,"password":"secret"}`,
+		"hy2 negative up":      `{"outbounds":[{"type":"hysteria2","server":"example.com","server_port":443,"password":"secret","tls":{"enabled":true},"up_mbps":-1}]}`,
+		"hy2 negative down":    `{"outbounds":[{"type":"hysteria2","server":"example.com","server_port":443,"password":"secret","tls":{"enabled":true},"down_mbps":-1}]}`,
 		"hy2 clash up":         "proxies:\n  - {type: hysteria2, server: example.com, port: 443, password: secret, up: -1}",
 		"hy2 clash down":       "proxies:\n  - {type: hysteria2, server: example.com, port: 443, password: secret, down: -1}",
 		"hy1 invalid up":       "hysteria://secret@example.com:443?upmbps=secret",
@@ -294,8 +301,8 @@ func TestSubscriptionRefresh(t *testing.T) {
 		"clash invalid rate":   "proxies:\n  - {type: hysteria2, server: example.com, port: 443, password: secret, up: 'secret Mbps'}",
 		"shadowtls version":    "shadowtls://secret@example.com:443?version=secret",
 		"URI invalid port":     "trojan://secret@example.com:secret",
-		"hy2 up overflow":      fmt.Sprintf(`{"outbounds":[{"type":"hysteria2","server":"example.com","server_port":443,"password":"secret","up_mbps":%d}]}`, math.MaxInt/125000+1),
-		"hy2 down overflow":    fmt.Sprintf(`{"outbounds":[{"type":"hysteria2","server":"example.com","server_port":443,"password":"secret","down_mbps":%d}]}`, math.MaxInt/125000+1),
+		"hy2 up overflow":      fmt.Sprintf(`{"outbounds":[{"type":"hysteria2","server":"example.com","server_port":443,"password":"secret","tls":{"enabled":true},"up_mbps":%d}]}`, math.MaxInt/125000+1),
+		"hy2 down overflow":    fmt.Sprintf(`{"outbounds":[{"type":"hysteria2","server":"example.com","server_port":443,"password":"secret","tls":{"enabled":true},"down_mbps":%d}]}`, math.MaxInt/125000+1),
 		"awg negative junk":    `{"endpoints":[{"type":"wireguard","private_key":"secret","address":["10.0.0.2/32"],"peers":[{"address":"example.com","port":51820,"public_key":"peer"}],"jc":-1}]}`,
 		"awg junk overflow":    `{"endpoints":[{"type":"wireguard","private_key":"secret","address":["10.0.0.2/32"],"peers":[{"address":"example.com","port":51820,"public_key":"peer"}],"jc":1,"jmin":4294967295,"jmax":4294967295}]}`,
 		"awg junk allocation":  `{"endpoints":[{"type":"wireguard","private_key":"secret","address":["10.0.0.2/32"],"peers":[{"address":"example.com","port":51820,"public_key":"peer"}],"jc":65535,"jmin":65507,"jmax":65507}]}`,
@@ -328,8 +335,8 @@ func TestSubscriptionRefresh(t *testing.T) {
 		encoded := bytes.NewBuffer(binary.BigEndian.AppendUint32(nil, uint32(len(profile))))
 		compressor := zlib.NewWriter(encoded)
 		_, err := compressor.Write([]byte(profile))
-		requireNoError(t, err)
-		requireNoError(t, compressor.Close())
+		must(t, err)
+		must(t, compressor.Close())
 		invalidImports[name] = "vpn://" + base64.RawURLEncoding.EncodeToString(encoded.Bytes())
 	}
 	for name, content := range invalidImports {
@@ -353,6 +360,27 @@ func TestSubscriptionRefresh(t *testing.T) {
 	if len(renamed) != 3 || renamed[0].ID != old[0].ID || renamed[1].ID != old[1].ID ||
 		renamed[2].ID == "" || renamed[2].ID == old[0].ID || renamed[2].ID == old[1].ID {
 		t.Fatal("renaming and duplicating nodes did not preserve exact matches")
+	}
+	nodeID := func(fields string) string {
+		t.Helper()
+		return refresh(t, `{"server":"example.com","server_port":443,`+fields+`}`).Subscriptions[0].Nodes[0].ID
+	}
+	const vless = `"type":"vless","uuid":"uuid"`
+	const shadow = `"type":"shadowtls","password":"p","tls":{"enabled":true}`
+	for _, pair := range [][2]string{
+		{vless, vless + `,"packet_encoding":"xudp"`},
+		{shadow, shadow + `,"version":1`},
+		{`"type":"vmess","uuid":"uuid"`, `"type":"vmess","uuid":"uuid","security":"auto"`},
+		{`"type":"socks"`, `"type":"socks","version":"5"`},
+		{`"type":"hysteria","tls":{"enabled":true},"auth_str":"pass"`, `"type":"hysteria","tls":{"enabled":true},"auth":"cGFzcw=="`},
+		{`"type":"http","tls":{"enabled":true}`, `"type":"http","tls":{"enabled":true,"server_name":"example.com"}`},
+	} {
+		if nodeID(pair[0]) != nodeID(pair[1]) {
+			t.Errorf("equivalent options changed ID: %s", pair[0])
+		}
+	}
+	if nodeID(vless) == nodeID(vless+`,"packet_encoding":""`) {
+		t.Fatal("disabled packet encoding matched default XUDP")
 	}
 	shadowsocks := "ss://" + base64.StdEncoding.EncodeToString([]byte("aes-256-gcm:pa%2Fss@word@example.com:8388")) + "#ss"
 	partial := refresh(t, base64.StdEncoding.EncodeToString([]byte(first+"\n"+shadowsocks+"\nv2rayn://hysteria2/opaque\nvless://uuid@example.com:443?type=quic")))
@@ -494,7 +522,7 @@ func TestSubscriptionRefresh(t *testing.T) {
 				foreignChanged := len(node.Native) == 0 && (node.Auth != expected.Auth || !reflect.DeepEqual(node.ShadowTLS, expected.ShadowTLS))
 				var wg bytes.Buffer
 				if len(node.WireGuard) > 0 {
-					requireNoError(t, json.Compact(&wg, node.WireGuard))
+					must(t, json.Compact(&wg, node.WireGuard))
 				}
 				if node.Name != expected.Name || node.Protocol != expected.Protocol || node.Server != expected.Server || node.Port != expected.Port || foreignChanged || !bytes.Equal(wg.Bytes(), expected.WireGuard) {
 					t.Fatalf("node %d: got %+v, want %+v", i, node, expected)
@@ -557,12 +585,12 @@ func TestSubscriptionRefresh(t *testing.T) {
 		"xray null":               `{"outbounds":[{"protocol":"trojan","settings":{"servers":[{"address":"example.com","port":443,"password":"secret"}]}},null]}`,
 		"xray no protocol":        `{"outbounds":[{"protocol":"trojan","settings":{"servers":[{"address":"example.com","port":443,"password":"secret"}]}},{}]}`,
 		"sing-box unknown":        `{"outbounds":[{"type":"trojan","server":"example.com","server_port":443,"password":"secret"},{"type":"future-proxy","tag":"unknown"}]}`,
-		"sing-box hy2 zero":       `{"outbounds":[{"type":"hysteria2","server":"example.com","server_port":443,"password":"secret","up_mbps":0,"down_mbps":0},{"type":"future-proxy"}]}`,
+		"sing-box hy2 zero":       `{"outbounds":[{"type":"hysteria2","server":"example.com","server_port":443,"password":"secret","tls":{"enabled":true},"up_mbps":0,"down_mbps":0},{"type":"future-proxy"}]}`,
 		"clash hy2 bandwidth":     "proxies:\n  - {type: hysteria2, server: example.com, port: 443, password: secret, up: '50 Mbps', down: 200}\n  - {type: future-proxy}",
 		"clash JSON":              `{"proxies":[{"type":"trojan","server":"example.com","port":443,"password":"secret"},{"type":"future-proxy"}]}`,
 		"clash flow YAML":         "{proxies: [{type: trojan, server: example.com, port: 443, password: secret}, {type: future-proxy}]}",
 		"base64 JSON":             base64.StdEncoding.EncodeToString([]byte(`{"outbounds":[{"type":"trojan","server":"example.com","server_port":443,"password":"secret"},{"type":"future-proxy"}]}`)),
-		"sing-box hy2 maximum":    fmt.Sprintf(`{"outbounds":[{"type":"hysteria2","server":"example.com","server_port":443,"password":"secret","up_mbps":%d,"down_mbps":%d},{"type":"future-proxy"}]}`, math.MaxInt/125000, math.MaxInt/125000),
+		"sing-box hy2 maximum":    fmt.Sprintf(`{"outbounds":[{"type":"hysteria2","server":"example.com","server_port":443,"password":"secret","tls":{"enabled":true},"up_mbps":%d,"down_mbps":%d},{"type":"future-proxy"}]}`, math.MaxInt/125000, math.MaxInt/125000),
 		"xray unknown":            `{"outbounds":[{"protocol":"trojan","settings":{"servers":[{"address":"example.com","port":443,"password":"secret"}]}},{"protocol":"future-proxy","tag":"unknown"}]}`,
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -600,8 +628,8 @@ func TestSubscriptionRefresh(t *testing.T) {
 	}
 	synctest.Test(t, func(t *testing.T) {
 		started, release := make(chan context.Context, 1), make(chan struct{})
-		previousTransport := http.DefaultTransport
-		defer func() { http.DefaultTransport = previousTransport }()
+		prev := http.DefaultTransport
+		defer func() { http.DefaultTransport = prev }()
 		http.DefaultTransport = refreshTransport(func(req *http.Request) (*http.Response, error) {
 			started <- req.Context()
 			select {
@@ -638,7 +666,7 @@ func TestSubscriptionRefresh(t *testing.T) {
 			t.Fatal("canceled owner stopped the shared HTTP request")
 		}
 		close(release)
-		requireNoError(t, <-followerDone)
+		must(t, <-followerDone)
 	})
 	snapshot, err := client.Snapshot(t.Context())
 	if err != nil || len(snapshot.Nodes) != 1 || snapshot.Nodes[0].Name != "first" || snapshot.Subscriptions[0].Refreshing ||
@@ -647,14 +675,14 @@ func TestSubscriptionRefresh(t *testing.T) {
 	}
 	body.Store(first)
 	_, err = client.AddSubscription(t.Context(), source.URL)
-	requireNoError(t, err)
+	must(t, err)
 	body.Store(second)
-	requireNoError(t, client.RefreshSubscriptions(t.Context(), added.SubscriptionID))
+	must(t, client.RefreshSubscriptions(t.Context(), added.SubscriptionID))
 	snapshot, err = client.Snapshot(t.Context())
 	if err != nil || len(snapshot.Nodes) != 2 || snapshot.Nodes[0].Name != "first" || snapshot.Nodes[1].Name != "second" {
 		t.Fatalf("selected refresh changed the wrong subscriptions: %+v, %v", snapshot.Nodes, err)
 	}
-	requireNoError(t, client.RefreshSubscriptions(t.Context(), ""))
+	must(t, client.RefreshSubscriptions(t.Context(), ""))
 	snapshot, err = client.Snapshot(t.Context())
 	if err != nil || len(snapshot.Nodes) != 2 || snapshot.Nodes[0].Name != "second" || snapshot.Nodes[1].Name != "second" {
 		t.Fatalf("refresh all missed a subscription: %+v, %v", snapshot.Nodes, err)
@@ -663,9 +691,9 @@ func TestSubscriptionRefresh(t *testing.T) {
 		rawURL := source.URL + "/feed#"
 		rawURL += strings.Repeat("<", (4<<20)-len(rawURL))
 		imported, err := client.AddSubscription(t.Context(), rawURL)
-		requireNoError(t, err)
+		must(t, err)
 		state, err := disk.Load()
-		requireNoError(t, err)
+		must(t, err)
 		first := state.Subscriptions[0]
 		if first.ID != imported.SubscriptionID || first.URL != rawURL || len(first.Nodes) != 1 || first.Nodes[0].Name != "second" {
 			t.Fatalf("large escaped URL import: matching ID=%v, matching URL=%v, nodes=%d, name=%q", first.ID == imported.SubscriptionID, first.URL == rawURL, len(first.Nodes), first.Name)
@@ -676,11 +704,9 @@ func TestSubscriptionRefresh(t *testing.T) {
 func TestSwitch(t *testing.T) {
 	dir := t.TempDir()
 	disk := store.Disk{Dir: dir}
-	if err := disk.SaveState(store.State{Subscriptions: []store.Subscription{{ID: "sub", Nodes: []domain.Node{
+	must(t, disk.SaveState(store.State{Subscriptions: []store.Subscription{{ID: "sub", Nodes: []domain.Node{
 		{ID: "a", Name: "A", Server: "a.example"}, {ID: "b", Name: "B", Server: "b.example"},
-	}}}}); err != nil {
-		t.Fatal(err)
-	}
+	}}}}))
 	socket := filepath.Join(dir, "daemon.sock")
 	client := ipc.New(socket)
 	client.QuickTimeout = 5 * time.Second
@@ -691,7 +717,7 @@ func TestSwitch(t *testing.T) {
 		app, err := core.New(t.Context(), disk, connection.New(t.Context(), dir, func(context.Context, string) engine.Engine {
 			return &switchEngine{failB: failB, failTun: failTun}
 		}), subscription.New(t.Context()))
-		requireNoError(t, err)
+		must(t, err)
 		if err := app.Restore(); err != nil {
 			if !errors.Is(err, ipc.ErrElevate) {
 				t.Fatal(err)
@@ -704,7 +730,7 @@ func TestSwitch(t *testing.T) {
 		default:
 		}
 		listener, err := net.Listen("unix", socket)
-		requireNoError(t, err)
+		must(t, err)
 		server := New(t.Context(), app)
 		done := make(chan error, 1)
 		go func() { done <- server.Serve(listener); close(done) }()
@@ -721,9 +747,9 @@ func TestSwitch(t *testing.T) {
 	}
 	check := func(ref domain.NodeRef, mode, pending bool) {
 		state, err := disk.Load()
-		requireNoError(t, err)
+		must(t, err)
 		snapshot, err := client.Snapshot(t.Context())
-		requireNoError(t, err)
+		must(t, err)
 		if state.Active != ref || state.Last != ref || state.Tun != mode || (state.Pending != nil) != pending ||
 			snapshot.Selected != ref || !pending && (!snapshot.Status.Connected || snapshot.Status.NodeRef != ref || snapshot.Status.Tun != mode) {
 			t.Fatalf("state=%+v snapshot=%+v", state, snapshot)
@@ -731,7 +757,7 @@ func TestSwitch(t *testing.T) {
 	}
 	failure := errors.New("elevation required")
 	_, stop := start(failure, failure)
-	requireNoError(t, client.Connect(t.Context(), a, nil))
+	must(t, client.Connect(t.Context(), a, nil))
 	if err := client.Connect(t.Context(), b, &tun); err == nil || errors.Is(err, ipc.ErrElevate) {
 		t.Fatalf("ordinary switch failure was treated as elevation: %v", err)
 	}
@@ -747,7 +773,7 @@ func TestSwitch(t *testing.T) {
 		return
 	}
 	app, stop := start(permission, permission)
-	requireNoError(t, client.Connect(t.Context(), a, nil))
+	must(t, client.Connect(t.Context(), a, nil))
 	check(a, false, false)
 	if err := client.Connect(t.Context(), b, &tun); !errors.Is(err, ipc.ErrElevate) {
 		t.Fatalf("elevation request: %v", err)
