@@ -30,9 +30,7 @@ var subAddCmd = &cobra.Command{
 }
 
 func (a *app) add(cmd *cobra.Command, args []string) error {
-	if snapshot, err := a.client.Snapshot(cmd.Context()); err == nil {
-		a.style(snapshot.Settings)
-	}
+	_, _ = a.snapshot(cmd.Context())
 	stop := a.spin("Fetching subscription")
 	sub, err := a.client.AddSubscription(cmd.Context(), args[0])
 	stop()
@@ -59,12 +57,11 @@ var subRemoveCmd = &cobra.Command{
 }
 
 func (a *app) remove(cmd *cobra.Command, args []string) error {
-	snapshot, err := a.client.Snapshot(cmd.Context())
+	snapshot, err := a.snapshot(cmd.Context())
 	if err != nil {
 		return err
 	}
-	a.style(snapshot.Settings)
-	sub, subErr := match(a.terminal, args[0], "subscription", snapshot.Subscriptions, func(s ipc.Subscription) (string, string) { return s.SubscriptionID, s.Name }, false)
+	sub, subErr := match(a.terminal, args[0], "subscription", snapshot.Subscriptions, subName, false)
 	if subErr == nil {
 		name := a.clean(sub.Name)
 		stop := a.spin("Removing " + name)
@@ -85,7 +82,7 @@ func (a *app) remove(cmd *cobra.Command, args []string) error {
 		manual[sub.SubscriptionID] = !sub.Refreshable
 	}
 	manualNodes := slices.DeleteFunc(snapshot.Nodes, func(node ipc.Node) bool { return !manual[node.SubscriptionID] })
-	node, nodeErr := match(a.terminal, args[0], "node", manualNodes, func(n ipc.Node) (string, string) { return n.NodeID, n.Name }, false)
+	node, nodeErr := match(a.terminal, args[0], "node", manualNodes, nodeName, false)
 	if nodeErr == nil {
 		stop := a.spin("Removing " + a.clean(node.Name))
 		removeErr := a.client.RemoveNode(cmd.Context(), node.Ref())
@@ -109,18 +106,17 @@ var subRefreshCmd = &cobra.Command{
 }
 
 func (a *app) refresh(cmd *cobra.Command, args []string) error {
-	snapshot, err := a.client.Snapshot(cmd.Context())
+	snapshot, err := a.snapshot(cmd.Context())
 	if err != nil {
 		return err
 	}
-	a.style(snapshot.Settings)
 	if len(args) == 0 && len(snapshot.Subscriptions) == 0 {
 		out(style.Gray.Render("No subscriptions yet. Add one: " + cmd.Parent().CommandPath() + " add <url>"))
 		return nil
 	}
 	subID, name := "", "subscriptions"
 	if len(args) > 0 {
-		sub, err := match(a.terminal, args[0], "subscription", snapshot.Subscriptions, func(sub ipc.Subscription) (string, string) { return sub.SubscriptionID, sub.Name }, false)
+		sub, err := match(a.terminal, args[0], "subscription", snapshot.Subscriptions, subName, false)
 		if err != nil {
 			return err
 		}
@@ -167,12 +163,11 @@ var subListCmd = &cobra.Command{
 	Args:  cobra.NoArgs,
 }
 
-func (a *app) list(cmd *cobra.Command, args []string) error {
-	snapshot, err := a.client.Snapshot(cmd.Context())
+func (a *app) list(cmd *cobra.Command, _ []string) error {
+	snapshot, err := a.snapshot(cmd.Context())
 	if err != nil {
 		return err
 	}
-	a.style(snapshot.Settings)
 	subs := snapshot.Subscriptions
 	if jsonOut, _ := cmd.Flags().GetBool("json"); jsonOut {
 		type nodeOut struct {

@@ -20,7 +20,7 @@ var stopCmd = &cobra.Command{
 	Args:    cobra.NoArgs,
 }
 
-func (a *app) stop(cmd *cobra.Command, args []string) error {
+func (a *app) stop(cmd *cobra.Command, _ []string) error {
 	dir, err := ipc.Dir()
 	if err != nil {
 		return err

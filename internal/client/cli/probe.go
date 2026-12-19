@@ -26,11 +26,10 @@ func (a *app) probe(cmd *cobra.Command, args []string) error {
 	if asRegex && len(args) == 0 {
 		return errors.New("missing regex pattern")
 	}
-	snapshot, err := a.client.Snapshot(cmd.Context())
+	snapshot, err := a.snapshot(cmd.Context())
 	if err != nil {
 		return err
 	}
-	a.style(snapshot.Settings)
 	if len(snapshot.Nodes) == 0 {
 		out(style.Gray.Render("No nodes to probe. Add a subscription first: " + cmd.Root().CommandPath() + " subscription add <url>"))
 		return nil
@@ -41,14 +40,14 @@ func (a *app) probe(cmd *cobra.Command, args []string) error {
 		spinnerText = "Probing nodes"
 	} else {
 		key := args[0]
-		sub, subErr := match(a.terminal, key, "subscription", snapshot.Subscriptions, func(s ipc.Subscription) (string, string) { return s.SubscriptionID, s.Name }, asRegex)
+		sub, subErr := match(a.terminal, key, "subscription", snapshot.Subscriptions, subName, asRegex)
 		if subErr == nil {
 			subID = sub.SubscriptionID
 			spinnerText = "Probing " + a.clean(sub.Name)
 		} else if !errors.Is(subErr, errNotFound) {
 			return subErr
 		} else {
-			node, nodeErr := match(a.terminal, key, "node", snapshot.Nodes, func(n ipc.Node) (string, string) { return n.NodeID, n.Name }, asRegex)
+			node, nodeErr := match(a.terminal, key, "node", snapshot.Nodes, nodeName, asRegex)
 			if nodeErr == nil {
 				subID = node.SubscriptionID
 				nodeID = node.NodeID

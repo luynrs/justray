@@ -18,12 +18,11 @@ func init() {
 	statusCmd.Flags().Bool("json", false, "Output status as JSON")
 }
 
-func (a *app) status(cmd *cobra.Command, args []string) error {
-	snapshot, err := a.client.Snapshot(cmd.Context())
+func (a *app) status(cmd *cobra.Command, _ []string) error {
+	snapshot, err := a.snapshot(cmd.Context())
 	if err != nil {
 		return err
 	}
-	a.style(snapshot.Settings)
 	st := snapshot.Status
 
 	if jsonOut, _ := cmd.Flags().GetBool("json"); jsonOut {

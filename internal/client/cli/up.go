@@ -32,11 +32,10 @@ func (a *app) up(cmd *cobra.Command, args []string) error {
 	}
 	ctx := cmd.Context()
 
-	snapshot, err := a.client.Snapshot(ctx)
+	snapshot, err := a.snapshot(ctx)
 	if err != nil {
 		return err
 	}
-	a.style(snapshot.Settings)
 	nodes := snapshot.Nodes
 	var key string
 	if len(args) > 0 {
@@ -62,7 +61,7 @@ func (a *app) up(cmd *cobra.Command, args []string) error {
 			nodes = slices.DeleteFunc(nodes, func(node ipc.Node) bool { return node.SubscriptionID != snapshot.Selected.SubscriptionID })
 		}
 	}
-	node, err := match(a.terminal, key, "node", nodes, func(node ipc.Node) (string, string) { return node.NodeID, node.Name }, asRegex)
+	node, err := match(a.terminal, key, "node", nodes, nodeName, asRegex)
 	if err != nil {
 		return err
 	}

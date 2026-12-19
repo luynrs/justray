@@ -28,89 +28,89 @@ type Keys struct {
 	pending bool
 }
 
-func (keys *Keys) Reset() { *keys = Keys{} }
+func (k *Keys) Reset() { *k = Keys{} }
 
-func (keys *Keys) Read(input string) (Motion, bool) {
-	motion := Motion{Count: max(keys.count, 1), Direction: 1}
-	if keys.pending {
-		keys.Reset()
+func (k *Keys) Read(input string) (Motion, bool) {
+	m := Motion{Count: max(k.count, 1), Direction: 1}
+	if k.pending {
+		k.Reset()
 		if input == "g" {
-			motion.Action = Line
-			return motion, true
+			m.Action = Line
+			return m, true
 		}
-		motion.Count = 1
+		m.Count = 1
 	}
 	if len(input) == 1 && input[0] >= '0' && input[0] <= '9' {
 		digit := int(input[0] - '0')
-		if keys.count > (math.MaxInt-digit)/10 {
-			keys.count = math.MaxInt
+		if k.count > (math.MaxInt-digit)/10 {
+			k.count = math.MaxInt
 		} else {
-			keys.count = keys.count*10 + digit
+			k.count = k.count*10 + digit
 		}
 		return Motion{}, true
 	}
 	switch input {
 	case "g":
-		keys.pending = true
+		k.pending = true
 		return Motion{}, true
 	case "up", "k":
-		motion.Action, motion.Direction = Move, -1
+		m.Action, m.Direction = Move, -1
 	case "down", "j":
-		motion.Action = Move
+		m.Action = Move
 	case "shift+up":
-		motion.Action, motion.Direction = Reorder, -1
+		m.Action, m.Direction = Reorder, -1
 	case "shift+down":
-		motion.Action = Reorder
+		m.Action = Reorder
 	case "pgup", "ctrl+b":
-		motion.Action, motion.Direction = Page, -1
+		m.Action, m.Direction = Page, -1
 	case "pgdown", "ctrl+f":
-		motion.Action = Page
+		m.Action = Page
 	case "ctrl+u":
-		motion.Action, motion.Direction, motion.Count = HalfPage, -1, keys.count
+		m.Action, m.Direction, m.Count = HalfPage, -1, k.count
 	case "ctrl+d":
-		motion.Action, motion.Count = HalfPage, keys.count
+		m.Action, m.Count = HalfPage, k.count
 	case "ctrl+y":
-		motion.Action, motion.Direction = Scroll, -1
+		m.Action, m.Direction = Scroll, -1
 	case "ctrl+e":
-		motion.Action = Scroll
+		m.Action = Scroll
 	case "home":
-		motion.Action, motion.Count = Line, 1
+		m.Action, m.Count = Line, 1
 	case "end":
-		motion.Action = Last
+		m.Action = Last
 	case "G", "shift+g":
-		motion.Action = Last
-		if keys.count > 0 {
-			motion.Action = Line
+		m.Action = Last
+		if k.count > 0 {
+			m.Action = Line
 		}
 	}
-	keys.Reset()
-	return motion, motion.Action != 0
+	k.Reset()
+	return m, m.Action != 0
 }
 
-func (motion Motion) Distance(height, limit int) int {
+func (m Motion) Distance(height, limit int) int {
 	step := 1
-	if motion.Action == Page {
+	if m.Action == Page {
 		step = max(height-1, 1)
-	} else if motion.Action == HalfPage && motion.Count == 0 {
+	} else if m.Action == HalfPage && m.Count == 0 {
 		step = max(height/2, 1)
 	}
-	if max(motion.Count, 1) > limit/step {
-		return motion.Direction * limit
+	if max(m.Count, 1) > limit/step {
+		return m.Direction * limit
 	}
-	return motion.Direction * max(motion.Count, 1) * step
+	return m.Direction * max(m.Count, 1) * step
 }
 
-func (motion Motion) Selection(cursor, count, height, lines int, position func(int) int) (int, int) {
+func (m Motion) Selection(cursor, count, height, lines int, position func(int) int) (int, int) {
 	var scroll int
-	switch motion.Action {
+	switch m.Action {
 	case Move:
-		cursor += motion.Distance(height, count)
+		cursor += m.Distance(height, count)
 	case Line:
-		cursor = motion.Count - 1
+		cursor = m.Count - 1
 	case Last:
 		cursor = count - 1
 	case Page, HalfPage:
-		scroll = motion.Distance(height, lines)
+		scroll = m.Distance(height, lines)
 		target := position(cursor) + scroll
 		cursor = sort.Search(count, func(i int) bool { return position(i) >= target })
 		if scroll < 0 && (cursor == count || position(cursor) != target) {

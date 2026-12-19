@@ -89,14 +89,15 @@ func Execute() int {
 	defer cancel()
 
 	rootCmd.Use = filepath.Base(os.Args[0]) + " <command>"
-	rootCmd.PersistentPreRunE = func(cmd *cobra.Command, args []string) error {
+	rootCmd.PersistentPreRunE = func(cmd *cobra.Command, _ []string) error {
 		tun, _ := cmd.Flags().GetBool("tun")
 		proxy, _ := cmd.Flags().GetBool("proxy")
 		if tun && proxy {
 			return errors.New("cannot use both --tun and --proxy")
 		}
 		for c := cmd; c != nil; c = c.Parent() {
-			if c.Name() == cobra.ShellCompRequestCmd || c.Name() == "completion" || c.Name() == "help" || c.Name() == "stop" || c.Name() == "version" || c.Name() == "logs" {
+			switch c.Name() {
+			case cobra.ShellCompRequestCmd, "completion", "help", "stop", "version", "logs":
 				return nil
 			}
 		}
@@ -107,7 +108,7 @@ func Execute() int {
 		launch := cmd != statusCmd && cmd != subListCmd && cmd != downCmd
 		return a.connect(cmd.Context(), launch, cmd.ErrOrStderr())
 	}
-	rootCmd.RunE = func(cmd *cobra.Command, args []string) error {
+	rootCmd.RunE = func(*cobra.Command, []string) error {
 		return tui.Run(a.client, func(ctx context.Context) error {
 			return a.connect(ctx, true, nil)
 		})
@@ -298,6 +299,9 @@ func (a *app) waitForDaemon(ctx context.Context, warnings io.Writer, checkStatus
 }
 
 var errNotFound = errors.New("not found")
+
+func nodeName(n ipc.Node) (string, string)        { return n.NodeID, n.Name }
+func subName(s ipc.Subscription) (string, string) { return s.SubscriptionID, s.Name }
 
 func match[T any](terminal style.Terminal, key, noun string, items []T, idName func(T) (id, name string), asRegex bool) (T, error) {
 	var zero T
