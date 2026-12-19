@@ -179,7 +179,7 @@ func delay(ctx context.Context, dialer adapter.Outbound, probeURL string) (int, 
 	}
 	_ = resp.Body.Close()
 	if resp.StatusCode >= http.StatusBadRequest {
-		return 0, fmt.Errorf("HTTP %d", resp.StatusCode)
+		return 0, fmt.Errorf("http status %d", resp.StatusCode)
 	}
 	return int(time.Since(started).Milliseconds()), nil
 }

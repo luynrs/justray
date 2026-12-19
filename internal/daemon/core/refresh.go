@@ -72,7 +72,7 @@ dispatch:
 
 	for i, err := range errs {
 		if err != nil {
-			failures = append(failures, fmt.Errorf("%s: %w", selected[i], err))
+			failures = append(failures, fmt.Errorf("subscription %s: %w", selected[i], err))
 		}
 	}
 	refreshErr := errors.Join(failures...)

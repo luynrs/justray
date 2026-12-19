@@ -78,7 +78,7 @@ func (s *Service) Refresh(ctx context.Context, sub store.Subscription) (store.Su
 
 	switch {
 	case resp.StatusCode != http.StatusOK:
-		return sub, fmt.Errorf("HTTP %d", resp.StatusCode)
+		return sub, fmt.Errorf("http status %d", resp.StatusCode)
 	case resp.Header.Get("X-Hwid-Max-Devices-Reached") == "true":
 		return sub, errors.New("device limit reached")
 	case resp.Header.Get("X-Hwid-Not-Supported") == "true":

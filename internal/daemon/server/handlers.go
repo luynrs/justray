@@ -27,7 +27,7 @@ func (s *Server) handle(conn net.Conn) {
 	var req ipc.Request
 	if err := json.NewDecoder(io.LimitReader(conn, 32<<20)).Decode(&req); err != nil { // max req size
 		if !errors.Is(err, io.EOF) {
-			_ = reply(conn, nil, fmt.Errorf("bad request: %w", err))
+			_ = reply(conn, nil, fmt.Errorf("invalid request: %w", err))
 		}
 		return
 	}

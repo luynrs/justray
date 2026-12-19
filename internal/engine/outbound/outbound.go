@@ -55,7 +55,7 @@ func build(n *domain.Node, tag string, importing bool) (Config, error) {
 				option.WireGuardEndpointOptions
 			}
 			if err := SJSON.UnmarshalDisallowUnknownFields(n.Native[0], &endpoint); err != nil {
-				return Config{}, err
+				return Config{}, fmt.Errorf("wireguard: %w", err)
 			}
 			if !strings.EqualFold(endpoint.Type, C.TypeWireGuard) {
 				return Config{}, errors.New("wireguard: invalid native endpoint")
@@ -274,15 +274,15 @@ func EndpointRegistry() *boxendpoint.Registry {
 
 var optionsContext = service.ContextWith[option.OutboundOptionsRegistry](context.Background(), Registry())
 
-func native(node *domain.Node, tag string, importing bool) (Config, error) {
-	if len(node.Native) > 2 {
+func native(n *domain.Node, tag string, importing bool) (Config, error) {
+	if len(n.Native) > 2 {
 		return Config{}, errors.New("unsupported native outbound chain")
 	}
-	outbounds := make([]option.Outbound, len(node.Native))
-	for i, raw := range node.Native {
+	outbounds := make([]option.Outbound, len(n.Native))
+	for i, raw := range n.Native {
 		out := &outbounds[i]
 		if err := SJSON.UnmarshalContext(optionsContext, raw, out); err != nil {
-			return Config{}, err
+			return Config{}, fmt.Errorf("native: %w", err)
 		}
 		if err := validateResolver(out.Options); err != nil {
 			return Config{}, err
@@ -307,13 +307,13 @@ func native(node *domain.Node, tag string, importing bool) (Config, error) {
 		case *option.TrojanOutboundOptions:
 			auth.Password, transport = settings.Password, settings.Transport
 		case *option.HysteriaOutboundOptions:
-			node.UpMbps, node.DownMbps = settings.UpMbps, settings.DownMbps
+			n.UpMbps, n.DownMbps = settings.UpMbps, settings.DownMbps
 			if settings.AuthString != "" {
 				settings.Auth, settings.AuthString = []byte(settings.AuthString), ""
 			}
 			auth.Password = string(settings.Auth)
 		case *option.Hysteria2OutboundOptions:
-			node.UpMbps, node.DownMbps = settings.UpMbps, settings.DownMbps
+			n.UpMbps, n.DownMbps = settings.UpMbps, settings.DownMbps
 			auth.Password = settings.Password
 		case *option.AnyTLSOutboundOptions:
 			auth.Password = settings.Password
@@ -327,14 +327,14 @@ func native(node *domain.Node, tag string, importing bool) (Config, error) {
 			return Config{}, err
 		}
 		if transport != nil {
-			node.Transport.Network = transport.Type
+			n.Transport.Network = transport.Type
 			if err := validateTransport(transport, importing); err != nil {
 				return Config{}, err
 			}
 		}
 		if server, ok := options.(option.ServerOptionsWrapper); ok {
 			address := server.TakeServerOptions()
-			node.Server, node.Port = address.Server, int(address.ServerPort)
+			n.Server, n.Port = address.Server, int(address.ServerPort)
 		}
 		var tls *option.OutboundTLSOptions
 		if wrapper, ok := options.(option.OutboundTLSOptionsWrapper); ok {
@@ -344,12 +344,12 @@ func native(node *domain.Node, tag string, importing bool) (Config, error) {
 			if tls.Insecure {
 				return Config{}, errInsecureTLS
 			}
-			tls.ServerName = cmp.Or(tls.ServerName, node.Server)
+			tls.ServerName = cmp.Or(tls.ServerName, n.Server)
 		} else if requiresTLS(protocol) {
 			return Config{}, C.ErrTLSRequired
 		}
 	}
-	node.Name = cmp.Or(node.Name, node.Server)
+	n.Name = cmp.Or(n.Name, n.Server)
 	outbounds[0].Tag = tag
 	if len(outbounds) == 1 {
 		if wrapper, ok := outbounds[0].Options.(option.DialerOptionsWrapper); ok && wrapper.TakeDialerOptions().Detour != "" {
@@ -372,8 +372,8 @@ func native(node *domain.Node, tag string, importing bool) (Config, error) {
 	return Config{Outbounds: outbounds}, nil
 }
 
-func Prepare(node domain.Node) (Config, string, error) {
-	config, err := New(node, Tag)
+func Prepare(n domain.Node) (Config, string, error) {
+	config, err := New(n, Tag)
 	if err != nil {
 		return Config{}, "", err
 	}
@@ -381,11 +381,11 @@ func Prepare(node domain.Node) (Config, string, error) {
 	return config, string(data), err
 }
 
-func ConfigKey(node domain.Node) string {
-	if _, key, err := Prepare(node); err == nil {
+func ConfigKey(n domain.Node) string {
+	if _, key, err := Prepare(n); err == nil {
 		return key
 	}
-	node.ID, node.Name = "", ""
-	data, _ := json.Marshal(node)
+	n.ID, n.Name = "", ""
+	data, _ := json.Marshal(n)
 	return string(data)
 }

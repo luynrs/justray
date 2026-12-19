@@ -103,7 +103,7 @@ func (r *parseResult) xray(outbound xrayOutbound, remarks string, count int) {
 	if len(servers)+len(vnext) == 0 ||
 		len(servers) > 0 && (protocol == "vless" || protocol == "vmess") ||
 		len(vnext) > 0 && (protocol == "ss" || protocol == "shadowsocks") {
-		r.add(domain.Node{}, errors.New("incompatible outbound settings"))
+		r.add(domain.Node{}, errors.New("xray: incompatible outbound settings"))
 		return
 	}
 	for _, server := range servers {
@@ -118,7 +118,7 @@ func (r *parseResult) xray(outbound xrayOutbound, remarks string, count int) {
 	}
 	for _, next := range vnext {
 		if len(next.Users) == 0 {
-			r.add(domain.Node{}, errors.New("incompatible outbound settings"))
+			r.add(domain.Node{}, errors.New("xray: incompatible outbound settings"))
 			continue
 		}
 		for _, user := range next.Users {
@@ -157,7 +157,7 @@ func xray(node domain.Node, stream xrayStreamSettings) (domain.Node, error) {
 		}
 	case "none":
 	default:
-		return domain.Node{}, fmt.Errorf("unsupported xray security: %s", security)
+		return domain.Node{}, fmt.Errorf("xray: unsupported security: %s", security)
 	}
 	return node, nil
 }
@@ -190,6 +190,6 @@ func xrayTransport(s xrayStreamSettings) (domain.Transport, error) {
 	case "xhttp", "splithttp":
 		return domain.Transport{Network: "xhttp", Extra: cmp.Or(string(s.XHTTPSettings), string(s.SplitHTTPSettings))}, nil
 	default:
-		return domain.Transport{}, fmt.Errorf("unsupported xray transport: %s", network)
+		return domain.Transport{}, fmt.Errorf("xray: unsupported transport: %s", network)
 	}
 }

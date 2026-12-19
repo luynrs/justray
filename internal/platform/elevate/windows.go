@@ -24,7 +24,7 @@ func Restart(*os.File) error {
 	file, _ := windows.UTF16PtrFromString(self)
 	args, _ := windows.UTF16PtrFromString(windows.ComposeCommandLine(os.Args[1:]))
 	if err := windows.ShellExecute(0, verb, file, args, nil, windows.SW_HIDE); err != nil {
-		return fmt.Errorf("could not grant permissions: %w", err)
+		return fmt.Errorf("cannot grant permissions: %w", err)
 	}
 	return nil
 }

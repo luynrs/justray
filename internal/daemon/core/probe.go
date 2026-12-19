@@ -172,7 +172,7 @@ func (c *Core) runProbe(call *probeCall, nodes []domain.Node, settings domain.Se
 		case err := <-done:
 			call.cancel()
 			if err != nil && !errors.Is(err, context.Canceled) {
-				log.Error("probe failed: ", err)
+				log.Error("cannot probe: ", err)
 			}
 			c.stMu.Lock()
 			for _, node := range call.pending {

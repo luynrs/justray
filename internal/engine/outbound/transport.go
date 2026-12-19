@@ -69,7 +69,7 @@ func transport(n domain.Node) (*option.V2RayTransportOptions, error) {
 		options.Path, options.Host = cmp.Or(n.Transport.Path, options.Path), cmp.Or(n.Transport.Host, options.Host)
 		return &option.V2RayTransportOptions{Type: C.V2RayTransportTypeHTTPUpgrade, HTTPUpgradeOptions: options}, nil
 	}
-	return nil, fmt.Errorf("unsupported transport: %s", n.Transport.Network)
+	return nil, fmt.Errorf("%s: unsupported transport: %s", n.Protocol, n.Transport.Network)
 }
 
 func validateTransport(options *option.V2RayTransportOptions, importing bool) error {

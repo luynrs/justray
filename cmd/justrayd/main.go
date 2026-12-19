@@ -78,11 +78,11 @@ func main() {
 				log.Info(err)
 				return
 			}
-			log.Fatal("cannot listen: ", err)
+			log.Fatal("cannot listen on ", socket, ": ", err)
 		}
 		for _, path := range []string{ipc.DaemonLog(dir), ipc.EngineLog(dir)} {
 			if err := ipc.ClearLog(path); err != nil {
-				log.Warn("cannot clear log: ", err)
+				log.Warn("cannot clear log: ", path, ": ", err)
 			}
 		}
 
@@ -138,7 +138,7 @@ func main() {
 					time.Sleep(ipc.Poll)
 				}
 				if err := ready.Err(); err != nil {
-					log.Error("elevated daemon did not start: ", err)
+					log.Fatal("cannot start elevated daemon: ", err)
 				}
 				finish()
 				lock.Close(reservation)
@@ -166,7 +166,7 @@ func main() {
 		case <-srv.ShutdownRequested():
 			log.Info("shutting down on request")
 		case serveErr = <-served:
-			log.Error("listener failed: ", serveErr)
+			log.Error("cannot serve: ", serveErr)
 		}
 		signal.Stop(sig)
 		shutdown(restart)

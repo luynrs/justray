@@ -115,7 +115,7 @@ func shadowTLS(raw, host string) (*domain.ShadowTLS, error) {
 		case "version":
 			version, err := strconv.Atoi(strings.TrimSpace(value))
 			if err != nil || version < 0 || version > 3 {
-				return nil, errors.New("shadowtls: invalid version")
+				return nil, errors.New("invalid shadowtls version")
 			}
 			stls.Version = cmp.Or(version, 3)
 		}

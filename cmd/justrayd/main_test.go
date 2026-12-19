@@ -47,6 +47,7 @@ func TestLifecycle(t *testing.T) {
 	dir := testDir(t)
 	client := ipc.New(ipc.Socket(dir))
 	start := func(stderr io.Writer) (*exec.Cmd, <-chan struct{}) {
+		t.Helper()
 		cmd := exec.Command(os.Args[0], "-test.run=^TestLifecycle$")
 		cmd.Stdout, cmd.Stderr = t.Output(), stderr
 		must(t, cmd.Start())

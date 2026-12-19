@@ -86,7 +86,7 @@ func Restart(reservation *os.File) error {
 			if ctx.Err() != nil {
 				return ctx.Err()
 			}
-			return fmt.Errorf("start helper failed (%w, %s)", err, strings.TrimSpace(string(output)))
+			return fmt.Errorf("cannot start helper: %w: %s", err, strings.TrimSpace(string(output)))
 		}
 		return nil
 	}
@@ -123,7 +123,7 @@ setcap cap_net_admin+ep "$stage/justrayd"
 mv -fT "$stage/justrayd" "$dir/justrayd-$uid"`, "justrayd", elevatedDir, user)
 			command.Stdin = source
 			if err := command.Run(); err != nil {
-				return fmt.Errorf("could not grant permissions: %w", cmp.Or(ctx.Err(), err))
+				return fmt.Errorf("cannot grant permissions: %w", cmp.Or(ctx.Err(), err))
 			}
 		}
 		helper := open(self, path, uid, 0o500)
@@ -145,7 +145,7 @@ mv -fT "$stage/justrayd" "$dir/justrayd-$uid"`, "justrayd", elevatedDir, user)
 		}
 		lock.Close(helper)
 	}
-	return errors.New("could not verify elevated daemon")
+	return errors.New("cannot verify elevated daemon")
 }
 
 func TakeReservation(path string) (*os.File, error) {

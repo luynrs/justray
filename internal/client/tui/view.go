@@ -54,7 +54,7 @@ func (m *Model) content() string {
 			content += style.Clip(m.filter.View(), m.w)
 		} else if err != "" {
 			errStyle := style.Red
-			if strings.HasPrefix(err, "Warning:") {
+			if strings.HasPrefix(err, "Warning: ") {
 				errStyle = style.Yellow
 			}
 			content += style.Clip(errStyle.Bold(true).Italic(true).Render(m.terminal.Sanitize(err, true)), m.w)

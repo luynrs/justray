@@ -55,7 +55,7 @@ func (a *app) probe(cmd *cobra.Command, args []string) error {
 			} else if !errors.Is(nodeErr, errNotFound) {
 				return nodeErr
 			} else {
-				return fmt.Errorf("subscription or node not found: %s", key)
+				return fmt.Errorf("subscription or node %w: %s", errNotFound, key)
 			}
 		}
 	}
@@ -78,7 +78,7 @@ func (a *app) probe(cmd *cobra.Command, args []string) error {
 	if nodeID != "" {
 		n := lookup(domain.NodeRef{SubscriptionID: subID, NodeID: nodeID}, snapshot.Nodes)
 		if n.NodeID == "" {
-			return fmt.Errorf("node not found: %s", nodeID)
+			return fmt.Errorf("node %w: %s", errNotFound, nodeID)
 		}
 		if probeErr == nil {
 			a.done("Probed " + a.clean(n.Name))

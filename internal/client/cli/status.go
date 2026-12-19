@@ -5,6 +5,8 @@ import (
 	"errors"
 
 	"github.com/spf13/cobra"
+
+	"github.com/luynrs/justray/internal/client/tui/style"
 )
 
 var statusCmd = &cobra.Command{
@@ -55,16 +57,19 @@ func (a *app) status(cmd *cobra.Command, _ []string) error {
 		if err := enc.Encode(result); err != nil {
 			return err
 		}
-		if st.Error != "" {
+		if !st.Connected && st.Error != "" {
 			return errors.New(st.Error)
 		}
 		return nil
 	}
 
-	if st.Error != "" {
+	if !st.Connected && st.Error != "" {
 		return errors.New(st.Error)
 	}
 	a.headline(st)
+	if st.Error != "" {
+		out(style.Yellow.Render("Warning: " + a.clean(st.Error)))
+	}
 
 	if st.Connected {
 		a.details(st, snapshot.Nodes)
