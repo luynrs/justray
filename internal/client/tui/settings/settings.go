@@ -401,7 +401,7 @@ func (s *Model) rebuild() {
 		for j := range rules {
 			s.rows = append(s.rows, field{hint: "Delete?", list: group, index: j})
 		}
-		s.rows = append(s.rows, field{name: "Add rule", hint: "Domain, app, path, geoip: or geosite:", list: group, index: -1})
+		s.rows = append(s.rows, field{name: "Add rule", hint: "domain, app, path, ip, src:, geoip: or geosite:", list: group, index: -1})
 	}
 
 	s.layout = slices.Grow(s.layout[:0], len(s.rows))

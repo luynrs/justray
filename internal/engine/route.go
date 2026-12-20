@@ -20,14 +20,14 @@ var (
 )
 
 func match(list []string, action option.RuleAction) []option.Rule {
-	cidrs, domains, keywords, processNames, processPaths, sets := domain.SplitRules(list)
+	cidrs, sources, domains, keywords, processNames, processPaths, sets := domain.SplitRules(list)
 
 	var out []option.Rule
 	for _, m := range []option.RawDefaultRule{
 		{ProcessName: processNames}, {ProcessPath: processPaths},
-		{IPCIDR: cidrs}, {DomainSuffix: domains}, {DomainKeyword: keywords}, {RuleSet: sets},
+		{IPCIDR: cidrs}, {SourceIPCIDR: sources}, {DomainSuffix: domains}, {DomainKeyword: keywords}, {RuleSet: sets},
 	} {
-		if len(m.ProcessName)+len(m.ProcessPath)+len(m.IPCIDR)+len(m.DomainSuffix)+len(m.DomainKeyword)+len(m.RuleSet) == 0 {
+		if len(m.ProcessName)+len(m.ProcessPath)+len(m.SourceIPCIDR)+len(m.IPCIDR)+len(m.DomainSuffix)+len(m.DomainKeyword)+len(m.RuleSet) == 0 {
 			continue
 		}
 		out = append(out, option.Rule{Type: C.RuleTypeDefault, DefaultOptions: option.DefaultRule{
