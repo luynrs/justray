@@ -95,6 +95,17 @@ Run `justray`, press `a` to add a subscription or node, then select a node and h
 
 If you install JustRay via a package manager (except winget) or a script, you can also use the short alias `jray` for `justray`.
 
+#### Source IP routing
+
+Press `o`, open Routing and add `src:192.168.230.2/32` under Proxy to
+send connections from that client to the selected node. Use `direct all`
+for unmatched traffic. Direct and Block also accept `src:` rules.
+Plain IPs and networks still match destinations. IPv6 is supported.
+
+Forwarded traffic must reach the tunnel with the original source address.
+Configure forwarding and a firewall separately on the gateway. The rule
+alone cannot prevent traffic from bypassing a stopped tunnel.
+
 #### Connection
 
 - `justray up [<node> | --regex <node>] [--tun | --proxy]`: start the daemon and connect

@@ -219,6 +219,7 @@ type routingRuleKind uint8
 
 const (
 	ruleCIDR routingRuleKind = iota
+	ruleSourceCIDR
 	ruleDomain
 	ruleKeyword
 	ruleProcess
@@ -233,6 +234,10 @@ func ParseRule(raw string) (string, error) {
 	}
 	kind, rule := classify(rule)
 	switch kind {
+	case ruleSourceCIDR:
+		if _, ok := prefix(strings.TrimPrefix(rule, "src:")); !ok {
+			return "", fmt.Errorf("invalid source IP or CIDR: %s", raw)
+		}
 	case ruleSet:
 		_, name, _ := strings.Cut(rule, ":")
 		if name == "" {
@@ -276,10 +281,12 @@ func ParseRule(raw string) (string, error) {
 	return rule, nil
 }
 
-func SplitRules(list []string) (cidrs, domains, keywords, processNames, processPaths, sets []string) {
+func SplitRules(list []string) (cidrs, sources, domains, keywords, processNames, processPaths, sets []string) {
 	for _, rule := range list {
 		kind, rule := classify(rule)
 		switch kind {
+		case ruleSourceCIDR:
+			sources = append(sources, strings.TrimPrefix(rule, "src:"))
 		case ruleCIDR:
 			cidrs = append(cidrs, rule)
 		case rulePath:
@@ -294,10 +301,16 @@ func SplitRules(list []string) (cidrs, domains, keywords, processNames, processP
 			processNames = append(processNames, rule)
 		}
 	}
-	return cidrs, domains, keywords, processNames, processPaths, sets
+	return cidrs, sources, domains, keywords, processNames, processPaths, sets
 }
 
 func classify(rule string) (routingRuleKind, string) {
+	if kind, addr, found := strings.Cut(rule, ":"); found && strings.EqualFold(kind, "src") {
+		if p, ok := prefix(addr); ok {
+			return ruleSourceCIDR, "src:" + p.String()
+		}
+		return ruleSourceCIDR, "src:"
+	}
 	if kind, _, found := strings.Cut(rule, ":"); found && (strings.EqualFold(kind, "geoip") || strings.EqualFold(kind, "geosite")) {
 		return ruleSet, strings.ToLower(rule)
 	}
