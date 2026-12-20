@@ -306,17 +306,16 @@ func SplitRules(list []string) (cidrs, sources, domains, keywords, processNames,
 }
 
 func classify(rule string) (routingRuleKind, string) {
-	if kind, value, found := strings.Cut(rule, ":"); found {
-		switch strings.ToLower(kind) {
-		case "src":
-			p, ok := prefix(value)
-			if !ok {
-				return ruleInvalid, ""
-			}
-			return ruleSourceCIDR, p.String()
-		case "geoip", "geosite":
-			return ruleSet, strings.ToLower(rule)
+	kind, value, found := strings.Cut(rule, ":")
+	if found && (strings.EqualFold(kind, "geoip") || strings.EqualFold(kind, "geosite")) {
+		return ruleSet, strings.ToLower(rule)
+	}
+	if found && strings.EqualFold(kind, "src") {
+		p, ok := prefix(value)
+		if !ok {
+			return ruleInvalid, ""
 		}
+		return ruleSourceCIDR, p.String()
 	}
 	if prefix, ok := prefix(rule); ok {
 		return ruleCIDR, prefix.String()

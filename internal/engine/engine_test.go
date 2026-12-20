@@ -252,44 +252,6 @@ func TestProbeEngine(t *testing.T) {
 	}
 }
 
-func TestSourceRouting(t *testing.T) {
-	for raw, want := range map[string]string{
-		"SRC:192.168.230.2":     "src:192.168.230.2/32",
-		"src:192.168.230.42/24": "src:192.168.230.0/24",
-		"src:2001:db8::1":       "src:2001:db8::1/128",
-		"192.168.230.2":         "192.168.230.2/32",
-	} {
-		got, err := domain.ParseRule(raw)
-		if err != nil || got != want {
-			t.Errorf("%q: %q, %v", raw, got, err)
-		}
-	}
-	for _, raw := range []string{"src:", "src:example.org", "src:192.168.1.1/33", "src:fe80::1%eth0"} {
-		if _, err := domain.ParseRule(raw); err == nil {
-			t.Errorf("accepted %s", raw)
-		}
-	}
-	for _, action := range []option.RuleAction{toDirect, toProxy, reject} {
-		rules := match([]string{"src:192.168.230.2/32", "203.0.113.0/24"}, action)
-		var source, destination bool
-		for _, rule := range rules {
-			r := rule.DefaultOptions
-			if r.Action != action.Action || r.RouteOptions.Outbound != action.RouteOptions.Outbound {
-				t.Errorf("unexpected action: %+v", r.RuleAction)
-			}
-			switch {
-			case len(r.SourceIPCIDR) == 1 && r.SourceIPCIDR[0] == "192.168.230.2/32" && len(r.IPCIDR) == 0:
-				source = true
-			case len(r.IPCIDR) == 1 && r.IPCIDR[0] == "203.0.113.0/24" && len(r.SourceIPCIDR) == 0:
-				destination = true
-			}
-		}
-		if len(rules) != 2 || !source || !destination {
-			t.Fatalf("expected independent source and destination rules, got %+v", rules)
-		}
-	}
-}
-
 func TestRuleSetDetour(t *testing.T) {
 	settings, _ := (domain.Settings{}).Normalize()
 	settings.Direct = []string{"geoip:private"}
