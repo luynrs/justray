@@ -12,10 +12,12 @@ import (
 	"strconv"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	sbox "github.com/sagernet/sing-box"
 	"github.com/sagernet/sing-box/option"
+	"github.com/sagernet/sing/common"
 
 	"github.com/luynrs/justray/internal/domain"
 	"github.com/luynrs/justray/internal/engine/outbound"
@@ -115,10 +117,24 @@ func TestNodeSwitch(t *testing.T) {
 	instance := box.inst
 	proxy := box.proxy()
 	for _, nodeID := range []string{first.ID, second.ID} {
-		previous := proxy.current.Load()
+		previous := proxy.Selected("tcp").(*nodeRuntime)
+		closed := false
+		release := previous.AttachConnection(common.Closer(func() error { closed = true; return nil }))
 		second.ID = nodeID
 		must(t, box.Apply(t.Context(), Spec{Node: second, Settings: settings}))
-		if nodeID != first.ID && proxy.current.Load() != previous {
+		late := previous.AttachConnection(io.NopCloser(nil))
+		release()
+		if previous.ctx.Err() != nil || closed != (nodeID != first.ID) {
+			t.Fatalf("switch to %s: connection closed = %v, outbound error = %v", nodeID, closed, previous.ctx.Err())
+		}
+		late()
+		if nodeID == first.ID {
+			select {
+			case <-previous.ctx.Done():
+			case <-time.After(2 * time.Second):
+				t.Fatal("last connection did not release its outbound")
+			}
+		} else if proxy.current.Load() != previous {
 			t.Fatal("changing only the node ID replaced the active proxy")
 		}
 		request()
@@ -146,7 +162,6 @@ func TestNodeSwitch(t *testing.T) {
 		t.Fatalf("canceled switch: %v", err)
 	}
 
-	ready := make(chan struct{})
 	holdClosed := make(chan struct{})
 	holdProxy := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		conn, stream, err := w.(http.Hijacker).Hijack()
@@ -156,10 +171,7 @@ func TestNodeSwitch(t *testing.T) {
 		defer func() { _ = conn.Close(); close(holdClosed) }()
 		_, _ = stream.WriteString("HTTP/1.1 200 Connection Established\r\n\r\n")
 		_ = stream.Flush()
-		if _, err := stream.ReadByte(); err == nil {
-			close(ready)
-			_, _ = io.Copy(io.Discard, stream.Reader)
-		}
+		_, _ = io.Copy(conn, stream.Reader)
 	}))
 	defer holdProxy.Close()
 	holdNodes, _, err := parser.ParseSubscription([]byte(holdProxy.URL + "#hold"))
@@ -169,17 +181,49 @@ func TestNodeSwitch(t *testing.T) {
 	conn, err := net.Dial("tcp", net.JoinHostPort("127.0.0.1", strconv.Itoa(settings.Port)))
 	must(t, err)
 	defer func() { _ = conn.Close() }()
-	_, _ = io.WriteString(conn, "CONNECT example.test:80 HTTP/1.1\r\nHost: example.test:80\r\n\r\n")
-	resp, err := http.ReadResponse(bufio.NewReader(conn), nil)
+	must(t, conn.SetDeadline(time.Now().Add(3*time.Second)))
+	_, err = io.WriteString(conn, "CONNECT example.test:80 HTTP/1.1\r\nHost: example.test:80\r\n\r\n")
+	must(t, err)
+	reader := bufio.NewReader(conn)
+	resp, err := http.ReadResponse(reader, nil)
 	must(t, err)
 	_ = resp.Body.Close()
-	_, _ = io.WriteString(conn, "x")
-	<-ready
+	echo := func() {
+		t.Helper()
+		_, err := io.WriteString(conn, "x")
+		must(t, err)
+		if b, err := reader.ReadByte(); err != nil || b != 'x' {
+			t.Fatalf("tunnel echo: %q, %v", b, err)
+		}
+	}
+	echo()
+	holdRuntime := proxy.current.Load()
+	refreshed := first
+	refreshed.ID = holdNodes[0].ID
+	must(t, box.Apply(t.Context(), Spec{Node: refreshed, Settings: settings}))
+
+	idle := proxy.current.Load()
+	refreshed.Auth = domain.Auth{Username: "test", Password: "updated"}
+	must(t, box.Apply(t.Context(), Spec{Node: refreshed, Settings: settings}))
+	if idle.ctx.Err() == nil {
+		t.Fatal("refresh did not release idle outbound")
+	}
+	synctest.Test(t, func(*testing.T) {
+		closed := make(chan struct{})
+		release := idle.AttachConnection(common.Closer(func() error { closed <- struct{}{}; return nil }))
+		<-closed
+		release()
+	})
+	echo()
+
 	must(t, box.Apply(t.Context(), Spec{Node: second, Settings: settings}))
 	select {
 	case <-holdClosed:
 	case <-time.After(2 * time.Second):
 		t.Fatal("hotswap did not interrupt active connection")
+	}
+	if holdRuntime.ctx.Err() == nil {
+		t.Fatal("node switch did not release the previous outbound")
 	}
 	if box.inst != instance {
 		t.Fatal("hotswap rebuilt box instance")

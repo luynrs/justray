@@ -38,6 +38,7 @@ type box struct {
 	inst        *sbox.Box
 	tun         bool
 	node        string
+	nodeID      string
 	systemProxy boxsettings.SystemProxy
 }
 
@@ -56,24 +57,28 @@ func (e *box) Apply(ctx context.Context, spec Spec) error {
 	if err != nil {
 		return err
 	}
-	nodeChanged := e.node != key
+	configChanged := e.node != key
+	nodeChanged := e.nodeID != spec.Node.ID
 	tunChanged := spec.Tun != e.tun
 	proxyChanged := (e.systemProxy != nil) != spec.systemProxy()
 	switch {
-	case e.inst == nil || proxyChanged || nodeChanged && tunChanged || rebuilds(e.settings, spec.Settings, spec.Tun):
+	case e.inst == nil || proxyChanged || configChanged && tunChanged || rebuilds(e.settings, spec.Settings, spec.Tun):
 		if err := e.Stop(); err != nil {
 			return err
 		}
 		err = e.start(ctx, spec, config)
-	case nodeChanged:
-		err = e.swap(ctx, config)
+	case configChanged:
+		err = e.swap(ctx, config, !nodeChanged && spec.Node.ID != "")
 	case tunChanged && spec.Tun:
 		err = e.tunAdd(ctx)
 	case tunChanged:
 		err = e.tunRemove()
 	}
 	if err == nil {
-		e.node = key
+		if nodeChanged && !configChanged && e.nodeID != "" {
+			e.proxy().interrupt()
+		}
+		e.node, e.nodeID = key, spec.Node.ID
 	}
 	return err
 }
@@ -164,8 +169,8 @@ func (e *box) proxy() *proxyOutbound {
 	return managed.(*proxyOutbound)
 }
 
-func (e *box) swap(ctx context.Context, config outbound.Config) error {
-	if err := e.proxy().swap(ctx, e.runtime, config); err != nil {
+func (e *box) swap(ctx context.Context, config outbound.Config, keep bool) error {
+	if err := e.proxy().swap(ctx, e.runtime, config, keep); err != nil {
 		return err
 	}
 	if invalidator, ok := e.inst.Router().(adapter.ReachabilityInvalidator); ok {
@@ -245,7 +250,7 @@ func (e *box) Stop() error {
 		link.Delete(domain.Interface)
 	}
 	e.inst, e.runtime, e.cancel, e.tun = nil, nil, nil, false
-	e.node = ""
+	e.node, e.nodeID = "", ""
 	return err
 }
 

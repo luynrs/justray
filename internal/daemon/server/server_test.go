@@ -30,6 +30,7 @@ import (
 	"github.com/luynrs/justray/internal/daemon/subscription"
 	"github.com/luynrs/justray/internal/domain"
 	"github.com/luynrs/justray/internal/engine"
+	"github.com/luynrs/justray/internal/engine/outbound"
 	"github.com/luynrs/justray/internal/ipc"
 	"github.com/luynrs/justray/internal/platform/elevate"
 	"github.com/luynrs/justray/internal/version"
@@ -361,9 +362,10 @@ func TestSubscriptionRefresh(t *testing.T) {
 		renamed[2].ID == "" || renamed[2].ID == old[0].ID || renamed[2].ID == old[1].ID {
 		t.Fatal("renaming and duplicating nodes did not preserve exact matches")
 	}
-	nodeID := func(fields string) string {
+	nodeConfig := func(fields string) (string, string) {
 		t.Helper()
-		return refresh(t, `{"server":"example.com","server_port":443,`+fields+`}`).Subscriptions[0].Nodes[0].ID
+		node := refresh(t, `{"server":"example.com","server_port":443,`+fields+`}`).Subscriptions[0].Nodes[0]
+		return node.ID, outbound.ConfigKey(node)
 	}
 	const vless = `"type":"vless","uuid":"uuid"`
 	const shadow = `"type":"shadowtls","password":"p","tls":{"enabled":true}`
@@ -375,12 +377,14 @@ func TestSubscriptionRefresh(t *testing.T) {
 		{`"type":"hysteria","tls":{"enabled":true},"auth_str":"pass"`, `"type":"hysteria","tls":{"enabled":true},"auth":"cGFzcw=="`},
 		{`"type":"http","tls":{"enabled":true}`, `"type":"http","tls":{"enabled":true,"server_name":"example.com"}`},
 	} {
-		if nodeID(pair[0]) != nodeID(pair[1]) {
-			t.Errorf("equivalent options changed ID: %s", pair[0])
+		id, config := nodeConfig(pair[0])
+		if next, key := nodeConfig(pair[1]); next != id || key != config {
+			t.Errorf("equivalent options changed ID or configuration: %s", pair[0])
 		}
 	}
-	if nodeID(vless) == nodeID(vless+`,"packet_encoding":""`) {
-		t.Fatal("disabled packet encoding matched default XUDP")
+	id, config := nodeConfig(vless)
+	if next, key := nodeConfig(vless + `,"packet_encoding":""`); next != id || key == config {
+		t.Fatal("packet encoding should change the configuration and preserve the node ID")
 	}
 	shadowsocks := "ss://" + base64.StdEncoding.EncodeToString([]byte("aes-256-gcm:pa%2Fss@word@example.com:8388")) + "#ss"
 	partial := refresh(t, base64.StdEncoding.EncodeToString([]byte(first+"\n"+shadowsocks+"\nv2rayn://hysteria2/opaque\nvless://uuid@example.com:443?type=quic")))

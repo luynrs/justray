@@ -14,7 +14,49 @@ import (
 
 	"github.com/luynrs/justray/internal/daemon/store"
 	"github.com/luynrs/justray/internal/domain"
+	"github.com/luynrs/justray/internal/engine"
 )
+
+func TestRefreshReality(t *testing.T) {
+	const link = "vless://11111111-1111-1111-1111-111111111111@example.com:443?security=reality&pbk=pub&sid="
+	var body atomic.Value
+	set := func(nodes ...string) { body.Store(link + strings.Join(nodes, "\n"+link)) }
+	set("1234#node", "abcd#node", "1111#split", "2222#merge", "3333#merge", "1111#both", "2222#both")
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = io.WriteString(w, body.Load().(string))
+	}))
+	defer server.Close()
+	fake := &fakeEngine{}
+	app := testCore(t, fake, store.State{})
+	sub, err := app.AddSubscription(t.Context(), server.URL)
+	must(t, err)
+	before := app.Snapshot().Nodes
+	must(t, app.Connect(t.Context(), before[0].NodeID, sub.SubscriptionID, nil))
+	oldIDs := make(map[string]bool)
+	app.stMu.Lock()
+	for _, n := range before {
+		oldIDs[n.NodeID] = true
+		app.probes[n.Ref()] = engine.Result{Alive: true}
+	}
+	app.stMu.Unlock()
+	set("5678#node", "abcd#renamed", "4444#split", "5555#split", "6666#merge", "4444#both", "5555#both")
+	must(t, app.RefreshSubscriptions(t.Context()))
+	after := app.Snapshot()
+	if !after.Status.Connected || after.Status.NodeRef != before[0].Ref() {
+		t.Fatalf("refresh lost connection: %+v", after.Status)
+	}
+	if fake.spec.Node.Reality == nil || fake.spec.Node.Reality.ShortID != "5678" {
+		t.Fatalf("refresh kept stale Reality options: %+v", fake.spec.Node.Reality)
+	}
+	if after.Nodes[0].Probed || !after.Nodes[1].Probed || after.Nodes[1].Ref() != before[1].Ref() {
+		t.Fatal("only the renamed node should retain its probe")
+	}
+	for _, n := range after.Nodes[2:] {
+		if n.NodeID == "" || oldIDs[n.NodeID] {
+			t.Fatalf("ambiguous profile inherited an ID: %q", n.NodeID)
+		}
+	}
+}
 
 func TestRefreshSelected(t *testing.T) {
 	var fetched atomic.Bool

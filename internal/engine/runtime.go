@@ -25,7 +25,8 @@ type nodeRuntime struct {
 	scope     *adapter.Scope
 	outbounds *boxoutbound.Manager
 	endpoints *boxendpoint.Manager
-	interrupt *interrupt.Group
+	interrupt interrupt.Group
+	refs      atomic.Int64
 }
 
 func newRuntime(ctx context.Context, router adapter.Router, logger log.ContextLogger, tag string, config outbound.Config) (*nodeRuntime, error) {
@@ -37,7 +38,6 @@ func newRuntime(ctx context.Context, router adapter.Router, logger log.ContextLo
 		ctx:       ctx,
 		scope:     adapter.NewScope(context.WithoutCancel(ctx), logger),
 		endpoints: boxendpoint.NewManager(logger, endpointReg),
-		interrupt: interrupt.NewGroup(),
 	}
 	runtime.outbounds = boxoutbound.NewManager(outboundReg, runtime.endpoints, tag)
 	if err := runtime.init(service.ExtendContext(ctx), router, logger, config); err != nil {
@@ -45,7 +45,12 @@ func newRuntime(ctx context.Context, router adapter.Router, logger log.ContextLo
 		_ = runtime.scope.Close()
 		return nil, err
 	}
-	runtime.scope.Add(func() error { cancel(); return nil })
+	runtime.refs.Store(1)
+	runtime.scope.Add(func() error {
+		runtime.interrupt.Interrupt(true)
+		cancel()
+		return nil
+	})
 	return runtime, nil
 }
 
@@ -100,8 +105,34 @@ func (r *nodeRuntime) close() error {
 	if r == nil {
 		return nil
 	}
-	r.interrupt.Interrupt(true)
 	return r.scope.Close()
+}
+
+func (r *nodeRuntime) release() {
+	if r.refs.Add(-1) == 0 {
+		_ = r.close()
+	}
+}
+
+func (r *nodeRuntime) All() []string { return []string{r.Tag()} }
+
+func (r *nodeRuntime) Selected(string) adapter.Outbound {
+	if r == nil {
+		return nil
+	}
+	return r.Outbound
+}
+
+func (r *nodeRuntime) AttachConnection(c io.Closer) func() {
+	r.refs.Add(1)
+	remove := r.interrupt.Add(c, true)
+	if r.scope.Context().Err() != nil {
+		go r.interrupt.Interrupt(true)
+	}
+	return func() {
+		remove()
+		r.release()
+	}
 }
 
 type proxyOutbound struct {
@@ -110,6 +141,7 @@ type proxyOutbound struct {
 	logger  log.ContextLogger
 	config  outbound.Config
 	current atomic.Pointer[nodeRuntime]
+	retired interrupt.Group
 }
 
 func newProxy(_ context.Context, router adapter.Router, logger log.ContextLogger, tag string, config outbound.Config) (adapter.Outbound, error) {
@@ -137,18 +169,12 @@ func (p *proxyOutbound) All() []string {
 
 func (p *proxyOutbound) Selected(string) adapter.Outbound {
 	if r := p.current.Load(); r != nil {
-		return r.Outbound
+		return r
 	}
 	return nil
 }
 
-func (p *proxyOutbound) AttachConnection(c io.Closer) func() {
-	if r := p.current.Load(); r != nil {
-		return r.interrupt.Add(c, true)
-	}
-	_ = c.Close()
-	return func() {}
-}
+func (*proxyOutbound) AttachConnection(io.Closer) func() { return func() {} }
 
 func (p *proxyOutbound) DialContext(ctx context.Context, network string, dst M.Socksaddr) (net.Conn, error) {
 	if r := p.current.Load(); r != nil {
@@ -164,7 +190,26 @@ func (p *proxyOutbound) ListenPacket(ctx context.Context, dst M.Socksaddr) (net.
 	return nil, net.ErrClosed
 }
 
-func (p *proxyOutbound) swap(ctx, lifetime context.Context, config outbound.Config) error {
+func (p *proxyOutbound) interrupt() {
+	p.retired.Interrupt(true)
+	if r := p.current.Load(); r != nil {
+		r.interrupt.Interrupt(true)
+	}
+}
+
+func (p *proxyOutbound) replace(next *nodeRuntime, keep bool) error {
+	old := p.current.Swap(next)
+	if !keep || old == nil {
+		p.retired.Interrupt(true)
+		return old.close()
+	}
+	remove := p.retired.Add(old.scope, true)
+	old.scope.Add(func() error { remove(); return nil })
+	old.release()
+	return nil
+}
+
+func (p *proxyOutbound) swap(ctx, lifetime context.Context, config outbound.Config, keep bool) error {
 	lifetime, cancel := context.WithCancel(lifetime)
 	stop := context.AfterFunc(ctx, cancel)
 	next, err := start(lifetime, p.router, p.logger, outbound.Tag, config)
@@ -174,7 +219,7 @@ func (p *proxyOutbound) swap(ctx, lifetime context.Context, config outbound.Conf
 		return cmp.Or(ctx.Err(), err)
 	}
 	next.scope.Add(func() error { cancel(); return nil })
-	_ = p.current.Swap(next).close()
+	_ = p.replace(next, keep)
 	return nil
 }
 
@@ -187,7 +232,7 @@ func (p *proxyOutbound) Start(stage adapter.StartStage, scope *adapter.Scope) er
 		}
 		p.config = outbound.Config{}
 		p.current.Store(runtime)
-		scope.Add(func() error { return p.current.Swap(nil).close() })
+		scope.Add(func() error { return p.replace(nil, false) })
 		return nil
 	case adapter.StartStateStart:
 		runtime := p.current.Load()
@@ -201,19 +246,19 @@ func (p *proxyOutbound) Start(stage adapter.StartStage, scope *adapter.Scope) er
 }
 
 func (p *proxyOutbound) InterfaceUpdated(ctx context.Context) {
-	if listener, ok := p.Selected("").(adapter.InterfaceUpdateListener); ok {
+	if listener, ok := p.current.Load().Selected("").(adapter.InterfaceUpdateListener); ok {
 		listener.InterfaceUpdated(ctx)
 	}
 }
 
 func (p *proxyOutbound) SetKeepIdleConnections(keep bool) {
-	if keeper, ok := p.Selected("").(adapter.IdleConnectionKeeper); ok {
+	if keeper, ok := p.current.Load().Selected("").(adapter.IdleConnectionKeeper); ok {
 		keeper.SetKeepIdleConnections(keep)
 	}
 }
 
 func (p *proxyOutbound) CloseIdleConnections() {
-	if keeper, ok := p.Selected("").(adapter.IdleConnectionKeeper); ok {
+	if keeper, ok := p.current.Load().Selected("").(adapter.IdleConnectionKeeper); ok {
 		keeper.CloseIdleConnections()
 	}
 }

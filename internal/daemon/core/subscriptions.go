@@ -54,7 +54,7 @@ func (c *Core) AddSubscription(ctx context.Context, rawURL string) (ipc.Subscrip
 	return subView(sub, false), nil
 }
 
-func assign(nodes, previous []domain.Node) {
+func assign(nodes, previous []domain.Node) []string {
 	type nodeMatch struct{ config, name string }
 	byName := make(map[nodeMatch][]int, len(previous))
 	configs := make([]string, len(previous))
@@ -75,17 +75,49 @@ func assign(nodes, previous []domain.Node) {
 			unmatched[key.config] = append(unmatched[key.config], i)
 		}
 	}
+
+	type profile struct {
+		protocol      domain.Proto
+		server        string
+		port          int
+		network, name string
+	}
+	profileKey := func(n domain.Node) profile {
+		return profile{n.Protocol, strings.ToLower(n.Server), n.Port, cmp.Or(n.Transport.Network, "tcp"), n.Name}
+	}
+	old := make(map[profile][]string)
 	for i, config := range configs {
-		if matches := unmatched[config]; config != "" && len(matches) > 0 {
+		if config == "" {
+			continue
+		}
+		if matches := unmatched[config]; len(matches) > 0 {
 			nodes[matches[0]].ID = previous[i].ID
 			unmatched[config] = matches[1:]
+		} else {
+			k := profileKey(previous[i])
+			old[k] = append(old[k], previous[i].ID)
 		}
 	}
+
+	fresh := make(map[profile][]int)
 	for _, indices := range unmatched {
+		for _, i := range indices {
+			k := profileKey(nodes[i])
+			fresh[k] = append(fresh[k], i)
+		}
+	}
+	var changed []string
+	for k, indices := range fresh {
+		if ids := old[k]; len(ids) == 1 && len(indices) == 1 {
+			nodes[indices[0]].ID = ids[0]
+			changed = append(changed, ids[0])
+			continue
+		}
 		for _, i := range indices {
 			nodes[i].ID = store.NewNodeID()
 		}
 	}
+	return changed
 }
 
 func (c *Core) RemoveSubscription(ctx context.Context, id string) error {

@@ -173,12 +173,17 @@ func (c *Core) runRefresh(call *refreshCall, sub store.Subscription) {
 		if err != nil {
 			return err
 		}
-		assign(sub.Nodes, next.Subscriptions[i].Nodes)
+		changed := assign(sub.Nodes, next.Subscriptions[i].Nodes)
 		next.Subscriptions[i] = sub
 		dropConn := c.sanitizeRefs(&next, sub)
 		if err := c.commit(next); err != nil {
 			return err
 		}
+		c.stMu.Lock()
+		for _, id := range changed {
+			delete(c.probes, domain.NodeRef{SubscriptionID: sub.ID, NodeID: id})
+		}
+		c.stMu.Unlock()
 		ctx = context.WithoutCancel(ctx)
 		if dropConn {
 			return c.external(func() error { return c.conn.Disconnect(ctx) })
