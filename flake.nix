@@ -77,14 +77,14 @@
           nativeBuildInputs = [ installShellFiles ];
 
           preCheck = lib.optionalString stdenv.hostPlatform.isLinux ''
-            cp internal/platform/device/other.go "$TMPDIR/device-other.go"
+            cp internal/platform/device/unix.go "$TMPDIR/device-unix.go"
             printf '%s\n' 0123456789abcdef0123456789abcdef > "$TMPDIR/machine-id"
-            substituteInPlace internal/platform/device/other.go \
+            substituteInPlace internal/platform/device/unix.go \
               --replace-fail /etc/machine-id "$TMPDIR/machine-id"
           '';
 
           postCheck = lib.optionalString stdenv.hostPlatform.isLinux ''
-            mv "$TMPDIR/device-other.go" internal/platform/device/other.go
+            mv "$TMPDIR/device-unix.go" internal/platform/device/unix.go
           '';
 
           postInstall =
