@@ -19,8 +19,9 @@ body:
       description: Run `justray version` and paste the output
       render: shell
       placeholder: |
-        justray version 0.0.0 (linux/amd64)
-        https://github.com/luynrs/justray/releases/tag/v0.0.0
+        · JustRay
+          Version:  0.0.0 (0000-00-00)
+          Platform: linux/amd64
     validations:
       required: true
 

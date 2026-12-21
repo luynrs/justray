@@ -1,14 +1,13 @@
 package cli
 
 import (
-	"fmt"
-	"os"
-	"path/filepath"
 	"runtime"
+	"runtime/debug"
 	"strings"
 
 	"github.com/spf13/cobra"
 
+	"github.com/luynrs/justray/internal/client/tui/style"
 	"github.com/luynrs/justray/internal/version"
 )
 
@@ -22,11 +21,26 @@ var versionCmd = &cobra.Command{
 }
 
 func versionBlock() string {
-	bin := "justray"
-	if len(os.Args) > 0 && os.Args[0] != "" {
-		bin = filepath.Base(os.Args[0])
-	}
 	ver := strings.TrimPrefix(version.String(), "v")
-	p := runtime.GOOS + "/" + runtime.GOARCH
-	return fmt.Sprintf("%s version %s (%s)\nhttps://github.com/luynrs/justray/releases/tag/%s\n", bin, ver, p, version.String())
+	if date := commitDate(); date != "" {
+		ver += " (" + date + ")"
+	}
+	return style.Gray.Render(style.DetectTTY("").Sep()) + " " + style.Blue.Bold(true).Render("JustRay") + "\n" +
+		fieldsText(
+			[2]string{"Version", ver},
+			[2]string{"Platform", runtime.GOOS + "/" + runtime.GOARCH},
+		) + "\n"
+}
+
+func commitDate() string {
+	info, ok := debug.ReadBuildInfo()
+	if !ok {
+		return ""
+	}
+	for _, s := range info.Settings {
+		if s.Key == "vcs.time" && len(s.Value) >= len("2006-01-02") {
+			return s.Value[:len("2006-01-02")]
+		}
+	}
+	return ""
 }

@@ -18,6 +18,10 @@ func out(s string) { _, _ = lipgloss.Println(s) }
 func (a *app) done(text string) { out(style.Green.Bold(true).Render(a.terminal.Check()) + " " + text) }
 
 func fields(pairs ...[2]string) {
+	out(fieldsText(pairs...))
+}
+
+func fieldsText(pairs ...[2]string) string {
 	w := 0
 	for _, p := range pairs {
 		w = max(w, lipgloss.Width(p[0]))
@@ -26,7 +30,7 @@ func fields(pairs ...[2]string) {
 	for i, p := range pairs {
 		lines[i] = "  " + style.Pad(style.Gray.Render(p[0]+":"), w+1) + " " + p[1]
 	}
-	out(strings.Join(lines, "\n"))
+	return strings.Join(lines, "\n")
 }
 
 func (a *app) headline(st ipc.Status) {
@@ -38,7 +42,7 @@ func (a *app) headline(st ipc.Status) {
 		a.done(text)
 		return
 	}
-	out(style.Gray.Render(a.terminal.Sep()) + " Disconnected")
+	out(style.Gray.Render(a.terminal.Dot(false)) + " Disconnected")
 }
 
 func (a *app) details(st ipc.Status, nodes []ipc.Node) {
