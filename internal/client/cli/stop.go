@@ -14,10 +14,9 @@ import (
 )
 
 var stopCmd = &cobra.Command{
-	Use:     "stop",
-	Short:   "Stop daemon",
-	GroupID: cmdGroup,
-	Args:    cobra.NoArgs,
+	Use:   "stop",
+	Short: "Stop daemon",
+	Args:  cobra.NoArgs,
 }
 
 func (a *app) stop(cmd *cobra.Command, _ []string) error {

@@ -2,8 +2,6 @@ package cli
 
 import (
 	"encoding/json"
-	"errors"
-	"fmt"
 	"slices"
 	"strconv"
 
@@ -19,142 +17,141 @@ import (
 var subCmd = &cobra.Command{
 	Use:     "subscription <command>",
 	Aliases: []string{"sub"},
-	Short:   "Manage subscriptions",
-	GroupID: cmdGroup,
+	Short:   "Manage subscriptions and manual nodes (alias: sub)",
+	Args:    cobra.NoArgs,
+	RunE:    func(cmd *cobra.Command, _ []string) error { return cmd.Help() },
 }
 
 var subAddCmd = &cobra.Command{
 	Use:   "add <url>",
-	Short: "Add a subscription",
+	Short: "Add a subscription or a node from a share link",
 	Args:  cobra.ExactArgs(1),
 }
 
 func (a *app) add(cmd *cobra.Command, args []string) error {
-	_, _ = a.snapshot(cmd.Context())
+	if err := a.connect(cmd.Context(), true, cmd.ErrOrStderr()); err != nil {
+		return err
+	}
 	stop := a.spin("Fetching subscription")
 	sub, err := a.client.AddSubscription(cmd.Context(), args[0])
 	stop()
 	if err != nil {
 		return err
 	}
+	snapshot, err := a.snapshot(cmd.Context())
+	if err != nil {
+		a.warn(err.Error())
+	}
 	if sub.Refreshable {
 		a.done("Added " + a.clean(sub.Name))
-		fields([2]string{"ID", sub.SubscriptionID}, [2]string{"Nodes", strconv.Itoa(sub.NodeCount)}, [2]string{"Traffic", a.terminal.Usage(sub.Traffic)})
-		if sub.Warning != "" {
-			out(style.Yellow.Render("Warning: " + a.clean(sub.Warning)))
+		a.showSubscription(sub)
+		return nil
+	}
+	a.done("Added node to " + a.clean(sub.Name))
+	count := [2]string{"Nodes", strconv.Itoa(sub.NodeCount)}
+	// Nodes follow subscription order. Use the count at insertion in case another client appended a node.
+	i := sub.NodeCount - 1
+	for _, group := range snapshot.Subscriptions {
+		if group.SubscriptionID == sub.SubscriptionID {
+			break
 		}
+		i += group.NodeCount
+	}
+	nodes := snapshot.Nodes
+	if i >= 0 && i < len(nodes) && nodes[i].SubscriptionID == sub.SubscriptionID && nodes[i].NodeID != "" {
+		fields([2]string{"Node ID", shortID(nodes[i].NodeID)}, count)
 	} else {
-		a.done("Added node to " + a.clean(sub.Name))
-		fields([2]string{"ID", sub.SubscriptionID}, [2]string{"Nodes", strconv.Itoa(sub.NodeCount)})
+		fields(count)
 	}
 	return nil
 }
 
+func (a *app) showSubscription(sub ipc.Subscription) {
+	fields(
+		[2]string{"ID", sub.SubscriptionID},
+		[2]string{"Nodes", strconv.Itoa(sub.NodeCount)},
+		[2]string{"Traffic", a.terminal.Usage(sub.Traffic)},
+	)
+	a.warn(sub.Warning)
+}
+
 var subRemoveCmd = &cobra.Command{
 	Use:   "remove <id | name>",
-	Short: "Remove a subscription",
+	Short: "Remove a subscription or a manually added node",
 	Args:  cobra.ExactArgs(1),
 }
 
 func (a *app) remove(cmd *cobra.Command, args []string) error {
-	snapshot, err := a.snapshot(cmd.Context())
+	snapshot, err := a.open(cmd)
 	if err != nil {
 		return err
 	}
-	sub, subErr := match(a.terminal, args[0], "subscription", snapshot.Subscriptions, subName, false)
-	if subErr == nil {
-		name := a.clean(sub.Name)
-		stop := a.spin("Removing " + name)
-		err = a.client.RemoveSubscription(cmd.Context(), sub.SubscriptionID)
-		stop()
-		if err != nil {
-			return err
-		}
-		a.done("Removed " + name)
-		return nil
+	item, err := a.match(cmd, args[0], snapshot)
+	if err != nil {
+		return err
 	}
-	if !errors.Is(subErr, errNotFound) {
-		return subErr
+	stop := a.spin("Removing " + item.name)
+	if item.NodeID != "" {
+		err = a.client.RemoveNode(cmd.Context(), item.NodeRef)
+	} else {
+		err = a.client.RemoveSubscription(cmd.Context(), item.SubscriptionID)
 	}
-
-	manual := make(map[string]bool, len(snapshot.Subscriptions))
-	for _, sub := range snapshot.Subscriptions {
-		manual[sub.SubscriptionID] = !sub.Refreshable
+	stop()
+	if err != nil {
+		return err
 	}
-	manualNodes := slices.DeleteFunc(snapshot.Nodes, func(node ipc.Node) bool { return !manual[node.SubscriptionID] })
-	node, nodeErr := match(a.terminal, args[0], "node", manualNodes, nodeName, false)
-	if nodeErr == nil {
-		stop := a.spin("Removing " + a.clean(node.Name))
-		removeErr := a.client.RemoveNode(cmd.Context(), node.Ref())
-		stop()
-		if removeErr != nil {
-			return removeErr
-		}
-		a.done("Removed " + a.clean(node.Name))
-		return nil
-	}
-	if !errors.Is(nodeErr, errNotFound) {
-		return nodeErr
-	}
-	return subErr
+	a.done("Removed " + item.name)
+	return nil
 }
 
 var subRefreshCmd = &cobra.Command{
 	Use:   "refresh [id | name]",
-	Short: "Refresh subscriptions",
+	Short: "Refresh one or all subscriptions",
 	Args:  cobra.MaximumNArgs(1),
 }
 
 func (a *app) refresh(cmd *cobra.Command, args []string) error {
-	snapshot, err := a.snapshot(cmd.Context())
+	snapshot, err := a.open(cmd)
 	if err != nil {
 		return err
 	}
-	if len(args) == 0 && len(snapshot.Subscriptions) == 0 {
+	item := target{name: "all subscriptions"}
+	if len(args) > 0 {
+		item, err = a.match(cmd, args[0], snapshot)
+		if err != nil {
+			return err
+		}
+	} else if len(snapshot.Subscriptions) == 0 {
 		out(style.Gray.Render("No subscriptions yet. Add one: " + cmd.Parent().CommandPath() + " add <url>"))
 		return nil
+	} else if !slices.ContainsFunc(snapshot.Subscriptions, func(s ipc.Subscription) bool { return s.Refreshable }) {
+		out(style.Gray.Render("No refreshable subscriptions"))
+		return nil
 	}
-	subID, name := "", "subscriptions"
-	if len(args) > 0 {
-		sub, err := match(a.terminal, args[0], "subscription", snapshot.Subscriptions, subName, false)
-		if err != nil {
-			return err
-		}
-		if !sub.Refreshable {
-			return fmt.Errorf("subscription cannot be refreshed: %s", sub.Name)
-		}
-		subID, name = sub.SubscriptionID, a.clean(sub.Name)
-	}
-	stop := a.spin("Refreshing " + name)
-	err = a.client.RefreshSubscriptions(cmd.Context(), subID)
+	stop := a.spin("Refreshing " + item.name)
+	refreshErr := a.client.RefreshSubscriptions(cmd.Context(), item.SubscriptionID)
 	stop()
-	if subID != "" {
-		if err != nil {
-			return err
-		}
-		a.done("Refreshed " + name)
+	if refreshErr == nil {
+		a.done("Refreshed " + item.name)
+	} else if item.SubscriptionID != "" {
+		return refreshErr
 	}
-	if refreshed, snapshotErr := a.client.Snapshot(cmd.Context()); snapshotErr == nil {
-		for _, sub := range refreshed.Subscriptions {
-			if subID != "" && sub.SubscriptionID != subID {
-				continue
-			}
-			if subID != "" {
-				fields([2]string{"ID", sub.SubscriptionID}, [2]string{"Nodes", strconv.Itoa(sub.NodeCount)}, [2]string{"Traffic", a.terminal.Usage(sub.Traffic)})
-			}
-			if sub.Warning != "" {
-				msg := a.clean(sub.Warning)
-				if subID == "" {
-					msg = a.clean(sub.Name) + ": " + msg
-				}
-				out(style.Yellow.Render("Warning: " + msg))
-			}
+
+	snapshot, err = a.client.Snapshot(cmd.Context())
+	if err != nil {
+		a.warn(err.Error())
+		return refreshErr
+	}
+	for _, sub := range snapshot.Subscriptions {
+		if item.SubscriptionID != "" && sub.SubscriptionID == item.SubscriptionID {
+			a.showSubscription(sub)
+			break
+		}
+		if item.SubscriptionID == "" && sub.Warning != "" {
+			a.warn(sub.Name + ": " + sub.Warning)
 		}
 	}
-	if err == nil && subID == "" {
-		a.done("Refreshed all subscriptions")
-	}
-	return err
+	return refreshErr
 }
 
 var subListCmd = &cobra.Command{
@@ -164,7 +161,7 @@ var subListCmd = &cobra.Command{
 }
 
 func (a *app) list(cmd *cobra.Command, _ []string) error {
-	snapshot, err := a.snapshot(cmd.Context())
+	snapshot, err := a.open(cmd)
 	if err != nil {
 		return err
 	}
@@ -183,11 +180,11 @@ func (a *app) list(cmd *cobra.Command, _ []string) error {
 			Error    string `json:"error,omitempty"`
 		}
 		type subOut struct {
-			ID      string          `json:"id"`
-			Name    string          `json:"name"`
-			Traffic *domain.Traffic `json:"traffic,omitempty"`
-			Warning string          `json:"warning,omitempty"`
-			Nodes   []nodeOut       `json:"nodes"`
+			ID      string         `json:"id"`
+			Name    string         `json:"name"`
+			Traffic domain.Traffic `json:"traffic,omitzero"`
+			Warning string         `json:"warning,omitempty"`
+			Nodes   []nodeOut      `json:"nodes"`
 		}
 		groups := tree.Groups(subs, snapshot.Nodes)
 		result := make([]subOut, len(groups))
@@ -196,11 +193,7 @@ func (a *app) list(cmd *cobra.Command, _ []string) error {
 			for j, n := range g.Nodes {
 				nodes[j] = nodeOut{n.NodeID, n.Name, n.Protocol, n.Server, n.Port, n.Probed, n.Alive, n.Duration, n.Failure, n.Error}
 			}
-			s := subOut{ID: g.Sub.SubscriptionID, Name: g.Sub.Name, Warning: g.Sub.Warning, Nodes: nodes}
-			if tr := g.Sub.Traffic; tr.TotalBytes > 0 || tr.UploadBytes > 0 || tr.DownloadBytes > 0 || !tr.ExpiresAt.IsZero() {
-				s.Traffic = &tr
-			}
-			result[i] = s
+			result[i] = subOut{ID: g.Sub.SubscriptionID, Name: g.Sub.Name, Traffic: g.Sub.Traffic, Warning: g.Sub.Warning, Nodes: nodes}
 		}
 		enc := json.NewEncoder(cmd.OutOrStdout())
 		enc.SetIndent("", "  ")
@@ -235,9 +228,7 @@ func (a *app) tree(subs []ipc.Subscription, nodes []ipc.Node) {
 		} else {
 			out(style.Bold.Render(a.clean(g.Sub.Name)) + "  " + style.Gray.Render(g.Sub.SubscriptionID))
 			out(a.terminal.Usage(g.Sub.Traffic) + style.Gray.Render(" "+a.terminal.Sep()+" updated "+style.Since(g.Sub.UpdatedAt)))
-			if g.Sub.Warning != "" {
-				out(style.Yellow.Render("Warning: " + a.clean(g.Sub.Warning)))
-			}
+			a.warn(g.Sub.Warning)
 		}
 
 		rows = rows[:0]
@@ -260,11 +251,7 @@ func (a *app) tree(subs []ipc.Subscription, nodes []ipc.Node) {
 
 			line := prefix + name + "  " + info + "  " + id
 			if n.Probed {
-				color := style.Red
-				if n.Alive {
-					color = style.Green
-				}
-				line += "  " + color.Render(n.Latency())
+				line += "  " + latency(*n)
 			}
 			out(line)
 		}

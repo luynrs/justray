@@ -34,9 +34,14 @@ func (c *Core) publish() {
 }
 
 func (c *Core) publishLocked() {
-	state := c.state
-	if c.changing != nil {
-		state = c.changing.state
+	state, status := c.state, c.conn.Status()
+	if call := c.changing; call != nil {
+		state, status = call.state, call.before
+		status.Busy = true
+	}
+	if !status.Connected {
+		status.Port = state.Settings.Port
+		status.Tun = state.Tun
 	}
 	subs := make([]ipc.Subscription, len(state.Subscriptions))
 	for i, sub := range state.Subscriptions {
@@ -50,9 +55,9 @@ func (c *Core) publishLocked() {
 		Settings:      state.Settings.Clone(),
 		Subscriptions: subs,
 		Nodes:         c.nodes(state.Subscriptions),
-		Status:        c.status(state),
+		Status:        status,
 		Selected:      selected,
-		Collapsed:     slices.Clone(c.state.Collapsed),
+		Collapsed:     slices.Clone(state.Collapsed),
 	}
 	c.snapshot.Store(snapshot)
 	for ch := range c.watchers {
@@ -76,19 +81,6 @@ func (c *Core) pruneProbes() {
 		}
 	}
 	c.probes = keep
-}
-
-func (c *Core) status(state store.State) ipc.Status {
-	status := c.conn.Status()
-	if c.changing != nil {
-		status = c.changing.before
-		status.Busy = true
-	}
-	if !status.Connected {
-		status.Port = state.Settings.Port
-		status.Tun = state.Tun
-	}
-	return status
 }
 
 func (c *Core) nodes(subs []store.Subscription) []ipc.Node {

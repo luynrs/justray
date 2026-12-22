@@ -17,6 +17,12 @@ func out(s string) { _, _ = lipgloss.Println(s) }
 
 func (a *app) done(text string) { out(style.Green.Bold(true).Render(a.terminal.Check()) + " " + text) }
 
+func (a *app) warn(text string) {
+	if text != "" {
+		out(style.Yellow.Render("Warning: " + a.clean(text)))
+	}
+}
+
 func fields(pairs ...[2]string) {
 	out(fieldsText(pairs...))
 }
@@ -51,7 +57,7 @@ func (a *app) details(st ipc.Status, nodes []ipc.Node) {
 	if !st.Tun && st.Port > 0 {
 		pairs = append(pairs, [2]string{"Proxy", domain.ServerAddress("127.0.0.1", st.Port)})
 	}
-	fields(append(pairs, a.fields(n)...)...)
+	fields(append(pairs, a.nodeFields(n)...)...)
 }
 
 func lookup(ref domain.NodeRef, nodes []ipc.Node) ipc.Node {
@@ -63,7 +69,7 @@ func lookup(ref domain.NodeRef, nodes []ipc.Node) ipc.Node {
 	return ipc.Node{}
 }
 
-func (a *app) fields(n ipc.Node) [][2]string {
+func (a *app) nodeFields(n ipc.Node) [][2]string {
 	if n.Server == "" {
 		return nil
 	}
@@ -71,6 +77,16 @@ func (a *app) fields(n ipc.Node) [][2]string {
 		{"Server", domain.ServerAddress(a.clean(n.Server), n.Port)},
 		{"Protocol", n.Protocol},
 	}
+}
+
+func latency(n ipc.Node) string {
+	if !n.Probed {
+		return style.Gray.Render("not tested")
+	}
+	if n.Alive {
+		return style.Green.Render(n.Latency())
+	}
+	return style.Red.Render(n.Latency())
 }
 
 func (a *app) name(name, id string) string {

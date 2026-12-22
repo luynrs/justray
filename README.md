@@ -100,7 +100,7 @@ If you install JustRay via a package manager (except winget) or a script, you ca
 - `justray up [<node> | --regex <node>] [--tun | --proxy]`: start the daemon and connect
 - `justray down`: disconnect
 - `justray stop`: stop the daemon
-- `justray probe [sub | id | name]`: probe node latencies
+- `justray probe [id | name | --regex <pattern>]`: probe a node, a subscription or all nodes
 - `justray status [--json]`: show connection status
 - `justray logs [daemon | engine] [-f]`: view logs
 
@@ -109,7 +109,7 @@ If you install JustRay via a package manager (except winget) or a script, you ca
 `justray subscription <command>` or `justray sub <command>`
 
 - `add <url>`: add a subscription or raw protocol link
-- `remove <id | name>`: remove a subscription by ID or name
+- `remove <id | name>`: remove a subscription or a manually added node
 - `refresh [id | name]`: refresh subscriptions
 - `list [--json]`: list subscriptions and nodes
 

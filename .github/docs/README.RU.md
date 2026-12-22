@@ -100,7 +100,7 @@ nix run github:luynrs/justray
 - `justray up [<node> | --regex <node>] [--tun | --proxy]`: запустить демон и подключиться
 - `justray down`: отключиться
 - `justray stop`: остановить демон
-- `justray probe [sub | id | name]`: измерить пинг
+- `justray probe [id | name | --regex <pattern>]`: измерить пинг одной ноды, подписки или всех нод
 - `justray status [--json]`: показать состояние подключения
 - `justray logs [daemon | engine] [-f]`: просмотреть логи
 
@@ -109,7 +109,7 @@ nix run github:luynrs/justray
 `justray subscription <command>` или `justray sub <command>`
 
 - `add <url>`: добавить подписку или ссылку на ноду
-- `remove <id | name>`: удалить подписку по ID или имени
+- `remove <id | name>`: удалить подписку или добавленную вручную ноду
 - `refresh [id | name]`: обновить подписки
 - `list [--json]`: вывести список подписок и нод
 

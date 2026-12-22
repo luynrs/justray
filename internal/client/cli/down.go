@@ -9,14 +9,13 @@ import (
 )
 
 var downCmd = &cobra.Command{
-	Use:     "down",
-	Short:   "Disconnect",
-	GroupID: cmdGroup,
-	Args:    cobra.NoArgs,
+	Use:   "down",
+	Short: "Disconnect",
+	Args:  cobra.NoArgs,
 }
 
 func (a *app) down(cmd *cobra.Command, _ []string) error {
-	snapshot, err := a.snapshot(cmd.Context())
+	snapshot, err := a.open(cmd)
 	if errors.Is(err, ipc.ErrNoDaemon) {
 		a.done("Already disconnected")
 		return nil

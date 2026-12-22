@@ -14,7 +14,7 @@ import (
 )
 
 func (c *Core) Restore() error {
-	return c.change(c.ctx, false, func(ctx context.Context) error {
+	return c.change(c.ctx, func(ctx context.Context) error {
 		state := c.current()
 		var restoreErr error
 		if pending := state.Pending; pending != nil {
@@ -27,7 +27,6 @@ func (c *Core) Restore() error {
 				state.Active, state.Last, state.Tun = ref, ref, pending.Tun
 			}
 			state.Pending = nil
-			state.Collapsed = c.current().Collapsed
 			if err := c.commit(state); err != nil {
 				return err
 			}
@@ -47,7 +46,7 @@ func (c *Core) Restore() error {
 }
 
 func (c *Core) RestoreFailed(err error) {
-	_ = c.change(c.ctx, false, func(ctx context.Context) error {
+	_ = c.change(c.ctx, func(ctx context.Context) error {
 		state := c.current()
 		if state.Pending != nil {
 			state.Pending = nil
@@ -85,24 +84,12 @@ func (c *Core) RequestRestart(err error) {
 	if !ok {
 		return
 	}
-	c.opMu.Lock()
-	defer c.opMu.Unlock()
 	ctx, cancel := context.WithTimeout(c.ctx, ipc.Timeout)
 	defer cancel()
-	for c.changing != nil {
-		done := c.changing.done
-		c.opMu.Unlock()
-		select {
-		case <-done:
-		case <-ctx.Done():
-			c.opMu.Lock()
-			return
-		}
-		c.opMu.Lock()
-	}
-	if ctx.Err() != nil {
+	if err := c.lockChange(ctx, true); err != nil {
 		return
 	}
+	defer c.opMu.Unlock()
 	if c.current().Pending == request.Pending {
 		select {
 		case c.restart <- struct{}{}:
@@ -112,7 +99,7 @@ func (c *Core) RequestRestart(err error) {
 }
 
 func (c *Core) Connect(ctx context.Context, nodeID, subID string, mode *bool) error {
-	return c.change(ctx, false, func(ctx context.Context) error {
+	return c.change(ctx, func(ctx context.Context) error {
 		previous := c.current()
 		before := c.conn.Status()
 		if before.Connected {
@@ -133,7 +120,7 @@ func (c *Core) Connect(ctx context.Context, nodeID, subID string, mode *bool) er
 }
 
 func (c *Core) Disconnect(ctx context.Context) error {
-	return c.change(ctx, false, func(ctx context.Context) error {
+	return c.change(ctx, func(ctx context.Context) error {
 		next := c.current()
 		next.Active = domain.NodeRef{}
 		next.Pending = nil
@@ -152,7 +139,7 @@ func (c *Core) finishDisconnect(ctx context.Context, next store.State, dropConn 
 }
 
 func (c *Core) SetTun(ctx context.Context, enable bool) error {
-	return c.change(ctx, false, func(ctx context.Context) error {
+	return c.change(ctx, func(ctx context.Context) error {
 		previous := c.current()
 		before := c.conn.Status()
 		if before.Connected {
@@ -174,8 +161,6 @@ func (c *Core) SetTun(ctx context.Context, enable bool) error {
 }
 
 func (c *Core) finishConnection(ctx context.Context, previous, next store.State, before ipc.Status, err error) error {
-	previous.Collapsed = c.current().Collapsed
-	next.Collapsed = previous.Collapsed
 	if cancellation := ctx.Err(); cancellation != nil {
 		err = cancellation
 	}

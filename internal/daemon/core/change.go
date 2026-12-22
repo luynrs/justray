@@ -19,10 +19,10 @@ type changeCall struct {
 
 var errChanging = errors.New("state change in progress")
 
-func (c *Core) change(ctx context.Context, wait bool, action func(context.Context) error) error {
+func (c *Core) change(ctx context.Context, action func(context.Context) error) error {
 	ctx, cancel := c.context(ctx)
 	defer cancel()
-	call, err := c.begin(ctx, wait, action)
+	call, err := c.begin(ctx, false, action)
 	if err != nil {
 		return err
 	}
@@ -46,28 +46,35 @@ func (c *Core) context(ctx context.Context) (context.Context, context.CancelFunc
 	}
 }
 
-func (c *Core) begin(ctx context.Context, wait bool, action func(context.Context) error) (*changeCall, error) {
+func (c *Core) lockChange(ctx context.Context, wait bool) error {
 	for {
 		c.opMu.Lock()
-		if err := cmp.Or(ctx.Err(), c.ctx.Err()); err != nil {
+		if err := cmp.Or(c.ctx.Err(), ctx.Err()); err != nil {
 			c.opMu.Unlock()
-			return nil, err
+			return err
 		}
 		if c.changing == nil {
-			break
+			return nil
 		}
 		done := c.changing.done
 		c.opMu.Unlock()
 		if !wait {
-			return nil, errChanging
+			return errChanging
 		}
 		select {
 		case <-done:
 		case <-ctx.Done():
+			return ctx.Err()
 		}
 	}
-	call := &changeCall{done: make(chan struct{}), before: c.conn.Status(), state: c.current()}
+}
+
+func (c *Core) begin(ctx context.Context, wait bool, action func(context.Context) error) (*changeCall, error) {
+	if err := c.lockChange(ctx, wait); err != nil {
+		return nil, err
+	}
 	c.stMu.Lock()
+	call := &changeCall{done: make(chan struct{}), before: c.conn.Status(), state: c.state}
 	c.changing = call
 	probes := c.stopProbes()
 	c.stMu.Unlock()

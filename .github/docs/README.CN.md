@@ -100,7 +100,7 @@ nix run github:luynrs/justray
 - `justray up [<node> | --regex <node>] [--tun | --proxy]`：启动后台服务并连接
 - `justray down`：断开连接
 - `justray stop`：停止后台服务
-- `justray probe [sub | id | name]`：测量节点延迟
+- `justray probe [id | name | --regex <pattern>]`：测量单个节点、指定订阅下的节点或全部节点的延迟
 - `justray status [--json]`：查看连接状态
 - `justray logs [daemon | engine] [-f]`：查看日志
 
@@ -109,7 +109,7 @@ nix run github:luynrs/justray
 `justray subscription <command>` 或 `justray sub <command>`
 
 - `add <url>`：添加订阅或节点链接
-- `remove <id | name>`：按 ID 或名称删除订阅
+- `remove <id | name>`：删除订阅或手动添加的节点
 - `refresh [id | name]`：更新订阅
 - `list [--json]`：列出订阅和节点
 

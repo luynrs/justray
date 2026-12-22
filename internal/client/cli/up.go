@@ -1,75 +1,71 @@
 package cli
 
 import (
-	"context"
 	"errors"
-	"slices"
+	"fmt"
 	"strings"
 
 	"github.com/spf13/cobra"
 
-	"github.com/luynrs/justray/internal/domain"
 	"github.com/luynrs/justray/internal/ipc"
 )
 
 var upCmd = &cobra.Command{
-	Use:     "up [id | name]",
-	Short:   "Connect",
-	GroupID: cmdGroup,
-	Args:    cobra.MaximumNArgs(1),
+	Use:   "up [id | name | --regex pattern]",
+	Short: "Connect to a node or resume the last connection",
 }
 
 func (a *app) up(cmd *cobra.Command, args []string) error {
 	tun, _ := cmd.Flags().GetBool("tun")
 	proxy, _ := cmd.Flags().GetBool("proxy")
-	asRegex, _ := cmd.Flags().GetBool("regex")
+	if tun && proxy {
+		return errors.New("cannot use both --tun and --proxy")
+	}
 	var mode *bool
 	if tun || proxy {
 		mode = &tun
 	}
-	if asRegex && len(args) == 0 {
-		return errors.New("missing regex pattern")
-	}
 	ctx := cmd.Context()
 
-	snapshot, err := a.snapshot(ctx)
+	snapshot, err := a.open(cmd)
 	if err != nil {
 		return err
 	}
-	nodes := snapshot.Nodes
-	var key string
-	if len(args) > 0 {
-		key = args[0]
-	} else {
-		if snapshot.Status.Connected {
-			if mode != nil {
-				snapshot, err = a.run(ctx, "Switching to "+strings.ToUpper(modeWord(*mode)), func() error {
-					return a.client.SetTun(ctx, *mode)
-				}, snapshot.Status.NodeRef, mode)
-				if err != nil {
-					return err
-				}
-			}
-			a.report(snapshot)
-			return nil
+	ref := snapshot.Status.NodeRef
+	switch {
+	case len(args) > 0 || !snapshot.Status.Connected:
+		node, matchErr := a.upNode(args, snapshot)
+		if matchErr != nil {
+			return matchErr
 		}
-		if snapshot.Selected.NodeID == "" {
-			return errors.New("no node selected")
-		}
-		key = snapshot.Selected.NodeID
-		if snapshot.Selected.SubscriptionID != "" {
-			nodes = slices.DeleteFunc(nodes, func(node ipc.Node) bool { return node.SubscriptionID != snapshot.Selected.SubscriptionID })
-		}
+		ref = node.NodeRef
+		stop := a.spin("Connecting to " + node.name)
+		err = a.client.Connect(ctx, ref, mode)
+		stop()
+	case mode != nil:
+		stop := a.spin("Switching to " + strings.ToUpper(modeWord(*mode)))
+		err = a.client.SetTun(ctx, *mode)
+		stop()
+	default:
+		a.report(snapshot)
+		return nil
 	}
-	node, err := match(a.terminal, key, "node", nodes, nodeName, asRegex)
+
+	if errors.Is(err, ipc.ErrElevate) {
+		if mode == nil {
+			mode = new(true)
+		}
+		stop := a.spin("Granting permissions")
+		snapshot, err = a.client.AwaitConnection(ctx, ref, mode)
+		stop()
+	} else if err == nil {
+		snapshot, err = a.client.Snapshot(ctx)
+	}
 	if err != nil {
 		return err
 	}
-	snapshot, err = a.run(ctx, "Connecting to "+a.clean(node.Name), func() error {
-		return a.client.Connect(ctx, node.Ref(), mode)
-	}, node.Ref(), mode)
-	if err != nil {
-		return err
+	if st := snapshot.Status; !st.Connected || st.NodeRef != ref || mode != nil && st.Tun != *mode {
+		return errors.New("requested connection is not active")
 	}
 	a.report(snapshot)
 	return nil
@@ -81,27 +77,18 @@ func init() {
 	upCmd.Flags().BoolP("regex", "r", false, "Match node name by regular expression")
 }
 
-func (a *app) run(ctx context.Context, text string, op func() error, ref domain.NodeRef, want *bool) (ipc.Snapshot, error) {
-	stop := a.spin(text)
-	err := op()
-	stop()
-	if err == nil {
-		snapshot, err := a.client.Snapshot(ctx)
-		st := snapshot.Status
-		if err == nil && (!st.Connected || st.NodeRef != ref || want != nil && st.Tun != *want) {
-			return snapshot, errors.New("requested connection is not active")
-		}
-		return snapshot, err
+func (a *app) upNode(args []string, snapshot ipc.Snapshot) (target, error) {
+	if len(args) > 0 {
+		return a.match(upCmd, args[0], snapshot)
 	}
-	if !errors.Is(err, ipc.ErrElevate) {
-		return ipc.Snapshot{}, err
+	if snapshot.Selected.NodeID == "" {
+		return target{}, errors.New("no node selected")
 	}
-	stop = a.spin("Granting permissions")
-	defer stop()
-	if want == nil {
-		want = new(true)
+	node := lookup(snapshot.Selected, snapshot.Nodes)
+	if node.NodeID == "" {
+		return target{}, fmt.Errorf("node %w: %s", errNotFound, snapshot.Selected.NodeID)
 	}
-	return a.client.AwaitConnection(ctx, ref, want)
+	return target{node.Ref(), node.NodeID, a.clean(node.Name)}, nil
 }
 
 func (a *app) report(snapshot ipc.Snapshot) {

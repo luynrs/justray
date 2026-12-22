@@ -1,7 +1,6 @@
 package core
 
 import (
-	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -13,7 +12,7 @@ import (
 )
 
 func (c *Core) SetSettings(ctx context.Context, expected, settings domain.Settings) error {
-	return c.change(ctx, false, func(ctx context.Context) error {
+	return c.change(ctx, func(ctx context.Context) error {
 		settings, err := settings.Normalize()
 		if err != nil {
 			return err
@@ -87,11 +86,10 @@ func (c *Core) SetSettings(ctx context.Context, expected, settings domain.Settin
 }
 
 func (c *Core) SetCollapsed(ctx context.Context, id string, collapsed *bool) error {
-	c.opMu.Lock()
-	defer c.opMu.Unlock()
-	if err := cmp.Or(c.ctx.Err(), ctx.Err()); err != nil {
+	if err := c.lockChange(ctx, true); err != nil {
 		return err
 	}
+	defer c.opMu.Unlock()
 	next := c.current()
 	if _, err := subIndex(next.Subscriptions, id); err != nil {
 		return err
@@ -105,9 +103,5 @@ func (c *Core) SetCollapsed(ctx context.Context, id string, collapsed *bool) err
 	} else {
 		next.Collapsed = slices.Delete(next.Collapsed, i, i+1)
 	}
-	if err := c.commit(next); err != nil {
-		return err
-	}
-	c.publish()
-	return nil
+	return c.commit(next)
 }

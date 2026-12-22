@@ -10,23 +10,16 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/luynrs/justray/internal/client/tui/style"
-	"github.com/luynrs/justray/internal/domain"
 	"github.com/luynrs/justray/internal/ipc"
 )
 
 var probeCmd = &cobra.Command{
-	Use:     "probe [sub | id | name]",
-	Short:   "Probe node latencies",
-	GroupID: cmdGroup,
-	Args:    cobra.MaximumNArgs(1),
+	Use:   "probe [id | name | --regex pattern]",
+	Short: "Probe a node, a subscription or all nodes",
 }
 
 func (a *app) probe(cmd *cobra.Command, args []string) error {
-	asRegex, _ := cmd.Flags().GetBool("regex")
-	if asRegex && len(args) == 0 {
-		return errors.New("missing regex pattern")
-	}
-	snapshot, err := a.snapshot(cmd.Context())
+	snapshot, err := a.open(cmd)
 	if err != nil {
 		return err
 	}
@@ -35,33 +28,16 @@ func (a *app) probe(cmd *cobra.Command, args []string) error {
 		return nil
 	}
 
-	var subID, nodeID, spinnerText string
-	if len(args) == 0 {
-		spinnerText = "Probing nodes"
-	} else {
-		key := args[0]
-		sub, subErr := match(a.terminal, key, "subscription", snapshot.Subscriptions, subName, asRegex)
-		if subErr == nil {
-			subID = sub.SubscriptionID
-			spinnerText = "Probing " + a.clean(sub.Name)
-		} else if !errors.Is(subErr, errNotFound) {
-			return subErr
-		} else {
-			node, nodeErr := match(a.terminal, key, "node", snapshot.Nodes, nodeName, asRegex)
-			if nodeErr == nil {
-				subID = node.SubscriptionID
-				nodeID = node.NodeID
-				spinnerText = "Probing " + a.clean(node.Name)
-			} else if !errors.Is(nodeErr, errNotFound) {
-				return nodeErr
-			} else {
-				return fmt.Errorf("subscription or node %w: %s", errNotFound, key)
-			}
+	item := target{name: "nodes"}
+	if len(args) > 0 {
+		item, err = a.match(cmd, args[0], snapshot)
+		if err != nil {
+			return err
 		}
 	}
 
-	stop := a.spin(spinnerText)
-	probeErr := a.client.Probe(cmd.Context(), subID, nodeID)
+	stop := a.spin("Probing " + item.name)
+	probeErr := a.client.Probe(cmd.Context(), item.SubscriptionID, item.NodeID)
 	stop()
 	if errors.Is(probeErr, context.Canceled) {
 		return probeErr
@@ -75,21 +51,15 @@ func (a *app) probe(cmd *cobra.Command, args []string) error {
 		out(style.Gray.Render("Last known results"))
 	}
 
-	if nodeID != "" {
-		n := lookup(domain.NodeRef{SubscriptionID: subID, NodeID: nodeID}, snapshot.Nodes)
+	if item.NodeID != "" {
+		n := lookup(item.NodeRef, snapshot.Nodes)
 		if n.NodeID == "" {
-			return fmt.Errorf("node %w: %s", errNotFound, nodeID)
+			return fmt.Errorf("node %w: %s", errNotFound, item.NodeID)
 		}
 		if probeErr == nil {
 			a.done("Probed " + a.clean(n.Name))
 		}
-		lat := style.Gray.Render("not tested")
-		if n.Probed && !n.Alive {
-			lat = style.Red.Render(n.Latency())
-		} else if n.Probed {
-			lat = style.Green.Render(n.Latency())
-		}
-		pairs := append([][2]string{{"Latency", lat}}, a.fields(n)...)
+		pairs := append([][2]string{{"Latency", latency(n)}}, a.nodeFields(n)...)
 		if n.Error != "" {
 			pairs = append(pairs, [2]string{"Error", a.clean(n.Error)})
 		}
@@ -97,28 +67,20 @@ func (a *app) probe(cmd *cobra.Command, args []string) error {
 		return probeErr
 	}
 
-	nodes := snapshot.Nodes
 	subs := snapshot.Subscriptions
-	if subID != "" {
-		nodes = slices.DeleteFunc(nodes, func(n ipc.Node) bool { return n.SubscriptionID != subID })
+	if subID := item.SubscriptionID; subID != "" {
 		subs = slices.DeleteFunc(subs, func(s ipc.Subscription) bool { return s.SubscriptionID != subID })
-		name := subID
-		if len(subs) > 0 {
-			name = a.clean(subs[0].Name)
-		}
 		if probeErr == nil {
-			a.done("Probed " + name)
+			a.done("Probed " + item.name)
 		}
-	} else {
+	} else if probeErr == nil {
 		noun := "nodes"
-		if len(nodes) == 1 {
+		if len(snapshot.Nodes) == 1 {
 			noun = "node"
 		}
-		if probeErr == nil {
-			a.done(fmt.Sprintf("Probed %d %s", len(nodes), noun))
-		}
+		a.done(fmt.Sprintf("Probed %d %s", len(snapshot.Nodes), noun))
 	}
-	a.tree(subs, nodes)
+	a.tree(subs, snapshot.Nodes)
 	return probeErr
 }
 

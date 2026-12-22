@@ -5,15 +5,12 @@ import (
 	"errors"
 
 	"github.com/spf13/cobra"
-
-	"github.com/luynrs/justray/internal/client/tui/style"
 )
 
 var statusCmd = &cobra.Command{
-	Use:     "status",
-	Short:   "Show status",
-	GroupID: cmdGroup,
-	Args:    cobra.NoArgs,
+	Use:   "status",
+	Short: "Show status",
+	Args:  cobra.NoArgs,
 }
 
 func init() {
@@ -21,7 +18,7 @@ func init() {
 }
 
 func (a *app) status(cmd *cobra.Command, _ []string) error {
-	snapshot, err := a.snapshot(cmd.Context())
+	snapshot, err := a.open(cmd)
 	if err != nil {
 		return err
 	}
@@ -67,20 +64,13 @@ func (a *app) status(cmd *cobra.Command, _ []string) error {
 		return errors.New(st.Error)
 	}
 	a.headline(st)
-	if st.Error != "" {
-		out(style.Yellow.Render("Warning: " + a.clean(st.Error)))
-	}
+	a.warn(st.Error)
 
 	if st.Connected {
 		a.details(st, snapshot.Nodes)
-		return nil
-	}
-
-	if ref := snapshot.Selected; ref.NodeID != "" {
-		if node := lookup(ref, snapshot.Nodes); node.NodeID != "" {
-			details := [][2]string{{"Last node", a.name(node.Name, node.NodeID)}}
-			fields(append(details, a.fields(node)...)...)
-		}
+	} else if node := lookup(snapshot.Selected, snapshot.Nodes); node.NodeID != "" {
+		details := [][2]string{{"Last node", a.name(node.Name, node.NodeID)}}
+		fields(append(details, a.nodeFields(node)...)...)
 	}
 	return nil
 }

@@ -113,6 +113,9 @@ func (c *Core) commit(state store.State) error {
 	c.stMu.Lock()
 	state.Settings.Autostart = c.state.Settings.Autostart
 	c.state = state
+	if c.changing == nil {
+		c.publishLocked()
+	}
 	c.stMu.Unlock()
 	return nil
 }

@@ -41,6 +41,7 @@ import (
 	"github.com/sagernet/sing/common/json"
 
 	"github.com/luynrs/justray/internal/daemon/store"
+	"github.com/luynrs/justray/internal/domain"
 	"github.com/luynrs/justray/internal/ipc"
 	"github.com/luynrs/justray/internal/platform/elevate"
 )
@@ -62,15 +63,25 @@ func TestStartup(t *testing.T) {
 	_ = listener.Close()
 	must(t, os.WriteFile(ipc.Config(dir), fmt.Appendf(nil, `{"general":{"log_level":"info"},"connection":{"port":%d}}`, port), 0o600))
 	client := ipc.New(ipc.Socket(dir))
-	run := func(args ...string) string {
-		t.Helper()
+	invoke := func(args ...string) ([]byte, error) {
 		ctx, cancel := context.WithTimeout(t.Context(), 15*time.Second)
 		defer cancel()
-		output, err := exec.CommandContext(ctx, filepath.Join(bin, "justray"), args...).CombinedOutput()
+		return exec.CommandContext(ctx, filepath.Join(bin, "justray"), args...).CombinedOutput()
+	}
+	run := func(args ...string) string {
+		t.Helper()
+		output, err := invoke(args...)
 		if err != nil {
 			t.Fatalf("%v: %s, %v", args, output, err)
 		}
 		return string(output)
+	}
+	fails := func(want string, args ...string) {
+		t.Helper()
+		output, err := invoke(args...)
+		if err == nil || !bytes.Contains(output, []byte(want)) {
+			t.Fatalf("%v: expected %q, got %s, %v", args, want, output, err)
+		}
 	}
 	t.Cleanup(func() { _ = client.Shutdown(context.Background()) })
 	start := func() <-chan struct{} {
@@ -99,11 +110,29 @@ func TestStartup(t *testing.T) {
 			t.Fatalf("connection: %+v", snapshot.Status)
 		}
 	}
+	must(t, os.Remove(filepath.Dir(ipc.Socket(dir))))
+	run("down")
+	fails("regex", "up", "--regex")
+	fails("regex", "probe", "-r", "[")
+	if _, err := os.Stat(filepath.Dir(ipc.Socket(dir))); !os.IsNotExist(err) {
+		t.Fatalf("unexpected IPC directory: %v", err)
+	}
 	stopped := exec.Command(filepath.Join(bin, "justray"), "stop")
 	if output, err := stopped.CombinedOutput(); err == nil || stopped.ProcessState.ExitCode() != 2 {
 		t.Fatalf("stop without daemon: %s, %v", output, err)
 	}
 	run("sub", "add", "socks://127.0.0.1:19090#fixture")
+	added := run("sub", "add", "socks://127.0.0.1:19091#DE")
+	if s, err := client.Snapshot(t.Context()); err != nil || len(s.Nodes) != 2 || len(s.Nodes[1].NodeID) < 8 || !strings.Contains(added, s.Nodes[1].NodeID[:8]) {
+		t.Fatalf("missing added node ID: %s, %v", added, err)
+	}
+	run("sub", "remove", "DE")
+	if s, err := client.Snapshot(t.Context()); err != nil || len(s.Nodes) != 1 || s.Nodes[0].Name != "fixture" {
+		t.Fatalf("wrong node removed: %+v, %v", s.Nodes, err)
+	}
+	if output := run("sub", "refresh"); !strings.Contains(output, "No refreshable subscriptions") {
+		t.Fatalf("manual subscriptions: %s", output)
+	}
 	if output := run("status"); !strings.Contains(output, "Disconnected") {
 		t.Fatalf("disconnected status: %s", output)
 	}
@@ -142,9 +171,7 @@ func TestStartup(t *testing.T) {
 		}
 	}
 	refreshFails.Store(true)
-	if output, err := exec.Command(filepath.Join(bin, "justray"), "sub", "refresh").CombinedOutput(); err == nil {
-		t.Fatalf("subscription failures reported success: %s, %v", output, err)
-	}
+	fails("503", "sub", "refresh")
 	run("stop")
 	srv := httptest.NewTLSServer(nil)
 	cert := srv.TLS.Certificates[0]
@@ -426,6 +453,21 @@ func TestStartup(t *testing.T) {
 	}
 	_ = listener.Close()
 	run("stop")
+
+	broken := store.Subscription{
+		ID: "default", Name: "Default",
+		Nodes: []domain.Node{{Name: "Paris"}, {ID: "abcd1234", Name: "Oslo"}},
+	}
+	must(t, disk.SaveState(store.State{Subscriptions: []store.Subscription{broken}}))
+	before, err := os.ReadFile(ipc.State(dir))
+	must(t, err)
+	fails("missing ID", "sub", "remove", "Paris")
+	fails("missing ID", "probe", "Paris")
+	fails("missing ID", "up", "--proxy", "Paris")
+	run("stop")
+	if after, err := os.ReadFile(ipc.State(dir)); err != nil || !bytes.Equal(before, after) {
+		t.Fatalf("state changed after missing ID: %s, %v", after, err)
+	}
 
 	if runtime.GOOS != "linux" || !elevate.Needed(syscall.EPERM) {
 		return

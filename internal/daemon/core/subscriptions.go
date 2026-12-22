@@ -3,6 +3,7 @@ package core
 import (
 	"cmp"
 	"context"
+	"errors"
 	"fmt"
 	"slices"
 	"strings"
@@ -30,25 +31,26 @@ func (c *Core) AddSubscription(ctx context.Context, rawURL string) (ipc.Subscrip
 	if err != nil {
 		return ipc.Subscription{}, err
 	}
-	err = c.change(ctx, true, func(context.Context) error {
-		next := c.current()
-		for i := range sub.Nodes {
-			sub.Nodes[i].ID = store.NewNodeID()
+	for i := range sub.Nodes {
+		sub.Nodes[i].ID = store.NewNodeID()
+	}
+	if err := c.lockChange(ctx, true); err != nil {
+		return ipc.Subscription{}, err
+	}
+	defer c.opMu.Unlock()
+	next := c.current()
+	if parser.IsLink(sub.URL) {
+		i, err := subIndex(next.Subscriptions, "default")
+		if err != nil {
+			i = len(next.Subscriptions)
+			next.Subscriptions = append(next.Subscriptions, store.Subscription{ID: "default", Name: "Default"})
 		}
-		if parser.IsLink(sub.URL) {
-			i, err := subIndex(next.Subscriptions, "default")
-			if err != nil {
-				i = len(next.Subscriptions)
-				next.Subscriptions = append(next.Subscriptions, store.Subscription{ID: "default", Name: "Default"})
-			}
-			next.Subscriptions[i].Nodes = append(slices.Clone(next.Subscriptions[i].Nodes), sub.Nodes...)
-			sub = next.Subscriptions[i]
-		} else {
-			next.Subscriptions = append(next.Subscriptions, sub)
-		}
-		return c.commit(next)
-	})
-	if err != nil {
+		next.Subscriptions[i].Nodes = slices.Concat(next.Subscriptions[i].Nodes, sub.Nodes)
+		sub = next.Subscriptions[i]
+	} else {
+		next.Subscriptions = append(next.Subscriptions, sub)
+	}
+	if err := c.commit(next); err != nil {
 		return ipc.Subscription{}, err
 	}
 	return subView(sub, false), nil
@@ -121,30 +123,46 @@ func assign(nodes, previous []domain.Node) []string {
 }
 
 func (c *Core) RemoveSubscription(ctx context.Context, id string) error {
-	return c.change(ctx, false, func(ctx context.Context) error {
+	return c.change(ctx, func(ctx context.Context) error {
 		next := c.current()
-		count := len(next.Subscriptions)
-		next.Subscriptions = slices.DeleteFunc(next.Subscriptions, func(sub store.Subscription) bool {
-			return sub.ID == id
-		})
-		if len(next.Subscriptions) == count {
-			return fmt.Errorf("subscription not found: %s", id)
+		i, err := subIndex(next.Subscriptions, id)
+		if err != nil {
+			return err
 		}
-		dropConn := c.sanitizeRefs(&next, store.Subscription{ID: id})
-		next.Collapsed = slices.DeleteFunc(next.Collapsed, func(s string) bool { return s == id })
-		return c.finishDisconnect(ctx, next, dropConn)
+		return c.removeSubscription(ctx, next, i)
 	})
 }
 
+func (c *Core) removeSubscription(ctx context.Context, next store.State, i int) error {
+	id := next.Subscriptions[i].ID
+	next.Subscriptions = slices.Delete(next.Subscriptions, i, i+1)
+	next.Collapsed = slices.DeleteFunc(next.Collapsed, func(s string) bool { return s == id })
+	drop := c.sanitizeRefs(&next, store.Subscription{ID: id})
+	return c.finishDisconnect(ctx, next, drop)
+}
+
 func (c *Core) RemoveNode(ctx context.Context, ref domain.NodeRef) error {
-	return c.change(ctx, false, func(ctx context.Context) error {
+	if ref.NodeID == "" {
+		return errors.New("missing node ID")
+	}
+	return c.change(ctx, func(ctx context.Context) error {
 		next := c.current()
 		match := func(n domain.Node) bool { return n.ID == ref.NodeID }
 		for i, sub := range next.Subscriptions {
-			if sub.URL != "" || ref.SubscriptionID != "" && sub.ID != ref.SubscriptionID || !slices.ContainsFunc(sub.Nodes, match) {
+			if sub.URL != "" || ref.SubscriptionID != "" && sub.ID != ref.SubscriptionID {
 				continue
 			}
-			sub.Nodes = slices.DeleteFunc(slices.Clone(sub.Nodes), match)
+			j := slices.IndexFunc(sub.Nodes, match)
+			if j < 0 {
+				continue
+			}
+			if len(sub.Nodes) == 1 {
+				return c.removeSubscription(ctx, next, i)
+			}
+			if slices.ContainsFunc(sub.Nodes[j+1:], match) {
+				return fmt.Errorf("ambiguous node ID: %s", ref.NodeID)
+			}
+			sub.Nodes = slices.Concat(sub.Nodes[:j], sub.Nodes[j+1:])
 			next.Subscriptions[i] = sub
 			drop := c.sanitizeRefs(&next, sub)
 			return c.finishDisconnect(ctx, next, drop)
@@ -154,14 +172,10 @@ func (c *Core) RemoveNode(ctx context.Context, ref domain.NodeRef) error {
 }
 
 func (c *Core) MoveSubscription(ctx context.Context, id string, dir int) error {
-	c.opMu.Lock()
-	defer c.opMu.Unlock()
-	if err := cmp.Or(c.ctx.Err(), ctx.Err()); err != nil {
+	if err := c.lockChange(ctx, true); err != nil {
 		return err
 	}
-	if c.changing != nil {
-		return errChanging
-	}
+	defer c.opMu.Unlock()
 	next := c.current()
 	i, err := subIndex(next.Subscriptions, id)
 	if err != nil {
@@ -170,9 +184,5 @@ func (c *Core) MoveSubscription(ctx context.Context, id string, dir int) error {
 	if !domain.Reorder(next.Subscriptions, i, dir) {
 		return nil
 	}
-	if err := c.commit(next); err != nil {
-		return err
-	}
-	c.publish()
-	return nil
+	return c.commit(next)
 }

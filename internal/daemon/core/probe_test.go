@@ -163,6 +163,11 @@ func TestProbeOverlap(t *testing.T) {
 			t.Fatal("node 1 did not finish while node 0 was running")
 		}
 	}
+	_, err := app.AddSubscription(ctx, "socks://127.0.0.1:1080#extra")
+	must(t, err)
+	if s := app.Snapshot(); len(s.Nodes) != 3 || !s.Nodes[0].Probing || !s.Nodes[1].Probed {
+		t.Fatalf("adding a node interrupted the probe: %+v", s.Nodes)
+	}
 	close(release["0"])
 	for _, done := range []chan error{first, batch} {
 		select {
