@@ -47,7 +47,7 @@ func startTestBox(t *testing.T, ctx context.Context, options option.Options) *sb
 }
 
 func TestRebuilds(t *testing.T) {
-	settings, _ := (domain.Settings{}).Normalize()
+	prev, _ := (domain.Settings{}).Normalize()
 	for name, change := range map[string]func(*domain.Settings){
 		"port":       func(next *domain.Settings) { next.Port++ },
 		"DNS":        func(next *domain.Settings) { next.DNS = "1.1.1.1" },
@@ -55,9 +55,9 @@ func TestRebuilds(t *testing.T) {
 		"routing":    func(next *domain.Settings) { next.Mode = "direct all" },
 		"rules":      func(next *domain.Settings) { next.Block = []string{"example.test"} },
 	} {
-		changed := settings
-		change(&changed)
-		if !rebuilds(settings, changed, true) {
+		next := prev
+		change(&next)
+		if !rebuilds(prev, next, true) {
 			t.Errorf("%s change did not restart the engine", name)
 		}
 	}
@@ -66,9 +66,9 @@ func TestRebuilds(t *testing.T) {
 		"refresh": func(next *domain.Settings) { next.RefreshEvery++ },
 		"display": func(next *domain.Settings) { next.Emoji = "on" },
 	} {
-		changed := settings
-		change(&changed)
-		if rebuilds(settings, changed, true) {
+		next := prev
+		change(&next)
+		if rebuilds(prev, next, true) {
 			t.Errorf("%s change restarted the engine", name)
 		}
 	}
@@ -117,24 +117,24 @@ func TestNodeSwitch(t *testing.T) {
 	instance := box.inst
 	proxy := box.proxy()
 	for _, nodeID := range []string{first.ID, second.ID} {
-		previous := proxy.Selected("tcp").(*nodeRuntime)
+		prev := proxy.Selected("tcp").(*nodeRuntime)
 		closed := false
-		release := previous.AttachConnection(common.Closer(func() error { closed = true; return nil }))
+		release := prev.AttachConnection(common.Closer(func() error { closed = true; return nil }))
 		second.ID = nodeID
 		must(t, box.Apply(t.Context(), Spec{Node: second, Settings: settings}))
-		late := previous.AttachConnection(io.NopCloser(nil))
+		late := prev.AttachConnection(io.NopCloser(nil))
 		release()
-		if previous.ctx.Err() != nil || closed != (nodeID != first.ID) {
-			t.Fatalf("switch to %s: connection closed = %v, outbound error = %v", nodeID, closed, previous.ctx.Err())
+		if prev.ctx.Err() != nil || closed != (nodeID != first.ID) {
+			t.Fatalf("switch to %s: connection closed = %v, outbound error = %v", nodeID, closed, prev.ctx.Err())
 		}
 		late()
 		if nodeID == first.ID {
 			select {
-			case <-previous.ctx.Done():
+			case <-prev.ctx.Done():
 			case <-time.After(2 * time.Second):
 				t.Fatal("last connection did not release its outbound")
 			}
-		} else if proxy.current.Load() != previous {
+		} else if proxy.current.Load() != prev {
 			t.Fatal("changing only the node ID replaced the active proxy")
 		}
 		request()

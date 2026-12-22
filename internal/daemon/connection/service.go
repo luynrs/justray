@@ -95,8 +95,8 @@ func (s *Service) apply(ctx context.Context, n domain.Node, ref domain.NodeRef, 
 		return errors.New("insecure TLS is not supported")
 	}
 
-	previous := s.Status()
-	started := previous.StartedAt
+	prev := s.Status()
+	started := prev.StartedAt
 	creating := !s.eng.Running()
 
 	if creating {
@@ -121,7 +121,7 @@ func (s *Service) apply(ctx context.Context, n domain.Node, ref domain.NodeRef, 
 		started = time.Now()
 	}
 	s.status.Store(&ipc.Status{Connected: true, NodeRef: ref, NodeName: n.Name, StartedAt: started, Tun: tun, Port: settings.Port})
-	if previous.NodeRef != ref || resetStarted {
+	if prev.NodeRef != ref || resetStarted {
 		log.Info("connected to ", n.Name, " (", outbound.ProtocolName(n), ", ", domain.ServerAddress(n.Server, n.Port), ")")
 	}
 	return nil

@@ -30,29 +30,29 @@ func TestRefreshReality(t *testing.T) {
 	app := testCore(t, fake, store.State{})
 	sub, err := app.AddSubscription(t.Context(), server.URL)
 	must(t, err)
-	before := app.Snapshot().Nodes
-	must(t, app.Connect(t.Context(), before[0].NodeID, sub.SubscriptionID, nil))
-	oldIDs := make(map[string]bool)
+	prev := app.Snapshot()
+	must(t, app.Connect(t.Context(), prev.Nodes[0].NodeID, sub.SubscriptionID, nil))
+	prevIDs := make(map[string]bool)
 	app.stMu.Lock()
-	for _, n := range before {
-		oldIDs[n.NodeID] = true
+	for _, n := range prev.Nodes {
+		prevIDs[n.NodeID] = true
 		app.probes[n.Ref()] = engine.Result{Alive: true}
 	}
 	app.stMu.Unlock()
 	set("5678#node", "abcd#renamed", "4444#split", "5555#split", "6666#merge", "4444#both", "5555#both")
 	must(t, app.RefreshSubscriptions(t.Context()))
-	after := app.Snapshot()
-	if !after.Status.Connected || after.Status.NodeRef != before[0].Ref() {
-		t.Fatalf("refresh lost connection: %+v", after.Status)
+	next := app.Snapshot()
+	if !next.Status.Connected || next.Status.NodeRef != prev.Nodes[0].Ref() {
+		t.Fatalf("refresh lost connection: %+v", next.Status)
 	}
 	if fake.spec.Node.Reality == nil || fake.spec.Node.Reality.ShortID != "5678" {
 		t.Fatalf("refresh kept stale Reality options: %+v", fake.spec.Node.Reality)
 	}
-	if after.Nodes[0].Probed || !after.Nodes[1].Probed || after.Nodes[1].Ref() != before[1].Ref() {
+	if next.Nodes[0].Probed || !next.Nodes[1].Probed || next.Nodes[1].Ref() != prev.Nodes[1].Ref() {
 		t.Fatal("only the renamed node should retain its probe")
 	}
-	for _, n := range after.Nodes[2:] {
-		if n.NodeID == "" || oldIDs[n.NodeID] {
+	for _, n := range next.Nodes[2:] {
+		if n.NodeID == "" || prevIDs[n.NodeID] {
 			t.Fatalf("ambiguous profile inherited an ID: %q", n.NodeID)
 		}
 	}

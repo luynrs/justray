@@ -127,8 +127,8 @@ func TestWatchLifecycle(t *testing.T) {
 			t.Fatalf("version %q: %+v, %v", ver, resp, err)
 		}
 	}
-	if current, err := client.Snapshot(t.Context()); err != nil || current.Status.Tun {
-		t.Fatalf("rejected request changed state: %+v, %v", current, err)
+	if got, err := client.Snapshot(t.Context()); err != nil || got.Status.Tun {
+		t.Fatalf("rejected request changed state: %+v, %v", got, err)
 	}
 
 	link := "vless://11111111-1111-1111-1111-111111111111@127.0.0.1:443?security=tls&type=xhttp&extra=" + url.QueryEscape(`{"serverMaxHeaderBytes":16384,"sessionIDPlacement":"query"}`)
@@ -154,29 +154,30 @@ func TestWatchLifecycle(t *testing.T) {
 	if err := readSnapshot(); err != nil || !snapshot.Status.Tun {
 		t.Fatalf("TUN snapshot: %+v, %v", snapshot, err)
 	}
-	settings := snapshot.Settings
-	settings.DNS = "1.1.1.1"
-	settings.Details = domain.Details{Address: "off", Transport: "on", Protocol: "off"}
-	must(t, client.SetSettings(t.Context(), snapshot.Settings, settings))
-	if err := readSnapshot(); err != nil || !snapshot.Settings.Equal(settings) {
+	prev := snapshot.Settings
+	next := prev
+	next.DNS = "1.1.1.1"
+	next.Details = domain.Details{Address: "off", Transport: "on", Protocol: "off"}
+	must(t, client.SetSettings(t.Context(), prev, next))
+	if err := readSnapshot(); err != nil || !snapshot.Settings.Equal(next) {
 		t.Fatalf("saved settings snapshot: %+v, %v", snapshot.Settings, err)
 	}
+	prev = snapshot.Settings
 	for _, invalid := range []domain.Details{
 		{Address: "invalid", Transport: "on", Protocol: "off"},
 		{Address: "off", Transport: "invalid", Protocol: "off"},
 		{Address: "off", Transport: "on", Protocol: "invalid"},
 	} {
-		settings.Details = invalid
-		if err := client.SetSettings(t.Context(), snapshot.Settings, settings); err == nil {
+		next.Details = invalid
+		if err := client.SetSettings(t.Context(), prev, next); err == nil {
 			t.Fatalf("invalid node details accepted: %+v", invalid)
 		}
 	}
-	current, err := client.Snapshot(t.Context())
-	if err != nil || !current.Settings.Equal(snapshot.Settings) {
-		t.Fatalf("rejected settings changed state: %+v, %v", current.Settings, err)
+	if got, err := client.Snapshot(t.Context()); err != nil || !prev.Equal(got.Settings) {
+		t.Fatalf("rejected settings changed state: %+v, %v", got.Settings, err)
 	}
 	saved, err := (store.Disk{Dir: dir}).Load()
-	if err != nil || saved.Settings.Details != snapshot.Settings.Details || saved.Settings.DNS != snapshot.Settings.DNS {
+	if err != nil || saved.Settings.Details != prev.Details || saved.Settings.DNS != prev.DNS {
 		t.Fatalf("persisted settings: %+v, %v", saved.Settings, err)
 	}
 	config, err := os.ReadFile(ipc.Config(dir))
@@ -252,10 +253,11 @@ func TestSubscriptionRefresh(t *testing.T) {
 	client := ipc.New(listener.Addr().String())
 	added, err := client.AddSubscription(t.Context(), source.URL)
 	must(t, err)
-	before, err := disk.Load()
+	prevState, err := disk.Load()
 	must(t, err)
-	if nodes := before.Subscriptions[0].Nodes; len(nodes) != 2 || nodes[0].ID == nodes[1].ID {
-		t.Fatalf("duplicate links were merged or given the same ID: %d nodes", len(nodes))
+	prev := prevState.Subscriptions[0].Nodes
+	if len(prev) != 2 || prev[0].ID == prev[1].ID {
+		t.Fatalf("duplicate links were merged or given the same ID: %d nodes", len(prev))
 	}
 	refresh := func(t *testing.T, content string) store.State {
 		t.Helper()
@@ -346,20 +348,19 @@ func TestSubscriptionRefresh(t *testing.T) {
 			if err := client.RefreshSubscriptions(t.Context(), added.SubscriptionID); err == nil {
 				t.Fatalf("refresh error: %v", err)
 			}
-			after, err := disk.Load()
-			if err != nil || !reflect.DeepEqual(after.Subscriptions, before.Subscriptions) {
-				t.Fatalf("failed refresh changed subscriptions: before=%+v after=%+v err=%v", before.Subscriptions, after.Subscriptions, err)
+			nextState, err := disk.Load()
+			if err != nil || !reflect.DeepEqual(prevState.Subscriptions, nextState.Subscriptions) {
+				t.Fatalf("failed refresh changed subscriptions: prev=%+v next=%+v err=%v", prevState.Subscriptions, nextState.Subscriptions, err)
 			}
 		})
 	}
-	after := refresh(t, second+"\n"+first)
-	old, current := before.Subscriptions[0].Nodes, after.Subscriptions[0].Nodes
-	if len(current) != 2 || current[0].ID != old[1].ID || current[1].ID != old[0].ID {
+	next := refresh(t, second+"\n"+first).Subscriptions[0].Nodes
+	if len(next) != 2 || next[0].ID != prev[1].ID || next[1].ID != prev[0].ID {
 		t.Fatal("refresh did not preserve separate IDs across reordering")
 	}
 	renamed := refresh(t, first+"-renamed\n"+second+"\n"+second).Subscriptions[0].Nodes
-	if len(renamed) != 3 || renamed[0].ID != old[0].ID || renamed[1].ID != old[1].ID ||
-		renamed[2].ID == "" || renamed[2].ID == old[0].ID || renamed[2].ID == old[1].ID {
+	if len(renamed) != 3 || renamed[0].ID != prev[0].ID || renamed[1].ID != prev[1].ID ||
+		renamed[2].ID == "" || renamed[2].ID == prev[0].ID || renamed[2].ID == prev[1].ID {
 		t.Fatal("renaming and duplicating nodes did not preserve exact matches")
 	}
 	nodeConfig := func(fields string) (string, string) {
@@ -377,13 +378,13 @@ func TestSubscriptionRefresh(t *testing.T) {
 		{`"type":"hysteria","tls":{"enabled":true},"auth_str":"pass"`, `"type":"hysteria","tls":{"enabled":true},"auth":"cGFzcw=="`},
 		{`"type":"http","tls":{"enabled":true}`, `"type":"http","tls":{"enabled":true,"server_name":"example.com"}`},
 	} {
-		id, config := nodeConfig(pair[0])
-		if next, key := nodeConfig(pair[1]); next != id || key != config {
+		prevID, prevConfig := nodeConfig(pair[0])
+		if nextID, nextConfig := nodeConfig(pair[1]); prevID != nextID || prevConfig != nextConfig {
 			t.Errorf("equivalent options changed ID or configuration: %s", pair[0])
 		}
 	}
-	id, config := nodeConfig(vless)
-	if next, key := nodeConfig(vless + `,"packet_encoding":""`); next != id || key == config {
+	prevID, prevConfig := nodeConfig(vless)
+	if nextID, nextConfig := nodeConfig(vless + `,"packet_encoding":""`); prevID != nextID || prevConfig == nextConfig {
 		t.Fatal("packet encoding should change the configuration and preserve the node ID")
 	}
 	shadowsocks := "ss://" + base64.StdEncoding.EncodeToString([]byte("aes-256-gcm:pa%2Fss@word@example.com:8388")) + "#ss"
@@ -516,8 +517,8 @@ func TestSubscriptionRefresh(t *testing.T) {
 		},
 	} {
 		t.Run(fixture.name, func(t *testing.T) {
-			after := refresh(t, fixture.content)
-			nodes := after.Subscriptions[0].Nodes
+			sub := refresh(t, fixture.content).Subscriptions[0]
+			nodes := sub.Nodes
 			if len(nodes) != len(fixture.nodes) {
 				t.Fatalf("imported %d nodes, want %d: %+v", len(nodes), len(fixture.nodes), nodes)
 			}
@@ -532,7 +533,7 @@ func TestSubscriptionRefresh(t *testing.T) {
 					t.Fatalf("node %d: got %+v, want %+v", i, node, expected)
 				}
 			}
-			warning := after.Subscriptions[0].Warning
+			warning := sub.Warning
 			if fixture.skipped == 0 && warning != "" || fixture.skipped != 0 && warning == "" || strings.Contains(warning, "secret") {
 				t.Fatalf("unexpected warning: %q", warning)
 			}
@@ -547,8 +548,8 @@ func TestSubscriptionRefresh(t *testing.T) {
 		{"aes-256-gcm:p@example.com:8388#remark@new.example:443", "p", "remark@new.example:443"},
 	} {
 		t.Run("legacy shadowsocks/"+fixture.password+"/"+fixture.name, func(t *testing.T) {
-			after := refresh(t, "ss://"+base64.StdEncoding.EncodeToString([]byte(fixture.content)))
-			if nodes := after.Subscriptions[0].Nodes; len(nodes) != 1 || nodes[0].Protocol != domain.SS || nodes[0].Server != "example.com" || nodes[0].Port != 8388 || nodes[0].Auth.Password != fixture.password || nodes[0].Name != fixture.name {
+			nodes := refresh(t, "ss://"+base64.StdEncoding.EncodeToString([]byte(fixture.content))).Subscriptions[0].Nodes
+			if len(nodes) != 1 || nodes[0].Protocol != domain.SS || nodes[0].Server != "example.com" || nodes[0].Port != 8388 || nodes[0].Auth.Password != fixture.password || nodes[0].Name != fixture.name {
 				t.Fatalf("legacy shadowsocks credentials or metadata changed: %+v", nodes)
 			}
 		})
@@ -562,11 +563,11 @@ func TestSubscriptionRefresh(t *testing.T) {
 		"serverName=tls.example":              "tls.example",
 	} {
 		t.Run("shadowtls hostname/"+query, func(t *testing.T) {
-			after := refresh(t, "shadowtls://secret@proxy.example:443?"+query)
-			if len(after.Subscriptions[0].Nodes) != 1 {
-				t.Fatalf("shadowtls refresh: %+v", after.Subscriptions)
+			sub := refresh(t, "shadowtls://secret@proxy.example:443?"+query).Subscriptions[0]
+			if len(sub.Nodes) != 1 {
+				t.Fatalf("shadowtls refresh: %+v", sub)
 			}
-			node := after.Subscriptions[0].Nodes[0]
+			node := sub.Nodes[0]
 			if node.TLS == nil || node.ShadowTLS == nil || node.TLS.SNI != hostname || node.ShadowTLS.SNI != hostname {
 				t.Fatalf("shadowtls hostname %q: TLS=%+v, ShadowTLS=%+v", hostname, node.TLS, node.ShadowTLS)
 			}
@@ -598,20 +599,21 @@ func TestSubscriptionRefresh(t *testing.T) {
 		"xray unknown":            `{"outbounds":[{"protocol":"trojan","settings":{"servers":[{"address":"example.com","port":443,"password":"secret"}]}},{"protocol":"future-proxy","tag":"unknown"}]}`,
 	} {
 		t.Run(name, func(t *testing.T) {
-			after := refresh(t, content)
-			if len(after.Subscriptions[0].Nodes) != 1 || after.Subscriptions[0].Warning == "" || strings.Contains(after.Subscriptions[0].Warning, "secret") {
-				t.Fatalf("mixed refresh did not save the node and warning: %+v", after.Subscriptions)
+			prev := refresh(t, content)
+			sub := prev.Subscriptions[0]
+			if len(sub.Nodes) != 1 || sub.Warning == "" || strings.Contains(sub.Warning, "secret") {
+				t.Fatalf("mixed refresh did not save the node and warning: %+v", prev.Subscriptions)
 			}
 			if name == "sing-box hy2 zero" || name == "sing-box hy2 maximum" {
 				expected := 0
 				if name == "sing-box hy2 maximum" {
 					expected = math.MaxInt / 125000
 				}
-				if node := after.Subscriptions[0].Nodes[0]; node.Protocol != domain.HY2 || node.UpMbps != expected || node.DownMbps != expected {
+				if node := sub.Nodes[0]; node.Protocol != domain.HY2 || node.UpMbps != expected || node.DownMbps != expected {
 					t.Fatalf("HY2 refresh changed bandwidth: %+v", node)
 				}
 			}
-			if node := after.Subscriptions[0].Nodes[0]; name == "clash hy2 bandwidth" && (node.Protocol != domain.HY2 || node.UpMbps != 50 || node.DownMbps != 200) {
+			if node := sub.Nodes[0]; name == "clash hy2 bandwidth" && (node.Protocol != domain.HY2 || node.UpMbps != 50 || node.DownMbps != 200) {
 				t.Fatalf("Clash HY2 refresh changed bandwidth: %+v", node)
 			}
 			if strings.HasPrefix(name, "sing-box") {
@@ -624,8 +626,8 @@ func TestSubscriptionRefresh(t *testing.T) {
 			if err := client.RefreshSubscriptions(t.Context(), added.SubscriptionID); err == nil {
 				t.Fatal("unsupported-only refresh succeeded")
 			}
-			unchanged, err := disk.Load()
-			if err != nil || !reflect.DeepEqual(unchanged.Subscriptions, after.Subscriptions) {
+			next, err := disk.Load()
+			if err != nil || !reflect.DeepEqual(prev.Subscriptions, next.Subscriptions) {
 				t.Fatalf("unsupported-only refresh changed saved nodes: %v", err)
 			}
 		})

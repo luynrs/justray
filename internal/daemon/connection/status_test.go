@@ -41,7 +41,7 @@ func TestStatusOperations(t *testing.T) {
 		t.Run(operation, func(t *testing.T) {
 			entered, release := make(chan struct{}), make(chan struct{})
 			block := func() { close(entered); <-release }
-			previous := service.Status()
+			prev := service.Status()
 			var run func() error
 			switch operation {
 			case "connect":
@@ -54,7 +54,7 @@ func TestStatusOperations(t *testing.T) {
 			case "disconnect":
 				fake.stopping = block
 				run = func() error { return service.Disconnect(t.Context()) }
-				previous = ipc.Status{}
+				prev = ipc.Status{}
 			}
 			done := make(chan error, 1)
 			go func() { done <- run() }()
@@ -62,9 +62,9 @@ func TestStatusOperations(t *testing.T) {
 			read := make(chan ipc.Status, 1)
 			go func() { read <- service.Status() }()
 			select {
-			case status := <-read:
-				if status != previous {
-					t.Errorf("in-flight status=%+v, want %+v", status, previous)
+			case next := <-read:
+				if prev != next {
+					t.Errorf("in-flight status: want %+v, got %+v", prev, next)
 				}
 			case <-time.After(time.Second):
 				t.Error("status read blocked on the engine")

@@ -331,8 +331,8 @@ func TestStartup(t *testing.T) {
 	if peerSub == "" {
 		t.Fatal("WG peer missing from subscription")
 	}
-	settings := snapshot.Settings
-	autostart := settings.Autostart == "on"
+	prev := snapshot.Settings
+	autostart := prev.Autostart == "on"
 	trafficClient := &http.Client{Transport: &http.Transport{
 		Proxy: http.ProxyURL(&url.URL{Scheme: "http", Host: fmt.Sprintf("127.0.0.1:%d", port)}), DisableKeepAlives: true,
 	}, Timeout: 5 * time.Second}
@@ -340,11 +340,12 @@ func TestStartup(t *testing.T) {
 	probeAddress := netip.MustParseAddr("198.18.0.0")
 	nextURL := func() string {
 		t.Helper()
-		previous := settings
+		next := prev
 		probeAddress = probeAddress.Next()
-		settings.ProbeURL = "http://" + probeAddress.String() + "/"
-		must(t, client.SetSettings(t.Context(), previous, settings))
-		return settings.ProbeURL
+		next.ProbeURL = "http://" + probeAddress.String() + "/"
+		must(t, client.SetSettings(t.Context(), prev, next))
+		prev = next
+		return next.ProbeURL
 	}
 	traffic := func(protocol string) {
 		t.Helper()
@@ -459,14 +460,14 @@ func TestStartup(t *testing.T) {
 		Nodes: []domain.Node{{Name: "Paris"}, {ID: "abcd1234", Name: "Oslo"}},
 	}
 	must(t, disk.SaveState(store.State{Subscriptions: []store.Subscription{broken}}))
-	before, err := os.ReadFile(ipc.State(dir))
+	prevState, err := os.ReadFile(ipc.State(dir))
 	must(t, err)
 	fails("missing ID", "sub", "remove", "Paris")
 	fails("missing ID", "probe", "Paris")
 	fails("missing ID", "up", "--proxy", "Paris")
 	run("stop")
-	if after, err := os.ReadFile(ipc.State(dir)); err != nil || !bytes.Equal(before, after) {
-		t.Fatalf("state changed after missing ID: %s, %v", after, err)
+	if nextState, err := os.ReadFile(ipc.State(dir)); err != nil || !bytes.Equal(prevState, nextState) {
+		t.Fatalf("state changed after missing ID: %s, %v", nextState, err)
 	}
 
 	if runtime.GOOS != "linux" || !elevate.Needed(syscall.EPERM) {

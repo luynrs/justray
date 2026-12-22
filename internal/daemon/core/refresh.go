@@ -163,7 +163,7 @@ func (c *Core) runRefresh(call *refreshCall, sub store.Subscription) {
 		close(call.done)
 		c.stMu.Unlock()
 	}()
-	sub, err = c.subs.Refresh(call.ctx, sub)
+	next, err := c.subs.Refresh(call.ctx, sub)
 	if err != nil {
 		return
 	}
@@ -171,32 +171,33 @@ func (c *Core) runRefresh(call *refreshCall, sub store.Subscription) {
 		if err := c.drainProbes(ctx); err != nil {
 			return err
 		}
-		next := c.current()
-		i, err := subIndex(next.Subscriptions, sub.ID)
+		state := c.current()
+		i, err := subIndex(state.Subscriptions, next.ID)
 		if err != nil {
 			return err
 		}
-		changed := assign(sub.Nodes, next.Subscriptions[i].Nodes)
-		next.Subscriptions[i] = sub
-		dropConn := c.sanitizeRefs(&next, sub)
-		if err := c.commit(next); err != nil {
+		prev := state.Subscriptions[i]
+		changed := assign(prev.Nodes, next.Nodes)
+		state.Subscriptions[i] = next
+		dropConn := c.sanitizeRefs(&state, next)
+		if err := c.commit(state); err != nil {
 			return err
 		}
 		c.stMu.Lock()
 		for _, id := range changed {
-			delete(c.probes, domain.NodeRef{SubscriptionID: sub.ID, NodeID: id})
+			delete(c.probes, domain.NodeRef{SubscriptionID: next.ID, NodeID: id})
 		}
 		c.stMu.Unlock()
 		ctx = context.WithoutCancel(ctx)
 		if dropConn {
 			return c.external(func() error { return c.conn.Disconnect(ctx) })
 		}
-		if status := c.conn.Status(); status.Connected && status.NodeRef.SubscriptionID == sub.ID {
-			node, ref, err := find(next.Subscriptions, status.NodeRef)
+		if status := c.conn.Status(); status.Connected && status.NodeRef.SubscriptionID == next.ID {
+			node, ref, err := find(state.Subscriptions, status.NodeRef)
 			if err != nil {
 				return err
 			}
-			return c.external(func() error { return c.conn.Apply(ctx, node, ref, next.Settings, status.Tun) })
+			return c.external(func() error { return c.conn.Apply(ctx, node, ref, state.Settings, status.Tun) })
 		}
 		return nil
 	})

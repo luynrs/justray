@@ -22,14 +22,14 @@ type Spec struct {
 
 func (s Spec) systemProxy() bool { return !s.Tun && s.Settings.ProxyType == "system" }
 
-func rebuilds(x, y domain.Settings, tun bool) bool {
-	return x.LogLevel != y.LogLevel || x.Port != y.Port || x.AllowLAN != y.AllowLAN ||
-		x.IPVersion != y.IPVersion || x.DNS != y.DNS ||
-		x.Mode != y.Mode || x.BypassLocal != y.BypassLocal ||
-		x.BlockQUIC != y.BlockQUIC || !slices.Equal(x.Direct, y.Direct) ||
-		!slices.Equal(x.Proxy, y.Proxy) || !slices.Equal(x.Block, y.Block) ||
-		tun && (x.TunStack != y.TunStack || x.TunMTU != y.TunMTU || x.DNSHijack != y.DNSHijack ||
-			x.TunStrict != y.TunStrict)
+func rebuilds(prev, next domain.Settings, tun bool) bool {
+	return prev.LogLevel != next.LogLevel || prev.Port != next.Port || prev.AllowLAN != next.AllowLAN ||
+		prev.IPVersion != next.IPVersion || prev.DNS != next.DNS ||
+		prev.Mode != next.Mode || prev.BypassLocal != next.BypassLocal ||
+		prev.BlockQUIC != next.BlockQUIC || !slices.Equal(prev.Direct, next.Direct) ||
+		!slices.Equal(prev.Proxy, next.Proxy) || !slices.Equal(prev.Block, next.Block) ||
+		tun && (prev.TunStack != next.TunStack || prev.TunMTU != next.TunMTU ||
+			prev.DNSHijack != next.DNSHijack || prev.TunStrict != next.TunStrict)
 }
 
 type Result struct {

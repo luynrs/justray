@@ -72,20 +72,21 @@ func TestConnection(t *testing.T) {
 	if status := app.Snapshot().Status; !status.Connected || status.Port != 1080 {
 		t.Fatalf("connected status: %+v", status)
 	}
-	settings = app.Snapshot().Settings
-	settings.DNS = "1.1.1.1"
-	must(t, app.SetSettings(t.Context(), app.Snapshot().Settings, settings))
-	if fake.spec.Settings.DNS != settings.DNS || app.Snapshot().Settings.DNS != settings.DNS {
+	prev := app.Snapshot().Settings
+	next := prev
+	next.DNS = "1.1.1.1"
+	must(t, app.SetSettings(t.Context(), prev, next))
+	if fake.spec.Settings.DNS != next.DNS || app.Snapshot().Settings.DNS != next.DNS {
 		t.Fatalf("DNS setting did not reach engine and status: %q, %q", fake.spec.Settings.DNS, app.Snapshot().Settings.DNS)
 	}
-	invalid := settings
-	invalid.DNS = "dns-cloudflare/dns-query"
-	if err := app.SetSettings(t.Context(), app.Snapshot().Settings, invalid); err == nil || app.Snapshot().Settings.DNS != settings.DNS || fake.spec.Settings.DNS != settings.DNS {
+	prev = app.Snapshot().Settings
+	next.DNS = "dns-cloudflare/dns-query"
+	if err := app.SetSettings(t.Context(), prev, next); err == nil || app.Snapshot().Settings.DNS != prev.DNS || fake.spec.Settings.DNS != prev.DNS {
 		t.Fatalf("invalid DNS changed active settings: %v", err)
 	}
 	must(t, app.SetTun(t.Context(), true))
 	state, err := app.store.Load()
-	if err != nil || !state.Tun || state.Active.NodeID != "node" || state.Settings.DNS != settings.DNS || !fake.spec.Tun {
+	if err != nil || !state.Tun || state.Active.NodeID != "node" || state.Settings.DNS != prev.DNS || !fake.spec.Tun {
 		t.Fatalf("saved state: %+v, %v", state, err)
 	}
 	must(t, app.Disconnect(t.Context()))

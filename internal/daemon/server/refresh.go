@@ -5,7 +5,7 @@ import "time"
 func (s *Server) AutoRefresh() {
 	ticker := time.NewTicker(time.Minute)
 	defer ticker.Stop()
-	tried := map[string]time.Time{}
+	prev := map[string]time.Time{}
 	for {
 		select {
 		case <-s.ctx.Done():
@@ -24,14 +24,14 @@ func (s *Server) AutoRefresh() {
 			if !sub.Refreshable || time.Since(sub.UpdatedAt) < every {
 				continue
 			}
-			lastAttempt := tried[sub.SubscriptionID]
+			lastAttempt := prev[sub.SubscriptionID]
 			if time.Since(lastAttempt) >= 15*time.Minute {
 				lastAttempt = time.Now()
 				ids = append(ids, sub.SubscriptionID)
 			}
 			next[sub.SubscriptionID] = lastAttempt
 		}
-		tried = next
+		prev = next
 		if len(ids) > 0 {
 			_ = s.core.RefreshSubscriptions(s.ctx, ids...)
 		}

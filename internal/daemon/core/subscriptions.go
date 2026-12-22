@@ -56,21 +56,21 @@ func (c *Core) AddSubscription(ctx context.Context, rawURL string) (ipc.Subscrip
 	return subView(sub, false), nil
 }
 
-func assign(nodes, previous []domain.Node) []string {
+func assign(prev, next []domain.Node) []string {
 	type nodeMatch struct{ config, name string }
-	byName := make(map[nodeMatch][]int, len(previous))
-	configs := make([]string, len(previous))
-	for i, node := range previous {
+	byName := make(map[nodeMatch][]int, len(prev))
+	configs := make([]string, len(prev))
+	for i, node := range prev {
 		configs[i] = outbound.ConfigKey(node)
 		key := nodeMatch{configs[i], node.Name}
 		byName[key] = append(byName[key], i)
 	}
 
 	unmatched := make(map[string][]int)
-	for i := range nodes {
-		key := nodeMatch{outbound.ConfigKey(nodes[i]), nodes[i].Name}
+	for i := range next {
+		key := nodeMatch{outbound.ConfigKey(next[i]), next[i].Name}
 		if matches := byName[key]; len(matches) > 0 {
-			nodes[i].ID = previous[matches[0]].ID
+			next[i].ID = prev[matches[0]].ID
 			configs[matches[0]] = ""
 			byName[key] = matches[1:]
 		} else {
@@ -87,36 +87,36 @@ func assign(nodes, previous []domain.Node) []string {
 	profileKey := func(n domain.Node) profile {
 		return profile{n.Protocol, strings.ToLower(n.Server), n.Port, cmp.Or(n.Transport.Network, "tcp"), n.Name}
 	}
-	old := make(map[profile][]string)
+	prevIDs := make(map[profile][]string)
 	for i, config := range configs {
 		if config == "" {
 			continue
 		}
 		if matches := unmatched[config]; len(matches) > 0 {
-			nodes[matches[0]].ID = previous[i].ID
+			next[matches[0]].ID = prev[i].ID
 			unmatched[config] = matches[1:]
 		} else {
-			k := profileKey(previous[i])
-			old[k] = append(old[k], previous[i].ID)
+			k := profileKey(prev[i])
+			prevIDs[k] = append(prevIDs[k], prev[i].ID)
 		}
 	}
 
-	fresh := make(map[profile][]int)
+	nextIndices := make(map[profile][]int)
 	for _, indices := range unmatched {
 		for _, i := range indices {
-			k := profileKey(nodes[i])
-			fresh[k] = append(fresh[k], i)
+			k := profileKey(next[i])
+			nextIndices[k] = append(nextIndices[k], i)
 		}
 	}
 	var changed []string
-	for k, indices := range fresh {
-		if ids := old[k]; len(ids) == 1 && len(indices) == 1 {
-			nodes[indices[0]].ID = ids[0]
+	for k, indices := range nextIndices {
+		if ids := prevIDs[k]; len(ids) == 1 && len(indices) == 1 {
+			next[indices[0]].ID = ids[0]
 			changed = append(changed, ids[0])
 			continue
 		}
 		for _, i := range indices {
-			nodes[i].ID = store.NewNodeID()
+			next[i].ID = store.NewNodeID()
 		}
 	}
 	return changed

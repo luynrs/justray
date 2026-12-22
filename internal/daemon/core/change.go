@@ -11,10 +11,10 @@ import (
 )
 
 type changeCall struct {
-	done   chan struct{}
-	before ipc.Status
-	state  store.State
-	err    error
+	done       chan struct{}
+	prevState  store.State
+	prevStatus ipc.Status
+	err        error
 }
 
 var errChanging = errors.New("state change in progress")
@@ -83,7 +83,7 @@ func (c *Core) begin(ctx context.Context, wait bool, action func(context.Context
 		return nil, err
 	}
 	c.stMu.Lock()
-	call := &changeCall{done: make(chan struct{}), before: c.conn.Status(), state: c.state}
+	call := &changeCall{done: make(chan struct{}), prevState: c.state, prevStatus: c.conn.Status()}
 	c.changing = call
 	c.stMu.Unlock()
 	timer := time.AfterFunc(ipc.Poll, func() {

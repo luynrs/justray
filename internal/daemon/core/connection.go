@@ -100,13 +100,13 @@ func (c *Core) RequestRestart(err error) {
 
 func (c *Core) Connect(ctx context.Context, nodeID, subID string, mode *bool) error {
 	return c.change(ctx, func(ctx context.Context) error {
-		previous := c.current()
-		before := c.conn.Status()
-		if before.Connected {
-			previous.Active, previous.Last, previous.Tun = before.NodeRef, before.NodeRef, before.Tun
+		prev := c.current()
+		status := c.conn.Status()
+		if status.Connected {
+			prev.Active, prev.Last, prev.Tun = status.NodeRef, status.NodeRef, status.Tun
 		}
-		previous.Pending = nil
-		next := previous
+		prev.Pending = nil
+		next := prev
 		node, ref, err := find(next.Subscriptions, domain.NodeRef{SubscriptionID: subID, NodeID: nodeID})
 		if err != nil {
 			return err
@@ -115,7 +115,7 @@ func (c *Core) Connect(ctx context.Context, nodeID, subID string, mode *bool) er
 		if mode != nil {
 			next.Tun = *mode
 		}
-		return c.finishConnection(ctx, previous, next, before, c.external(func() error { return c.conn.Connect(ctx, node, ref, next.Settings, next.Tun) }))
+		return c.finishConnection(ctx, prev, next, status, c.external(func() error { return c.conn.Connect(ctx, node, ref, next.Settings, next.Tun) }))
 	})
 }
 
@@ -140,27 +140,27 @@ func (c *Core) finishDisconnect(ctx context.Context, next store.State, dropConn 
 
 func (c *Core) SetTun(ctx context.Context, enable bool) error {
 	return c.change(ctx, func(ctx context.Context) error {
-		previous := c.current()
-		before := c.conn.Status()
-		if before.Connected {
-			previous.Active, previous.Last, previous.Tun = before.NodeRef, before.NodeRef, before.Tun
+		prev := c.current()
+		status := c.conn.Status()
+		if status.Connected {
+			prev.Active, prev.Last, prev.Tun = status.NodeRef, status.NodeRef, status.Tun
 		}
-		previous.Pending = nil
-		next := previous
+		prev.Pending = nil
+		next := prev
 		next.Tun = enable
 		var applyErr error
-		if before.Connected && before.Tun != enable {
-			node, ref, err := find(next.Subscriptions, before.NodeRef)
+		if status.Connected && status.Tun != enable {
+			node, ref, err := find(next.Subscriptions, status.NodeRef)
 			if err != nil {
 				return err
 			}
 			applyErr = c.external(func() error { return c.conn.Apply(ctx, node, ref, next.Settings, enable) })
 		}
-		return c.finishConnection(ctx, previous, next, before, applyErr)
+		return c.finishConnection(ctx, prev, next, status, applyErr)
 	})
 }
 
-func (c *Core) finishConnection(ctx context.Context, previous, next store.State, before ipc.Status, err error) error {
+func (c *Core) finishConnection(ctx context.Context, prev, next store.State, status ipc.Status, err error) error {
 	if cancellation := ctx.Err(); cancellation != nil {
 		err = cancellation
 	}
@@ -171,38 +171,38 @@ func (c *Core) finishConnection(ctx context.Context, previous, next store.State,
 			return nil
 		}
 	case errors.Is(err, ipc.ErrElevate):
-		previous.Pending = &store.Pending{Ref: next.Active, Tun: next.Tun}
-		if err = c.commit(previous); err == nil {
+		prev.Pending = &store.Pending{Ref: next.Active, Tun: next.Tun}
+		if err = c.commit(prev); err == nil {
 			c.conn.SetError(nil)
-			return &elevationRequest{previous.Pending}
+			return &elevationRequest{prev.Pending}
 		}
 	default:
-		if saveErr := c.commit(previous); saveErr != nil {
+		if saveErr := c.commit(prev); saveErr != nil {
 			log.Error("cannot roll back state: ", saveErr)
 			err = fmt.Errorf("%w; cannot roll back state: %w", err, saveErr)
 		}
 	}
-	if restoreErr := c.restore(ctx, previous, before); restoreErr != nil {
+	if restoreErr := c.restore(ctx, prev, status); restoreErr != nil {
 		c.conn.SetError(restoreErr)
 		return fmt.Errorf("%w; cannot restore connection: %w", err, restoreErr)
 	}
 	return err
 }
 
-func (c *Core) restore(ctx context.Context, state store.State, before ipc.Status) error {
-	status := c.conn.Status()
-	if status.Connected == before.Connected && status.NodeRef == before.NodeRef && status.Tun == before.Tun {
+func (c *Core) restore(ctx context.Context, state store.State, prev ipc.Status) error {
+	next := c.conn.Status()
+	if prev.Connected == next.Connected && prev.NodeRef == next.NodeRef && prev.Tun == next.Tun {
 		return nil
 	}
 	ctx = context.WithoutCancel(ctx)
-	if !before.Connected {
+	if !prev.Connected {
 		return c.external(func() error { return c.conn.Disconnect(ctx) })
 	}
-	node, ref, err := find(state.Subscriptions, before.NodeRef)
+	node, ref, err := find(state.Subscriptions, prev.NodeRef)
 	if err != nil {
 		return err
 	}
-	return c.external(func() error { return c.conn.Connect(ctx, node, ref, state.Settings, before.Tun) })
+	return c.external(func() error { return c.conn.Connect(ctx, node, ref, state.Settings, prev.Tun) })
 }
 
 func find(subs []store.Subscription, target domain.NodeRef) (domain.Node, domain.NodeRef, error) {

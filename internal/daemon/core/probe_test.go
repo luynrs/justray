@@ -46,23 +46,23 @@ func TestProbeBatch(t *testing.T) {
 	var app *Core
 	var updates int
 	var observed sync.Mutex
-	var previous *ipc.Snapshot
+	var prev *ipc.Snapshot
 	probe := func(_ context.Context, _ domain.Node, _ domain.Settings) (engine.Result, error) {
 		observed.Lock()
 		defer observed.Unlock()
-		if current := app.snapshot.Load(); current != previous {
+		if next := app.snapshot.Load(); prev != next {
 			updates++
-			previous = current
+			prev = next
 		}
 		return engine.Result{Alive: true, Duration: 10}, nil
 	}
 	app = probeCore(t, n, probe)
 	must(t, app.Probe(t.Context(), "s", ""))
-	after := app.Snapshot()
+	snapshot := app.Snapshot()
 	if updates >= n/4 {
 		t.Fatalf("probe published %d intermediate snapshots for a burst of %d results", updates, n)
 	}
-	for _, node := range after.Nodes {
+	for _, node := range snapshot.Nodes {
 		if node.Probing || !node.Probed || !node.Alive || node.Duration != 10 {
 			t.Fatalf("incomplete final result: %+v", node)
 		}
@@ -71,13 +71,13 @@ func TestProbeBatch(t *testing.T) {
 
 func TestProbeCanceled(t *testing.T) {
 	app := probeCore(t, 2, instantProbe)
-	before := app.snapshot.Load()
+	prev := app.snapshot.Load()
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
 	if err := app.Probe(ctx, "s", ""); !errors.Is(err, context.Canceled) {
 		t.Fatalf("cancelled probe: %v", err)
 	}
-	if app.snapshot.Load() != before {
+	if next := app.snapshot.Load(); prev != next {
 		t.Fatal("cancelled probe changed published state")
 	}
 }
@@ -111,27 +111,28 @@ func TestSettingsDuringProbe(t *testing.T) {
 	}
 
 	done := probe()
-	before := app.Snapshot().Settings
-	invalid := before
-	invalid.Port = -1
-	if err := app.SetSettings(ctx, before, invalid); err == nil {
+	prev := app.Snapshot().Settings
+	next := prev
+	next.Port = -1
+	if err := app.SetSettings(ctx, prev, next); err == nil {
 		t.Fatal("invalid port accepted")
 	}
-	must(t, app.SetSettings(ctx, before, before))
-	next := before
+	must(t, app.SetSettings(ctx, prev, prev))
+	next = prev
 	next.Emoji, next.ForceTTY, next.Details.Transport = "on", "on", "on"
-	must(t, app.SetSettings(ctx, before, next))
-	network := next
-	network.Emoji, network.Port = before.Emoji, next.Port+1
-	if err := app.SetSettings(ctx, before, network); err == nil {
+	must(t, app.SetSettings(ctx, prev, next))
+	stale := prev
+	prev = next
+	next.Emoji, next.Port = stale.Emoji, prev.Port+1
+	if err := app.SetSettings(ctx, stale, next); err == nil {
 		t.Fatal("stale settings accepted")
 	}
-	if s := app.Snapshot(); !s.Settings.Equal(next) || !s.Nodes[0].Probing || !s.Status.Connected {
+	if s := app.Snapshot(); !s.Settings.Equal(prev) || !s.Nodes[0].Probing || !s.Status.Connected {
 		t.Fatalf("settings interrupted probe or connection: %+v", s)
 	}
 	saved, err := app.store.Load()
 	must(t, err)
-	if saved.Settings.Emoji != next.Emoji || saved.Settings.ForceTTY != next.ForceTTY || saved.Settings.Details != next.Details {
+	if saved.Settings.Emoji != prev.Emoji || saved.Settings.ForceTTY != prev.ForceTTY || saved.Settings.Details != prev.Details {
 		t.Fatalf("display settings not saved: %+v", saved.Settings)
 	}
 	release <- struct{}{}
@@ -141,11 +142,11 @@ func TestSettingsDuringProbe(t *testing.T) {
 	}
 
 	done = probe()
-	must(t, app.SetSettings(ctx, next, network))
+	must(t, app.SetSettings(ctx, prev, next))
 	if err := <-done; !errors.Is(err, context.Canceled) {
 		t.Fatalf("expected port change to cancel the probe, got %v", err)
 	}
-	if s := app.Snapshot(); !s.Settings.Equal(network) || s.Nodes[0].Probing || !s.Status.Connected || s.Status.Port != network.Port {
+	if s := app.Snapshot(); !s.Settings.Equal(next) || s.Nodes[0].Probing || !s.Status.Connected || s.Status.Port != next.Port {
 		t.Fatalf("network settings not applied: %+v", s)
 	}
 }

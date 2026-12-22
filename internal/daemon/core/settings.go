@@ -11,38 +11,38 @@ import (
 	"github.com/luynrs/justray/internal/domain"
 )
 
-func (c *Core) SetSettings(ctx context.Context, expected, settings domain.Settings) error {
+func (c *Core) SetSettings(ctx context.Context, prev, next domain.Settings) error {
 	return c.serialize(ctx, func(ctx context.Context) error {
-		settings, err := settings.Normalize()
+		next, err := next.Normalize()
 		if err != nil {
 			return err
 		}
-		previous := c.current()
-		if current, autostartErr := c.readAutostart(ctx, nil); autostartErr == nil {
-			previous.Settings.Autostart = current
-		} else if settings.Autostart != "" && settings.Autostart != previous.Settings.Autostart {
+		state := c.current()
+		if autostart, autostartErr := c.readAutostart(ctx, nil); autostartErr == nil {
+			state.Settings.Autostart = autostart
+		} else if next.Autostart != "" && next.Autostart != state.Settings.Autostart {
 			return autostartErr
 		}
-		if settings.Autostart == "" {
-			settings.Autostart = previous.Settings.Autostart
+		if next.Autostart == "" {
+			next.Autostart = state.Settings.Autostart
 		}
-		if !expected.Equal(previous.Settings) {
+		if !prev.Equal(state.Settings) {
 			c.stMu.Lock()
-			c.state.Settings.Autostart = previous.Settings.Autostart
+			c.state.Settings.Autostart = state.Settings.Autostart
 			c.stMu.Unlock()
 			return errors.New("settings conflict")
 		}
-		if settings.Equal(previous.Settings) {
+		if prev.Equal(next) {
 			return nil
 		}
 		status := c.conn.Status()
-		display := previous.Settings
-		display.Emoji, display.ForceTTY, display.Details = settings.Emoji, settings.ForceTTY, settings.Details
-		reconfigure := !settings.Equal(display)
+		display := prev
+		display.Emoji, display.ForceTTY, display.Details = next.Emoji, next.ForceTTY, next.Details
+		reconfigure := !display.Equal(next)
 		apply := reconfigure && status.Connected
 		var node domain.Node
 		if apply {
-			node, _, err = find(previous.Subscriptions, status.NodeRef)
+			node, _, err = find(state.Subscriptions, status.NodeRef)
 			if err != nil {
 				return err
 			}
@@ -53,24 +53,24 @@ func (c *Core) SetSettings(ctx context.Context, expected, settings domain.Settin
 			}
 		}
 		if apply {
-			err = c.external(func() error { return c.conn.Apply(ctx, node, status.NodeRef, settings, status.Tun) })
+			err = c.external(func() error { return c.conn.Apply(ctx, node, status.NodeRef, next, status.Tun) })
 		}
 		if err == nil {
-			if settings.Autostart != previous.Settings.Autostart {
-				_, err = c.readAutostart(ctx, new(settings.Autostart == "on"))
+			if prev.Autostart != next.Autostart {
+				_, err = c.readAutostart(ctx, new(next.Autostart == "on"))
 			}
 			if err == nil {
 				err = ctx.Err()
 			}
 			if err == nil {
-				err = c.store.SaveConfig(settings)
+				err = c.store.SaveConfig(next)
 			}
-			if err != nil && settings.Autostart != previous.Settings.Autostart {
-				if _, rollbackErr := c.readAutostart(context.WithoutCancel(ctx), new(previous.Settings.Autostart == "on")); rollbackErr != nil {
+			if err != nil && prev.Autostart != next.Autostart {
+				if _, rollbackErr := c.readAutostart(context.WithoutCancel(ctx), new(prev.Autostart == "on")); rollbackErr != nil {
 					log.Error("cannot restore autostart: ", rollbackErr)
 					err = fmt.Errorf("%w; cannot restore autostart: %w", err, rollbackErr)
 					var readErr error
-					previous.Settings.Autostart, readErr = c.readAutostart(context.WithoutCancel(ctx), nil)
+					state.Settings.Autostart, readErr = c.readAutostart(context.WithoutCancel(ctx), nil)
 					if readErr != nil {
 						log.Error("cannot read autostart status: ", readErr)
 						err = fmt.Errorf("%w; cannot read autostart status: %w", err, readErr)
@@ -81,16 +81,16 @@ func (c *Core) SetSettings(ctx context.Context, expected, settings domain.Settin
 		if err != nil {
 			if apply {
 				if rollbackErr := c.external(func() error {
-					return c.conn.Apply(context.WithoutCancel(ctx), node, status.NodeRef, previous.Settings, status.Tun)
+					return c.conn.Apply(context.WithoutCancel(ctx), node, status.NodeRef, state.Settings, status.Tun)
 				}); rollbackErr != nil {
 					log.Error("cannot restore settings: ", rollbackErr)
 					err = fmt.Errorf("%w; cannot restore settings: %w", err, rollbackErr)
 				}
 			}
-			settings = previous.Settings
+			next = state.Settings
 		}
 		c.stMu.Lock()
-		c.state.Settings = settings
+		c.state.Settings = next
 		c.stMu.Unlock()
 		return err
 	})

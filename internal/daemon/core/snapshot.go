@@ -36,7 +36,7 @@ func (c *Core) publish() {
 func (c *Core) publishLocked() {
 	state, status := c.state, c.conn.Status()
 	if call := c.changing; call != nil {
-		state, status = call.state, call.before
+		state, status = call.prevState, call.prevStatus
 		status.Busy = true
 	}
 	if !status.Connected {

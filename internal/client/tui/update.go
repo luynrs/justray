@@ -175,14 +175,14 @@ func (m *Model) updateSnapshot(msg pushed) {
 			added, warning = subscriptionChange(m.snapshot.Subscriptions, msg.snapshot.Subscriptions)
 			m.setErr(warning)
 		}
-		previous, current := m.snapshot.Status, msg.snapshot.Status
-		if current.Error != previous.Error || current.Error != "" && current.Connected != previous.Connected {
+		prev, next := m.snapshot.Status, msg.snapshot.Status
+		if prev.Error != next.Error || next.Error != "" && prev.Connected != next.Connected {
 			switch {
-			case current.Error != "" && current.Connected:
-				m.setErr("Warning: " + current.Error)
-			case current.Error != "":
-				m.setErr("Error: " + current.Error)
-			case m.err == "Error: "+previous.Error || m.err == "Warning: "+previous.Error:
+			case next.Error != "" && next.Connected:
+				m.setErr("Warning: " + next.Error)
+			case next.Error != "":
+				m.setErr("Error: " + next.Error)
+			case m.err == "Error: "+prev.Error || m.err == "Warning: "+prev.Error:
 				m.err = ""
 			}
 		}
@@ -233,20 +233,20 @@ func (m *Model) updateList(added string, initial bool) {
 	}
 }
 
-func subscriptionChange(previous, current []ipc.Subscription) (added, warning string) {
-	old := make(map[string]*ipc.Subscription, len(previous))
-	for i := range previous {
-		old[previous[i].SubscriptionID] = &previous[i]
+func subscriptionChange(prev, next []ipc.Subscription) (added, warning string) {
+	byID := make(map[string]*ipc.Subscription, len(prev))
+	for i := range prev {
+		byID[prev[i].SubscriptionID] = &prev[i]
 	}
-	for _, sub := range slices.Backward(current) {
-		prev := old[sub.SubscriptionID]
-		if prev == nil {
+	for _, sub := range slices.Backward(next) {
+		match := byID[sub.SubscriptionID]
+		if match == nil {
 			added = sub.SubscriptionID
 		}
 		if warning != "" || sub.Warning == "" {
 			continue
 		}
-		if prev == nil || prev.Warning != sub.Warning || !prev.UpdatedAt.Equal(sub.UpdatedAt) {
+		if match == nil || match.Warning != sub.Warning || !match.UpdatedAt.Equal(sub.UpdatedAt) {
 			line, _, _ := strings.Cut(sub.Warning, "\n")
 			warning = "Warning: " + line
 		}
@@ -406,11 +406,11 @@ func (m *Model) updateSettings(msg tea.Msg) tea.Cmd {
 }
 
 func (m *Model) closeSettings() tea.Cmd {
-	next, previous, err := m.dialog.Result()
+	prev, next, err := m.dialog.Result()
 	switch {
 	case err != nil:
 		return nil
-	case next.Equal(previous):
+	case prev.Equal(next):
 		m.dialog = nil
 		m.syncTTY()
 		return nil
@@ -420,7 +420,7 @@ func (m *Model) closeSettings() tea.Cmd {
 	m.syncTTY()
 	return func() tea.Msg {
 		return settingsSaved{err: request(m.start, func() error {
-			return m.client.SetSettings(m.watch, previous, next)
+			return m.client.SetSettings(m.watch, prev, next)
 		})}
 	}
 }

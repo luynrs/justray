@@ -198,14 +198,14 @@ func (p *proxyOutbound) interrupt() {
 }
 
 func (p *proxyOutbound) replace(next *nodeRuntime, keep bool) error {
-	old := p.current.Swap(next)
-	if !keep || old == nil {
+	prev := p.current.Swap(next)
+	if !keep || prev == nil {
 		p.retired.Interrupt(true)
-		return old.close()
+		return prev.close()
 	}
-	remove := p.retired.Add(old.scope, true)
-	old.scope.Add(func() error { remove(); return nil })
-	old.release()
+	remove := p.retired.Add(prev.scope, true)
+	prev.scope.Add(func() error { remove(); return nil })
+	prev.release()
 	return nil
 }
 

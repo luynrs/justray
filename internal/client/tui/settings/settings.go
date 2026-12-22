@@ -12,7 +12,7 @@ import (
 )
 
 type Model struct {
-	cur, orig  domain.Settings
+	prev, next domain.Settings
 	tabs       []tab
 	tab        int
 	cursor     int
@@ -23,37 +23,37 @@ type Model struct {
 	height     int
 	navigation navigation.Keys
 	input      textinput.Model
-	abandon    bool
+	discard    bool
 	err        string
 }
 
-func New(s domain.Settings, top, width, height int) *Model {
+func New(prev domain.Settings, top, width, height int) *Model {
 	m := &Model{
 		top: top, width: width, height: max(height, 1),
-		cur: s.Clone(), orig: s, input: textinput.New(),
+		prev: prev, next: prev.Clone(), input: textinput.New(),
 	}
 	m.input.Prompt = ""
 	m.input.SetStyles(style.Input)
 	style.ResizeInput(&m.input, width-8)
-	m.tabs = tabs(&m.cur)
+	m.tabs = tabs(&m.next)
 	m.focus(0)
 	return m
 }
 
-func (s *Model) Result() (domain.Settings, domain.Settings, error) {
-	if s.abandon || !s.Changed() {
-		return s.orig, s.orig, nil
+func (s *Model) Result() (prev, next domain.Settings, err error) {
+	if s.discard || !s.Changed() {
+		return s.prev, s.prev, nil
 	}
-	next, err := s.cur.Normalize()
+	next, err = s.next.Normalize()
 	if err != nil {
 		s.err = style.ErrorText(err)
 	}
-	return next, s.orig, err
+	return s.prev, next, err
 }
 
-func (s *Model) Terminal() style.Terminal { return style.DetectTTY(s.cur.ForceTTY) }
+func (s *Model) Terminal() style.Terminal { return style.DetectTTY(s.next.ForceTTY) }
 
-func (s *Model) Changed() bool { return !s.cur.Equal(s.orig) }
+func (s *Model) Changed() bool { return !s.prev.Equal(s.next) }
 
 func (s *Model) Err() string { return s.err }
 
@@ -96,7 +96,7 @@ func (s *Model) key(key string) (bool, tea.Cmd) {
 	}
 	switch key {
 	case "esc", "q":
-		s.abandon = key == "q"
+		s.discard = key == "q"
 		return true, nil
 	case "right", "l":
 		s.step(1)
