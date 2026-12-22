@@ -1,12 +1,7 @@
 package settings
 
 import (
-	"cmp"
-	"fmt"
 	"slices"
-	"sort"
-	"strconv"
-	"strings"
 
 	"charm.land/bubbles/v2/textinput"
 	tea "charm.land/bubbletea/v2"
@@ -16,151 +11,32 @@ import (
 	"github.com/luynrs/justray/internal/domain"
 )
 
-type field struct {
-	name  string
-	hint  string
-	get   func(*domain.Settings) string
-	set   func(*domain.Settings, string) error
-	enum  []string
-	multi []field
-	list  *list
-	index int
-}
-
-type tab struct {
-	name   string
-	lists  []list
-	fields []field
-}
-
-type list struct {
-	title string
-	at    func(*domain.Settings) *[]string
-}
-
-var tabs = []tab{
-	{name: "General", fields: []field{
-		{
-			name: "Autostart",
-			enum: domain.Toggle,
-			get:  func(settings *domain.Settings) string { return cmp.Or(settings.Autostart, "unknown") },
-			set:  func(settings *domain.Settings, in string) error { settings.Autostart = in; return nil },
-		},
-		{
-			name: "Auto-refresh",
-			hint: "Never",
-			get:  func(settings *domain.Settings) string { return hours(settings.RefreshEvery) },
-			set: func(settings *domain.Settings, in string) error {
-				v, err := parseHours(in)
-				if err != nil {
-					return err
-				}
-				settings.RefreshEvery = v
-				return nil
-			},
-		},
-		choice("Show emoji", domain.Toggle, func(settings *domain.Settings) *string { return &settings.Emoji }),
-		choice("Force TTY", domain.Toggle, func(settings *domain.Settings) *string { return &settings.ForceTTY }),
-		choice("Log level", domain.LogLevels, func(settings *domain.Settings) *string { return &settings.LogLevel }),
-		{name: "Node details", multi: []field{
-			choice("Address", domain.Toggle, func(settings *domain.Settings) *string { return &settings.Details.Address }),
-			choice("Transport", domain.Toggle, func(settings *domain.Settings) *string { return &settings.Details.Transport }),
-			choice("Protocol", domain.Toggle, func(settings *domain.Settings) *string { return &settings.Details.Protocol }),
-		}},
-		text("Probe URL", domain.DefaultProbeURL, func(settings *domain.Settings) *string { return &settings.ProbeURL }),
-	}},
-	{name: "Connection", fields: []field{
-		choice("Proxy type", domain.ProxyTypes, func(settings *domain.Settings) *string { return &settings.ProxyType }),
-		number("Proxy port", domain.DefaultPort, func(settings *domain.Settings) *int { return &settings.Port }),
-		choice("Preferred IP type", domain.IPVersions, func(settings *domain.Settings) *string { return &settings.IPVersion }),
-		choice("Allow LAN", domain.Toggle, func(settings *domain.Settings) *string { return &settings.AllowLAN }),
-		choice("Tunnel stack", domain.TunStacks, func(settings *domain.Settings) *string { return &settings.TunStack }),
-		number("Tunnel MTU", domain.DefaultTunMTU, func(settings *domain.Settings) *int { return &settings.TunMTU }),
-		choice("DNS hijack", domain.Toggle, func(settings *domain.Settings) *string { return &settings.DNSHijack }),
-		text("DNS server", domain.DefaultDNS, func(settings *domain.Settings) *string { return &settings.DNS }),
-	}},
-	{name: "Routing", fields: []field{
-		choice("Mode", domain.Modes, func(settings *domain.Settings) *string { return &settings.Mode }),
-		choice("Direct LAN", domain.Toggle, func(settings *domain.Settings) *string { return &settings.BypassLocal }),
-		choice("Strict route", domain.Toggle, func(settings *domain.Settings) *string { return &settings.TunStrict }),
-		choice("Block QUIC", domain.Toggle, func(settings *domain.Settings) *string { return &settings.BlockQUIC }),
-	}, lists: []list{
-		{"Direct", func(settings *domain.Settings) *[]string { return &settings.Direct }},
-		{"Proxy", func(settings *domain.Settings) *[]string { return &settings.Proxy }},
-		{"Block", func(settings *domain.Settings) *[]string { return &settings.Block }},
-	}},
-}
-
-func choice(name string, values []string, at func(*domain.Settings) *string) field {
-	f := text(name, "", at)
-	f.enum = values
-	return f
-}
-
-func text(name, def string, at func(*domain.Settings) *string) field {
-	return field{
-		name: name,
-		hint: def,
-		get:  func(settings *domain.Settings) string { return *at(settings) },
-		set: func(settings *domain.Settings, value string) error {
-			*at(settings) = cmp.Or(strings.TrimSpace(value), def)
-			return nil
-		},
-	}
-}
-
-func number(name string, def int, at func(*domain.Settings) *int) field {
-	return field{
-		name: name,
-		hint: strconv.Itoa(def),
-		get:  func(settings *domain.Settings) string { return strconv.Itoa(*at(settings)) },
-		set: func(settings *domain.Settings, in string) error {
-			if in = strings.TrimSpace(in); in == "" {
-				*at(settings) = def
-				return nil
-			}
-			value, err := strconv.Atoi(in)
-			if err != nil {
-				return fmt.Errorf("not an integer: %s", in)
-			}
-			*at(settings) = value
-			return nil
-		},
-	}
-}
-
 type Model struct {
-	top        int
+	cur, orig  domain.Settings
+	tabs       []tab
 	tab        int
 	cursor     int
 	option     int
 	scroll     int
+	top        int
 	width      int
 	height     int
 	navigation navigation.Keys
-	abandon    bool
 	input      textinput.Model
-	cur        domain.Settings
-	orig       domain.Settings
+	abandon    bool
 	err        string
-	rows       []field
-	layout     []fieldLayout
-	editable   []int
 }
 
 func New(s domain.Settings, top, width, height int) *Model {
-	input := textinput.New()
-	input.Prompt = ""
-	input.SetStyles(style.Input)
-	style.ResizeInput(&input, width-8)
 	m := &Model{
 		top: top, width: width, height: max(height, 1),
-		cur: s.Clone(), orig: s, input: input,
+		cur: s.Clone(), orig: s, input: textinput.New(),
 	}
-	m.rebuild()
-	if len(m.editable) > 0 {
-		m.focus(m.editable[0])
-	}
+	m.input.Prompt = ""
+	m.input.SetStyles(style.Input)
+	style.ResizeInput(&m.input, width-8)
+	m.tabs = tabs(&m.cur)
+	m.focus(0)
 	return m
 }
 
@@ -183,11 +59,9 @@ func (s *Model) Err() string { return s.err }
 
 func (s *Model) Editing() bool { return s.input.Focused() }
 
-func (s *Model) selecting() bool {
-	return s.at().options() > 0
-}
-
 func (s *Model) CancelNavigation() { s.navigation.Reset() }
+
+func (s *Model) at() row { return s.bounds(s.cursor) }
 
 func (s *Model) Update(msg tea.Msg) (closed bool, cmd tea.Cmd) {
 	switch msg := msg.(type) {
@@ -202,21 +76,17 @@ func (s *Model) Update(msg tea.Msg) (closed bool, cmd tea.Cmd) {
 			s.input.Blur()
 			return false, nil
 		case "enter":
-			if s.assign(s.at(), s.input.Value()) {
-				s.input.Blur()
-				s.reveal()
-			}
+			s.submit(s.input.Value())
 			return false, nil
 		}
 	case tea.MouseMsg:
 		s.navigation.Reset()
 		return false, s.mouse(msg)
 	}
-	if s.input.Focused() {
+	if s.Editing() {
 		s.input, cmd = s.input.Update(msg)
-		return false, cmd
 	}
-	return false, nil
+	return false, cmd
 }
 
 func (s *Model) key(key string) (bool, tea.Cmd) {
@@ -224,15 +94,10 @@ func (s *Model) key(key string) (bool, tea.Cmd) {
 		s.navigate(motion)
 		return false, nil
 	}
-
 	switch key {
-	case "esc":
+	case "esc", "q":
+		s.abandon = key == "q"
 		return true, nil
-
-	case "q":
-		s.abandon = true
-		return true, nil
-
 	case "right", "l":
 		s.step(1)
 	case "left", "h":
@@ -241,120 +106,120 @@ func (s *Model) key(key string) (bool, tea.Cmd) {
 		s.switchTab(1)
 	case "shift+tab":
 		s.switchTab(-1)
-
 	case "enter":
-		if len(s.at().enum) > 0 {
-			s.step(1)
-			return false, nil
-		}
-		return false, s.activate()
-	case "space":
-		if s.selecting() {
+		if len(s.at().enum) == 0 {
 			return false, s.activate()
 		}
-
+		s.step(1)
+	case "space":
+		if s.at().options() > 0 {
+			return false, s.activate()
+		}
 	case "d":
-		if f := s.at(); f.removable() && s.assign(f, "") {
-			s.reveal()
+		if s.at().removable() {
+			s.submit("")
 		}
 	}
 	return false, nil
 }
 
 func (s *Model) mouse(msg tea.MouseMsg) tea.Cmd {
-	if s.input.Focused() {
+	mouse := msg.Mouse()
+	if s.Editing() || mouse.X < 0 || mouse.X >= s.width {
 		return nil
 	}
-	mouse := msg.Mouse()
-	if mouse.X < 0 || mouse.X >= s.width {
+	if click, ok := msg.(tea.MouseClickMsg); ok && click.Button == tea.MouseLeft && click.Y == 0 {
+		if i, ok := s.tabAt(click.X); ok {
+			s.switchTab(i - s.tab)
+		}
 		return nil
 	}
 	y := mouse.Y - s.top
-
+	if y < 0 || y >= s.height {
+		return nil
+	}
 	switch msg.(type) {
-	case tea.MouseClickMsg:
-		if mouse.Button != tea.MouseLeft {
-			return nil
-		}
-		if mouse.Y == 0 {
-			if i, ok := s.tabAt(mouse.X); ok {
-				s.switchTab(i - s.tab)
-			}
-			return nil
-		}
-		if y < 0 || y >= s.height {
-			return nil
-		}
-		position := s.scroll + y
-		extra := s.extra()
-		index := sort.Search(len(s.rows), func(i int) bool { return s.bounds(i, extra).end > position })
-		if index == len(s.rows) || !s.rows[index].editable() {
-			return nil
-		}
-		bounds := s.bounds(index, extra)
-		if position < bounds.start {
-			return nil
-		}
-		if index != s.cursor {
-			s.focus(index)
-			s.reveal()
-			return nil
-		}
-		if s.selecting() {
-			if position == bounds.start {
-				return nil
-			}
-			s.option = position - bounds.start - 1
-		}
-		return s.activate()
-
 	case tea.MouseWheelMsg:
-		if y < 0 || y >= s.height {
-			return nil
-		}
 		switch mouse.Button {
 		case tea.MouseWheelUp:
 			s.scrollBy(-3)
 		case tea.MouseWheelDown:
 			s.scrollBy(3)
 		}
+	case tea.MouseClickMsg:
+		if mouse.Button != tea.MouseLeft {
+			return nil
+		}
+		position := s.scroll + y
+		i := s.rowAt(position)
+		r := s.bounds(i)
+		if r.field == nil || position < r.start {
+			return nil
+		}
+		if i != s.cursor {
+			s.focus(i)
+			s.reveal()
+			return nil
+		}
+		if r.options() > 0 {
+			if position == r.start {
+				return nil
+			}
+			s.option = position - r.start - 1
+		}
+		return s.activate()
 	}
 	return nil
 }
 
+func (s *Model) submit(in string) {
+	err := s.at().assign(in)
+	s.err = style.ErrorText(err)
+	if err == nil {
+		s.input.Blur()
+		s.reveal()
+	}
+}
+
 func (s *Model) activate() tea.Cmd {
 	s.reveal()
-	f := s.at()
-	if len(f.multi) > 0 {
-		value := "on"
-		if f.multi[s.option].value(&s.cur) == "on" {
-			value = "off"
-		}
-		s.assign(f.multi[s.option], value)
-		return nil
-	}
-	if len(f.enum) > 0 {
-		s.assign(f, f.enum[s.option])
-		return nil
-	}
-
 	s.err = ""
-	s.input.Placeholder = f.hint
-	s.input.SetValue(f.value(&s.cur))
-	s.input.CursorEnd()
-	cmd := s.input.Focus()
-	s.clamp()
-	return cmd
+	r := s.at()
+	switch {
+	case len(r.multi) > 0:
+		v := r.multi[s.option].value
+		if *v == "on" {
+			*v = "off"
+		} else {
+			*v = "on"
+		}
+	case len(r.enum) > 0:
+		*r.text = r.enum[s.option]
+	default:
+		s.input.Placeholder = r.hint
+		if r.removable() {
+			s.input.Placeholder = "Delete?"
+		} else if r.rules != nil {
+			s.input.Placeholder = "domain, app, path, ip, src:, geoip: or geosite:"
+		}
+		s.input.SetValue(r.value())
+		s.input.CursorEnd()
+		cmd := s.input.Focus()
+		s.clamp()
+		return cmd
+	}
+	return nil
 }
 
 func (s *Model) step(delta int) {
-	current := s.at()
+	r := s.at()
 	switch {
-	case len(current.enum) > 0:
-		s.option = (slices.Index(current.enum, current.value(&s.cur)) + delta + len(current.enum)) % len(current.enum)
-		s.assign(current, current.enum[s.option])
-	case len(current.multi) > 0:
-		s.option = min(max(s.option+delta, 0), len(current.multi)-1)
+	case len(r.enum) > 0:
+		s.option = (slices.Index(r.enum, *r.text) + delta + len(r.enum)) % len(r.enum)
+		*r.text = r.enum[s.option]
+		s.err = ""
+	case len(r.multi) > 0:
+		s.option = min(max(s.option+delta, 0), len(r.multi)-1)
 	default:
 		return
 	}
@@ -363,144 +228,29 @@ func (s *Model) step(delta int) {
 
 func (s *Model) focus(cursor int) {
 	s.cursor, s.option = cursor, 0
-	current := s.at()
-	if len(current.enum) > 0 {
-		s.option = max(slices.Index(current.enum, current.value(&s.cur)), 0)
+	if r := s.at(); len(r.enum) > 0 {
+		s.option = max(slices.Index(r.enum, *r.text), 0)
 	}
 }
-
-func (s *Model) reorder(dir int) {
-	if f := s.at(); f.removable() && domain.Reorder(*f.list.at(&s.cur), f.index, dir) {
-		s.err = ""
-		s.focus(s.cursor + dir)
-		s.reveal()
-	}
-}
-
-func (s *Model) assign(f field, v string) bool {
-	var err error
-	if f.list == nil {
-		err = f.set(&s.cur, v)
-	} else {
-		err = s.setRule(f, v)
-	}
-	s.err = style.ErrorText(err)
-	return err == nil
-}
-
-func (s *Model) rebuild() {
-	tab := &tabs[s.tab]
-	s.rows = append(s.rows[:0], tab.fields...)
-	for i := range tab.lists {
-		group := &tab.lists[i]
-		rules := *group.at(&s.cur)
-		s.rows = slices.Grow(s.rows, len(rules)+2)
-		s.rows = append(s.rows, field{name: group.title, hint: fmt.Sprintf("(%d)", len(rules))})
-		for j := range rules {
-			s.rows = append(s.rows, field{hint: "Delete?", list: group, index: j})
-		}
-		s.rows = append(s.rows, field{name: "Add rule", hint: "domain, app, path, ip, src:, geoip: or geosite:", list: group, index: -1})
-	}
-
-	s.layout = slices.Grow(s.layout[:0], len(s.rows))
-	s.editable = slices.Grow(s.editable[:0], len(s.rows))
-	position := 0
-	for i, row := range s.rows {
-		if i > 0 && row.list == nil {
-			position++
-		}
-		end := position + 1
-		if row.editable() {
-			s.editable = append(s.editable, i)
-			if row.list == nil {
-				end++
-			}
-		}
-		s.layout = append(s.layout, fieldLayout{position, end})
-		position = end
-	}
-}
-
-func (f field) editable() bool { return f.set != nil || f.list != nil || len(f.multi) > 0 }
-
-func (f field) removable() bool { return f.list != nil && f.index >= 0 }
-
-func (f field) options() int { return max(len(f.enum), len(f.multi)) }
-
-func (f field) value(settings *domain.Settings) string {
-	if len(f.multi) > 0 {
-		var selected []string
-		for _, option := range f.multi {
-			if option.value(settings) == "on" {
-				selected = append(selected, option.name)
-			}
-		}
-		return cmp.Or(strings.Join(selected, ", "), "None")
-	}
-	if f.list != nil {
-		if f.index >= 0 {
-			return (*f.list.at(settings))[f.index]
-		}
-		return ""
-	}
-	return f.get(settings)
-}
-
-func (s *Model) setRule(f field, in string) error {
-	at := f.list.at(&s.cur)
-	if in = strings.TrimSpace(in); in == "" {
-		if f.index >= 0 {
-			*at = slices.Delete(*at, f.index, f.index+1)
-			s.rebuild()
-		}
-		return nil
-	}
-	rule, err := domain.ParseRule(in)
-	if err != nil {
-		return err
-	}
-	conflict := ""
-	switch {
-	case slices.Contains(*at, rule):
-		if f.index < 0 || (*at)[f.index] == rule {
-			return nil
-		}
-		conflict = strings.ToLower(f.list.title)
-	case at == &s.cur.Direct && slices.Contains(s.cur.Proxy, rule):
-		conflict = "proxy"
-	case at == &s.cur.Proxy && slices.Contains(s.cur.Direct, rule):
-		conflict = "direct"
-	}
-	if conflict != "" {
-		return fmt.Errorf("rule already exists in %s: %s", conflict, rule)
-	}
-	if f.index >= 0 {
-		(*at)[f.index] = rule
-	} else {
-		*at = append(*at, rule)
-		s.rebuild()
-	}
-	return nil
-}
-
-func (s *Model) at() field { return s.rows[s.cursor] }
 
 func (s *Model) navigate(motion navigation.Motion) {
 	switch motion.Action {
 	case 0:
 		return
 	case navigation.Reorder:
-		s.reorder(motion.Direction)
+		if r := s.at(); r.removable() && domain.Reorder(*r.rules, r.index, motion.Direction) {
+			s.err = ""
+			s.focus(s.cursor + motion.Direction)
+			s.reveal()
+		}
 	case navigation.Scroll:
-		s.scrollBy(motion.Distance(s.height, s.total(s.extra())))
+		s.scrollBy(motion.Distance(s.height, s.total()))
 	default:
-		extra := s.extra()
-		index, _ := slices.BinarySearch(s.editable, s.cursor)
-		index, scroll := motion.Selection(index, len(s.editable), s.height, s.total(extra), func(i int) int {
-			return s.bounds(s.editable[i], extra).start
+		cursor, scroll := motion.Selection(s.cursor, s.count(), s.height, s.total(), func(i int) int {
+			return s.bounds(i).start
 		})
-		if motion.Action != navigation.Move || s.editable[index] != s.cursor {
-			s.focus(s.editable[index])
+		if motion.Action != navigation.Move || cursor != s.cursor {
+			s.focus(cursor)
 		}
 		s.scroll += scroll
 		s.reveal()
@@ -508,32 +258,8 @@ func (s *Model) navigate(motion navigation.Motion) {
 }
 
 func (s *Model) switchTab(delta int) {
-	s.tab = (s.tab + delta + len(tabs)) % len(tabs)
+	s.tab = (s.tab + delta + len(s.tabs)) % len(s.tabs)
 	s.scroll, s.err = 0, ""
-	s.rebuild()
-	if len(s.editable) > 0 {
-		s.focus(s.editable[0])
-	}
+	s.focus(0)
 	s.reveal()
-}
-
-func hours(v int) string {
-	if v == 0 {
-		return ""
-	}
-	return strconv.Itoa(v) + "h"
-}
-
-func parseHours(in string) (int, error) {
-	if in = strings.TrimSpace(strings.TrimSuffix(strings.TrimSpace(in), "h")); in == "" {
-		return 0, nil
-	}
-	v, err := strconv.Atoi(in)
-	if err != nil {
-		return 0, fmt.Errorf("not an integer: %s", in)
-	}
-	if v < 0 {
-		return 0, fmt.Errorf("invalid refresh interval: %s", in)
-	}
-	return v, nil
 }

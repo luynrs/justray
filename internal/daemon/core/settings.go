@@ -12,7 +12,7 @@ import (
 )
 
 func (c *Core) SetSettings(ctx context.Context, expected, settings domain.Settings) error {
-	return c.change(ctx, func(ctx context.Context) error {
+	return c.serialize(ctx, func(ctx context.Context) error {
 		settings, err := settings.Normalize()
 		if err != nil {
 			return err
@@ -36,12 +36,23 @@ func (c *Core) SetSettings(ctx context.Context, expected, settings domain.Settin
 			return nil
 		}
 		status := c.conn.Status()
+		display := previous.Settings
+		display.Emoji, display.ForceTTY, display.Details = settings.Emoji, settings.ForceTTY, settings.Details
+		reconfigure := !settings.Equal(display)
+		apply := reconfigure && status.Connected
 		var node domain.Node
-		if status.Connected {
+		if apply {
 			node, _, err = find(previous.Subscriptions, status.NodeRef)
 			if err != nil {
 				return err
 			}
+		}
+		if reconfigure {
+			if err := c.drainProbes(ctx); err != nil {
+				return err
+			}
+		}
+		if apply {
 			err = c.external(func() error { return c.conn.Apply(ctx, node, status.NodeRef, settings, status.Tun) })
 		}
 		if err == nil {
@@ -68,7 +79,7 @@ func (c *Core) SetSettings(ctx context.Context, expected, settings domain.Settin
 			}
 		}
 		if err != nil {
-			if status.Connected {
+			if apply {
 				if rollbackErr := c.external(func() error {
 					return c.conn.Apply(context.WithoutCancel(ctx), node, status.NodeRef, previous.Settings, status.Tun)
 				}); rollbackErr != nil {

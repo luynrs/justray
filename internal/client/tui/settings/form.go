@@ -2,6 +2,7 @@ package settings
 
 import (
 	"cmp"
+	"fmt"
 	"sort"
 	"strings"
 
@@ -10,31 +11,49 @@ import (
 	"github.com/luynrs/justray/internal/client/tui/style"
 )
 
-type fieldLayout struct {
-	start int
-	end   int
+type row struct {
+	*field
+	index, start, end int
 }
 
-func (s *Model) View() string {
-	terminal := s.Terminal()
-	extra := s.extra()
-	lines := make([]string, min(s.height, s.total(extra)-s.scroll))
-	first := sort.Search(len(s.rows), func(i int) bool { return s.bounds(i, extra).end > s.scroll })
-	for i := first; i < len(s.rows); i++ {
-		bounds := s.bounds(i, extra)
-		if bounds.start >= s.scroll+s.height {
-			break
-		}
-		for j, line := range s.block(s.rows[i], i == s.cursor, terminal) {
-			position := bounds.start + j - s.scroll
-			if position < 0 || position >= len(lines) {
-				continue
-			}
-			lines[position] = style.Clip(line, s.width)
-		}
+func (s *Model) count() int {
+	fields := s.tabs[s.tab].fields
+	count := 0
+	for i := range fields {
+		count += fields[i].rows()
 	}
-	return strings.Join(lines, "\n")
+	return count
 }
+
+func (s *Model) bounds(i int) row {
+	fields := s.tabs[s.tab].fields
+	first, top := 0, 0
+	for j := range fields {
+		f := &fields[j]
+		n := f.rows()
+		end := top + 1 + n
+		if first == s.cursor {
+			end += max(f.options()-1, 0)
+		}
+		if i >= first+n {
+			first, top = first+n, end+1
+			continue
+		}
+		if f.rules == nil {
+			return row{field: f, start: top, end: end}
+		}
+		index := i - first
+		line := top + 1 + index
+		return row{field: f, index: index, start: line, end: line + 1}
+	}
+	return row{}
+}
+
+func (s *Model) rowAt(y int) int {
+	return sort.Search(s.count(), func(i int) bool { return s.bounds(i).end > y })
+}
+
+func (s *Model) total() int { return s.bounds(s.count() - 1).end }
 
 func (s *Model) Resize(width, height int) {
 	s.width, s.height = width, max(height, 1)
@@ -43,54 +62,36 @@ func (s *Model) Resize(width, height int) {
 }
 
 func (s *Model) clamp() {
-	extra := s.extra()
-	s.scroll = min(max(s.scroll, 0), max(s.total(extra)-s.height, 0))
-	bounds := s.bounds(s.cursor, extra)
-	if s.selecting() {
-		position := bounds.start + 1 + s.option
+	s.scrollBy(0)
+	r := s.at()
+	if r.options() > 0 {
+		position := r.start + 1 + s.option
 		s.scroll = min(max(s.scroll, position-s.height+1), position)
-	} else if s.input.Focused() {
-		s.scroll = min(max(s.scroll, bounds.end-s.height), bounds.end-1)
+	} else if s.Editing() {
+		s.scroll = min(max(s.scroll, r.end-s.height), r.end-1)
 	}
 }
-
-func (s *Model) extra() int {
-	return max(s.at().options(), 1) - 1
-}
-
-func (s *Model) bounds(index, extra int) fieldLayout {
-	bounds := s.layout[index]
-	if index > s.cursor {
-		bounds.start += extra
-	}
-	if index >= s.cursor {
-		bounds.end += extra
-	}
-	return bounds
-}
-
-func (s *Model) total(extra int) int { return s.layout[len(s.layout)-1].end + extra }
 
 func (s *Model) reveal() {
-	bounds := s.bounds(s.cursor, s.extra())
-	end := min(bounds.end, bounds.start+s.height)
-	s.scroll = min(max(s.scroll, end-s.height), bounds.start)
+	r := s.at()
+	end := min(r.end, r.start+s.height)
+	s.scroll = min(max(s.scroll, end-s.height), r.start)
 	s.clamp()
 }
 
 func (s *Model) scrollBy(delta int) {
-	s.scroll = min(max(s.scroll+delta, 0), max(s.total(s.extra())-s.height, 0))
+	s.scroll = min(max(s.scroll+delta, 0), max(s.total()-s.height, 0))
 }
 
 func (s *Model) shownTabs() (int, []tab) {
 	width := 0
-	for _, t := range tabs {
+	for _, t := range s.tabs {
 		width += style.SegmentWidth(" " + t.name + " ")
 	}
 	if width > s.width-lipgloss.Width(style.Title())-2 {
-		return s.tab, tabs[s.tab : s.tab+1]
+		return s.tab, s.tabs[s.tab : s.tab+1]
 	}
-	return 0, tabs
+	return 0, s.tabs
 }
 
 func (s *Model) TabBar() string {
@@ -116,71 +117,76 @@ func (s *Model) tabAt(x int) (int, bool) {
 	return 0, false
 }
 
-func (s *Model) block(f field, selected bool, terminal style.Terminal) []string {
-	bar := "  "
-	if selected {
-		bar = style.Cyan.Render(terminal.Bar())
+func (s *Model) View() string {
+	terminal := s.Terminal()
+	lines := make([]string, min(s.height, s.total()-s.scroll))
+	put := func(y int, line string) {
+		if y >= 0 && y < len(lines) {
+			lines[y] = style.Clip(line, s.width)
+		}
 	}
-
-	switch {
-	case !f.editable():
-		line := bar + f.name
-		if f.hint != "" {
-			line += " " + style.Gray.Render(f.hint)
+	for i, n := s.rowAt(s.scroll), s.count(); i < n; i++ {
+		r := s.bounds(i)
+		y := r.start - s.scroll
+		if r.rules != nil && r.index == 0 {
+			put(y-1, "  "+r.name+" "+style.Gray.Render(fmt.Sprintf("(%d)", len(*r.rules))))
 		}
-		return []string{line}
-	case f.list != nil:
-		prefix, body := "+ ", f.name
-		if f.removable() {
-			prefix = terminal.Sep() + " "
-			body = terminal.Sanitize(f.value(&s.cur), true)
+		if y >= len(lines) {
+			break
 		}
-
-		if selected && s.input.Focused() {
-			body = s.input.View()
-		} else if !selected {
-			body = style.Gray.Render(body)
+		selected := i == s.cursor
+		bar := "  "
+		if selected {
+			bar = style.Cyan.Render(terminal.Bar())
 		}
-		return []string{bar + style.Gray.Render(prefix) + body}
+		if r.rules != nil {
+			prefix, body := "+ ", "Add rule"
+			if r.removable() {
+				prefix, body = terminal.Sep()+" ", terminal.Sanitize(r.value(), true)
+			}
+			if selected && s.Editing() {
+				body = s.input.View()
+			} else if !selected {
+				body = style.Gray.Render(body)
+			}
+			put(y, bar+style.Gray.Render(prefix)+body)
+			continue
+		}
+		put(y, bar+r.name)
+		switch {
+		case selected && s.Editing():
+			put(y+1, bar+s.input.View())
+		case selected && r.options() > 0:
+			for j := range r.options() {
+				put(y+1+j, bar+r.option(j, j == s.option, terminal))
+			}
+		default:
+			value := cmp.Or(r.value(), r.hint, "Auto")
+			if len(r.enum) > 0 {
+				value = label(value)
+			}
+			put(y+1, bar+style.Gray.Render(value))
+		}
 	}
-	return append([]string{bar + f.name}, s.value(f, selected, bar, terminal)...)
+	return strings.Join(lines, "\n")
 }
 
-func (s *Model) value(f field, selected bool, bar string, terminal style.Terminal) (lines []string) {
-	if selected && s.input.Focused() {
-		return []string{bar + s.input.View()}
+func (f *field) option(i int, selected bool, terminal style.Terminal) string {
+	var name string
+	var checked bool
+	if len(f.multi) > 0 {
+		name, checked = f.multi[i].name, *f.multi[i].value == "on"
+	} else {
+		name, checked = label(f.enum[i]), f.enum[i] == *f.text
 	}
-	if options := f.options(); selected && options > 0 {
-		for i := range options {
-			var name string
-			var checked bool
-			if len(f.multi) > 0 {
-				name = f.multi[i].name
-				checked = f.multi[i].value(&s.cur) == "on"
-			} else {
-				name = f.enum[i]
-				checked = name == f.value(&s.cur)
-				name = label(name)
-			}
-			markerStyle := style.Gray
-			if checked {
-				markerStyle = style.Cyan
-			}
-			if i == s.option {
-				name = style.Cyan.Render(name)
-			} else {
-				name = style.Gray.Render(name)
-			}
-			lines = append(lines, bar+markerStyle.Render(terminal.Dot(checked))+" "+name)
-		}
-		return lines
+	marker, text := style.Gray, style.Gray
+	if checked {
+		marker = style.Cyan
 	}
-
-	value := cmp.Or(f.value(&s.cur), f.hint, "Auto")
-	if len(f.enum) > 0 {
-		value = label(value)
+	if selected {
+		text = style.Cyan
 	}
-	return []string{bar + style.Gray.Render(value)}
+	return marker.Render(terminal.Dot(checked)) + " " + text.Render(name)
 }
 
 func label(value string) string {

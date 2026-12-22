@@ -117,7 +117,7 @@ func (s Settings) Normalize() (Settings, error) {
 		canon(&s.Direct),
 		canon(&s.Proxy),
 		canon(&s.Block),
-		disjoint(s.Direct, s.Proxy),
+		CheckRuleConflicts(s.Direct, s.Proxy),
 	}
 	if s.Autostart != "" {
 		checks = append(checks, one("autostart", &s.Autostart, "off", Toggle))
@@ -171,7 +171,7 @@ func canon(list *[]string) error {
 	return nil
 }
 
-func disjoint(a, b []string) error {
+func CheckRuleConflicts(a, b []string) error {
 	if len(a) == 0 || len(b) == 0 {
 		return nil
 	}

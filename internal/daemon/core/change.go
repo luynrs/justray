@@ -20,6 +20,15 @@ type changeCall struct {
 var errChanging = errors.New("state change in progress")
 
 func (c *Core) change(ctx context.Context, action func(context.Context) error) error {
+	return c.serialize(ctx, func(ctx context.Context) error {
+		if err := c.drainProbes(ctx); err != nil {
+			return err
+		}
+		return action(ctx)
+	})
+}
+
+func (c *Core) serialize(ctx context.Context, action func(context.Context) error) error {
 	ctx, cancel := c.context(ctx)
 	defer cancel()
 	call, err := c.begin(ctx, false, action)
@@ -76,9 +85,7 @@ func (c *Core) begin(ctx context.Context, wait bool, action func(context.Context
 	c.stMu.Lock()
 	call := &changeCall{done: make(chan struct{}), before: c.conn.Status(), state: c.state}
 	c.changing = call
-	probes := c.stopProbes()
 	c.stMu.Unlock()
-	c.opMu.Unlock()
 	timer := time.AfterFunc(ipc.Poll, func() {
 		c.stMu.Lock()
 		defer c.stMu.Unlock()
@@ -87,13 +94,6 @@ func (c *Core) begin(ctx context.Context, wait bool, action func(context.Context
 		}
 	})
 	go func() {
-		for probe := range probes {
-			select {
-			case <-probe.done:
-			case <-ctx.Done():
-			}
-		}
-		c.opMu.Lock()
 		call.err = cmp.Or(c.ctx.Err(), ctx.Err())
 		if call.err == nil {
 			call.err = action(ctx)
@@ -108,6 +108,29 @@ func (c *Core) begin(ctx context.Context, wait bool, action func(context.Context
 		c.opMu.Unlock()
 	}()
 	return call, nil
+}
+
+func (c *Core) drainProbes(ctx context.Context) error {
+	c.stMu.Lock()
+	if err := ctx.Err(); err != nil {
+		c.stMu.Unlock()
+		return err
+	}
+	probes := c.stopProbes()
+	c.stMu.Unlock()
+	if len(probes) == 0 {
+		return nil
+	}
+	return c.external(func() error {
+		for probe := range probes {
+			select {
+			case <-probe.done:
+			case <-ctx.Done():
+				return ctx.Err()
+			}
+		}
+		return cmp.Or(c.ctx.Err(), ctx.Err())
+	})
 }
 
 func (c *Core) external(action func() error) error {

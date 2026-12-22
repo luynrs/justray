@@ -82,6 +82,74 @@ func TestProbeCanceled(t *testing.T) {
 	}
 }
 
+func TestSettingsDuringProbe(t *testing.T) {
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	started, release := make(chan struct{}, 1), make(chan struct{}, 1)
+	app := probeCore(t, 1, func(ctx context.Context, _ domain.Node, _ domain.Settings) (engine.Result, error) {
+		started <- struct{}{}
+		select {
+		case <-release:
+			return engine.Result{Alive: true, Duration: 10}, nil
+		case <-ctx.Done():
+			return engine.Result{}, ctx.Err()
+		}
+	})
+	must(t, app.Connect(ctx, "0", "s", nil))
+	probe := func() <-chan error {
+		t.Helper()
+		done := make(chan error, 1)
+		go func() { done <- app.Probe(ctx, "", "") }()
+		select {
+		case <-started:
+		case err := <-done:
+			t.Fatalf("probe ended before it started: %v", err)
+		case <-ctx.Done():
+			t.Fatal(ctx.Err())
+		}
+		return done
+	}
+
+	done := probe()
+	before := app.Snapshot().Settings
+	invalid := before
+	invalid.Port = -1
+	if err := app.SetSettings(ctx, before, invalid); err == nil {
+		t.Fatal("invalid port accepted")
+	}
+	must(t, app.SetSettings(ctx, before, before))
+	next := before
+	next.Emoji, next.ForceTTY, next.Details.Transport = "on", "on", "on"
+	must(t, app.SetSettings(ctx, before, next))
+	network := next
+	network.Emoji, network.Port = before.Emoji, next.Port+1
+	if err := app.SetSettings(ctx, before, network); err == nil {
+		t.Fatal("stale settings accepted")
+	}
+	if s := app.Snapshot(); !s.Settings.Equal(next) || !s.Nodes[0].Probing || !s.Status.Connected {
+		t.Fatalf("settings interrupted probe or connection: %+v", s)
+	}
+	saved, err := app.store.Load()
+	must(t, err)
+	if saved.Settings.Emoji != next.Emoji || saved.Settings.ForceTTY != next.ForceTTY || saved.Settings.Details != next.Details {
+		t.Fatalf("display settings not saved: %+v", saved.Settings)
+	}
+	release <- struct{}{}
+	must(t, <-done)
+	if node := app.Snapshot().Nodes[0]; node.Probing || !node.Alive || node.Duration != 10 {
+		t.Fatalf("lost probe result: %+v", node)
+	}
+
+	done = probe()
+	must(t, app.SetSettings(ctx, next, network))
+	if err := <-done; !errors.Is(err, context.Canceled) {
+		t.Fatalf("expected port change to cancel the probe, got %v", err)
+	}
+	if s := app.Snapshot(); !s.Settings.Equal(network) || s.Nodes[0].Probing || !s.Status.Connected || s.Status.Port != network.Port {
+		t.Fatalf("network settings not applied: %+v", s)
+	}
+}
+
 func TestProbeProgress(t *testing.T) {
 	probe := func(ctx context.Context, node domain.Node, _ domain.Settings) (engine.Result, error) {
 		if node.ID == "0" {

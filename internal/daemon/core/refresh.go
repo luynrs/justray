@@ -168,6 +168,9 @@ func (c *Core) runRefresh(call *refreshCall, sub store.Subscription) {
 		return
 	}
 	change, err := c.begin(call.ctx, true, func(ctx context.Context) error {
+		if err := c.drainProbes(ctx); err != nil {
+			return err
+		}
 		next := c.current()
 		i, err := subIndex(next.Subscriptions, sub.ID)
 		if err != nil {
