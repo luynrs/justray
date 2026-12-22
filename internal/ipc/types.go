@@ -11,10 +11,10 @@ import (
 )
 
 const (
-	Timeout = 30 * time.Second       // just timeout
+	Timeout = 30 * time.Second       // default timeout
 	Wait    = 5 * time.Second        // stop, probe
 	Poll    = 50 * time.Millisecond  // retry interval
-	Check   = 500 * time.Millisecond // checks interval
+	Check   = 500 * time.Millisecond // quick check timeout
 )
 
 type Request struct {
@@ -120,7 +120,6 @@ type Node struct {
 	Port           int
 	SubscriptionID string
 
-	// false until Probe has run
 	Probed   bool
 	Alive    bool
 	Duration int // milliseconds

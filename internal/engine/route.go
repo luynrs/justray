@@ -56,7 +56,7 @@ func rules(s domain.Settings) []option.Rule {
 			RuleAction:     reject,
 		}})
 	}
-	// Block > ex. Direct/Proxy > Mode
+	// block > direct > proxy > direct lan > mode
 	out = append(out, match(s.Block, reject)...)
 	out = append(out, match(s.Direct, toDirect)...)
 	out = append(out, match(s.Proxy, toProxy)...)

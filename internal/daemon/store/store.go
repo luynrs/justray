@@ -38,7 +38,6 @@ type Pending struct {
 	Tun bool           `json:"tun"`
 }
 
-// Disk reads and writes the daemon's persistent state.
 type Disk struct{ Dir string }
 
 func (d Disk) Load() (State, error) {

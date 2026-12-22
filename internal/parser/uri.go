@@ -104,7 +104,7 @@ func link(uri string, protocol domain.Proto) (domain.Node, error) {
 			node.TLS = tls(query, host)
 		}
 	case domain.TUIC:
-		// TUIC v5
+		// tuic v5
 		node.Auth.UUID = parsedURL.User.Username()
 		password, _ := parsedURL.User.Password()
 		node.Auth.Password = cmp.Or(password, query.Get("password"))

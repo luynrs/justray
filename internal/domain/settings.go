@@ -40,7 +40,7 @@ type Settings struct {
 }
 
 type General struct {
-	Autostart    string  `json:"autostart,omitempty"` // on/off, kept by the OS
+	Autostart    string  `json:"autostart,omitempty"` // on/off, managed by the os
 	RefreshEvery int     `json:"refresh_hours"`       // 0 = never
 	Emoji        string  `json:"emoji"`
 	ForceTTY     string  `json:"force_tty"` // on/off
@@ -90,7 +90,7 @@ func (s Settings) Clone() Settings {
 	return s
 }
 
-// Normalize fills defaults and validates
+// apply defaults and validate settings
 func (s Settings) Normalize() (Settings, error) {
 	s.ProxyType = strings.ToLower(s.ProxyType)
 	checks := []error{

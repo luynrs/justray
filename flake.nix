@@ -1,5 +1,5 @@
-# Usage:
-#   nix run .#justray               # try it without installing (jray - short alias)
+# usage
+#   nix run .#justray               # run without installing (alias: .#jray)
 #   nix build .#justray             # build ./result/bin/{justray,jray,justrayd}
 #
 # NixOS:        imports = [ justray.nixosModules.default ]; programs.justray.enable = true;

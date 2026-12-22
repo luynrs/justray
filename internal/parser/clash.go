@@ -131,7 +131,7 @@ func (x *xhttpYAML) UnmarshalYAML(node *yaml.Node) error {
 	return nil
 }
 
-// Clash/Mihomo "proxies:" list
+// clash/mihomo "proxies:" list
 func (r *parseResult) clash(entries []yaml.Node) {
 	for _, entry := range entries {
 		normalizeClashYAML(&entry)
@@ -348,7 +348,7 @@ func clashTransport(p clashProxy) domain.Transport {
 		t.Path, t.Host = ws.Path, hostHeader(ws.Headers)
 	case "grpc":
 		t.ServiceName = p.GRPCOpts.ServiceName
-	case "h2": // sing-box names the HTTP/2 transport "http"
+	case "h2": // sing-box uses "http" for h2
 		t.Network, t.Path, t.Host = "http", p.H2Opts.Path, cmp.Or(p.H2Opts.Host...)
 	case "xhttp", "splithttp":
 		t = domain.Transport(p.XHTTPOpts)

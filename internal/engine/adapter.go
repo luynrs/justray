@@ -31,7 +31,7 @@ type box struct {
 	lifetime   context.Context
 	runtime    context.Context
 	cancel     context.CancelFunc
-	settings   domain.Settings // settings used to build the running instance
+	settings   domain.Settings
 	logPath    string
 	probeSlots chan struct{}
 

@@ -78,7 +78,6 @@ func enabled(ctx context.Context) (bool, error) {
 		return false, err
 	}
 	if runtime.GOOS == "linux" {
-		// enabled counts foreign units as enabled too
 		output, err := run(ctx, "systemctl", "--user", "is-enabled", "justrayd.service")
 		if err == nil {
 			return true, nil

@@ -51,7 +51,6 @@ func TestDNSResolution(t *testing.T) {
 		startTestBox(t, ctx, options)
 		router := service.FromContext[adapter.DNSRouter](ctx)
 		addresses, err := router.Lookup(t.Context(), "example.test", adapter.DNSQueryOptions{})
-		// The initial interface update can reset an in-flight lookup, as in delay.
 		if errors.Is(err, net.ErrClosed) {
 			addresses, err = router.Lookup(t.Context(), "example.test", adapter.DNSQueryOptions{})
 		}

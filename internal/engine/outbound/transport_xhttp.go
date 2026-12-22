@@ -29,7 +29,6 @@ func xhttp(transport domain.Transport) (option.V2RayXHTTPOptions, error) {
 		if nested == nil {
 			nested = make(map[string]json.RawMessage)
 		}
-		// Xray takes host/path/mode from the outer settings; extra replaces the rest.
 		for _, name := range []string{"host", "path", "mode"} {
 			delete(nested, name)
 			if value, ok := fields[name]; ok {
@@ -47,7 +46,6 @@ func xhttp(transport domain.Transport) (option.V2RayXHTTPOptions, error) {
 		}
 		delete(fields, name)
 	}
-	// External subscriptions allow numeric/array ranges; the native fields are strings.
 	for _, name := range []string{"x_padding_bytes", "session_length", "uplink_chunk_size", "sc_max_each_post_bytes", "sc_min_posts_interval_ms"} {
 		value, ok := fields[name]
 		if !ok {

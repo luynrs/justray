@@ -152,7 +152,7 @@ func split(s string) []string {
 	return out
 }
 
-// covers insecure=1, allowInsecure=true and friends
+// flags like insecure=1 and allowInsecure=true
 func truthy(s string) bool {
 	v, _ := strconv.ParseBool(strings.TrimSpace(s))
 	return v || strings.EqualFold(strings.TrimSpace(s), "yes")
@@ -174,7 +174,6 @@ func fingerprint(fp string, insecure bool) (string, bool) {
 	return fp, insecure
 }
 
-// TLS block built from link query parameters
 func tls(q url.Values, host string) *domain.TLS {
 	fp, insecure := fingerprint(cmp.Or(q.Get("fp"), q.Get("fingerprint")), insecureTLS(q) || cmp.Or(q.Get("pinSHA256"), q.Get("pinsha256")) != "")
 	return &domain.TLS{

@@ -19,7 +19,7 @@ import (
 )
 
 type Core struct {
-	// Lock order: opMu before stMu; no disk or engine I/O under stMu.
+	//  op always before st, no i/o under st mutex
 	opMu    sync.Mutex
 	stMu    sync.Mutex
 	ctx     context.Context

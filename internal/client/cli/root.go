@@ -25,7 +25,6 @@ import (
 	"github.com/luynrs/justray/internal/version"
 )
 
-// per-run CLI state
 type app struct {
 	client   *ipc.Client
 	pattern  *regexp.Regexp
@@ -55,7 +54,7 @@ Use "{{.CommandPath}} <command> --help" for more information about a command.{{e
 `
 
 func init() {
-	cobra.MousetrapHelpText = "" // allow launch tui directly
+	cobra.MousetrapHelpText = "" // allow direct tui launch
 	cobra.EnableCommandSorting = false
 	cobra.AddTemplateFunc("bold", style.Bold.Render)
 	cobra.AddTemplateFunc("versionBlock", versionBlock)
@@ -226,7 +225,7 @@ func spawn(bin, dir string) error {
 	if err := cmd.Start(); err != nil {
 		return err
 	}
-	go func() { _ = cmd.Wait() }() // reap the daemon when it exits, or it lingers as a zombie
+	go func() { _ = cmd.Wait() }() // reap the daemon when it exits
 	return nil
 }
 

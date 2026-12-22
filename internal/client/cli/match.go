@@ -114,7 +114,6 @@ func (a *app) match(cmd *cobra.Command, key string, s ipc.Snapshot) (target, err
 			partial = append(partial, item)
 		}
 	}
-	// An exact manual group must not redirect refresh to a partial match.
 	if len(hits) == 0 && cmd == subRefreshCmd {
 		for _, sub := range s.Subscriptions {
 			if !sub.Refreshable && (strings.EqualFold(key, sub.SubscriptionID) || strings.EqualFold(key, sub.Name)) {

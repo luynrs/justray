@@ -102,7 +102,8 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.focused = time.Now()
 
 	case pushed:
-		cmd = m.updateSnapshot(msg)
+		m.updateSnapshot(msg)
+		cmd = next(m.watch, m.updates)
 
 	default:
 		cmd = m.updateInput(msg)
@@ -156,31 +157,23 @@ func (m *Model) setErr(text string) {
 	}
 }
 
-func (m *Model) updateSnapshot(msg pushed) tea.Cmd {
+func (m *Model) updateSnapshot(msg pushed) {
 	if !msg.live {
 		if !m.starting && !m.connecting {
 			m.setErr(style.ErrorText(msg.err))
 		}
 		if !m.live {
-			return next(m.watch, m.updates)
+			return
 		}
 	}
 	initial := m.snapshot.Settings.Port == 0
-	selected, ok := m.list.At(m.cursor)
-	follow := m.visible()
 	m.live = msg.live
-	var reveal string
+	var added string
 	if msg.live {
 		if !initial {
-			m.setErr(subWarning(m.snapshot.Subscriptions, msg.snapshot.Subscriptions))
-			for _, sub := range msg.snapshot.Subscriptions {
-				if !slices.ContainsFunc(m.snapshot.Subscriptions, func(old ipc.Subscription) bool {
-					return old.SubscriptionID == sub.SubscriptionID
-				}) {
-					reveal = sub.SubscriptionID
-					break
-				}
-			}
+			var warning string
+			added, warning = subscriptionChange(m.snapshot.Subscriptions, msg.snapshot.Subscriptions)
+			m.setErr(warning)
 		}
 		previous, current := m.snapshot.Status, msg.snapshot.Status
 		if current.Error != previous.Error || current.Error != "" && current.Connected != previous.Connected {
@@ -200,72 +193,65 @@ func (m *Model) updateSnapshot(msg pushed) tea.Cmd {
 			slices.ContainsFunc(m.snapshot.Nodes, func(node ipc.Node) bool { return node.Probing })
 		m.syncTTY()
 	}
-	m.list = m.data().List(m.groups, m.filter.Value())
-	revealed := false
-	if reveal != "" {
-		for i, rowIndex := range m.list.Selectable {
-			if row := m.list.Rows[rowIndex]; row.Kind == tree.Header && row.Sub.SubscriptionID == reveal {
-				m.cursor, revealed = i, true
-				break
-			}
-		}
-	}
-	if !revealed {
-		switch {
-		case initial && m.snapshot.Status.Connected:
-			for i, rowIndex := range m.list.Selectable {
-				if row := m.list.Rows[rowIndex]; row.Kind == tree.Node && row.Node.Ref() == m.snapshot.Status.NodeRef {
-					m.cursor = i
-					break
-				}
-			}
-		case ok:
-			for i, rowIndex := range m.list.Selectable {
-				row := m.list.Rows[rowIndex]
-				if row.Sub.SubscriptionID != selected.Sub.SubscriptionID {
-					continue
-				}
-				if row.Kind == tree.Header {
-					m.cursor = i
-				}
-				if row.Kind == selected.Kind && (row.Kind == tree.Header || row.Node.Ref() == selected.Node.Ref()) {
-					m.cursor = i
-					break
-				}
-			}
-		}
-	}
-	switch {
-	case revealed:
-		m.cursor, m.scroll = m.list.Clamp(m.cursor, 0, m.height())
-		pos := m.list.Position(m.cursor)
-		m.scroll = min(max(pos, 0), max(len(m.list.Rows)-m.height(), 0))
-	case initial || follow:
-		m.cursor, m.scroll = m.list.Reveal(m.cursor, m.scroll, m.height())
-	default:
-		m.cursor, m.scroll = m.list.Clamp(m.cursor, m.scroll, m.height())
-	}
-	return next(m.watch, m.updates)
+	m.updateList(added, initial)
 }
 
-func subWarning(previous, current []ipc.Subscription) string {
-	var old map[string]*ipc.Subscription
-	for _, sub := range slices.Backward(current) {
-		if sub.Warning == "" {
+func (m *Model) updateList(added string, initial bool) {
+	selected, restore := m.list.At(m.cursor)
+	follow := initial || m.visible()
+	m.list = m.data().List(m.groups, m.filter.Value())
+	for i, pos := range m.list.Selectable {
+		row := m.list.Rows[pos]
+		switch {
+		case added != "" && row.Kind == tree.Header && row.Sub.SubscriptionID == added:
+			m.cursor, m.scroll = m.list.Clamp(i, pos, m.height())
+			return
+		case initial && m.snapshot.Status.Connected:
+			if row.Node == nil || row.Node.Ref() != m.snapshot.Status.NodeRef {
+				continue
+			}
+		case restore && row.Sub.SubscriptionID == selected.Sub.SubscriptionID:
+			if row.Kind == tree.Header {
+				m.cursor = i
+			}
+			if row.Kind != selected.Kind || row.Node != nil && row.Node.NodeID != selected.Node.NodeID {
+				continue
+			}
+		default:
 			continue
 		}
-		if old == nil {
-			old = make(map[string]*ipc.Subscription, len(previous))
-			for i := range previous {
-				old[previous[i].SubscriptionID] = &previous[i]
-			}
+		m.cursor = i
+		if added == "" {
+			break
 		}
-		if prev := old[sub.SubscriptionID]; prev == nil || prev.Warning != sub.Warning || !prev.UpdatedAt.Equal(sub.UpdatedAt) {
+		restore = false
+	}
+	if follow {
+		m.cursor, m.scroll = m.list.Reveal(m.cursor, m.scroll, m.height())
+	} else {
+		m.cursor, m.scroll = m.list.Clamp(m.cursor, m.scroll, m.height())
+	}
+}
+
+func subscriptionChange(previous, current []ipc.Subscription) (added, warning string) {
+	old := make(map[string]*ipc.Subscription, len(previous))
+	for i := range previous {
+		old[previous[i].SubscriptionID] = &previous[i]
+	}
+	for _, sub := range slices.Backward(current) {
+		prev := old[sub.SubscriptionID]
+		if prev == nil {
+			added = sub.SubscriptionID
+		}
+		if warning != "" || sub.Warning == "" {
+			continue
+		}
+		if prev == nil || prev.Warning != sub.Warning || !prev.UpdatedAt.Equal(sub.UpdatedAt) {
 			line, _, _ := strings.Cut(sub.Warning, "\n")
-			return "Warning: " + line
+			warning = "Warning: " + line
 		}
 	}
-	return ""
+	return added, warning
 }
 
 func (m *Model) key(msg tea.KeyPressMsg) tea.Cmd {
@@ -419,7 +405,6 @@ func (m *Model) updateSettings(msg tea.Msg) tea.Cmd {
 	return cmd
 }
 
-// closeSettings saves on the way out
 func (m *Model) closeSettings() tea.Cmd {
 	next, previous, err := m.dialog.Result()
 	switch {

@@ -33,7 +33,6 @@ type tab struct {
 	fields []field
 }
 
-// list is an editable group of rules under a heading
 type list struct {
 	title string
 	at    func(*domain.Settings) *[]string
@@ -348,7 +347,6 @@ func (s *Model) activate() tea.Cmd {
 	return cmd
 }
 
-// step advances the current enum or multi choice
 func (s *Model) step(delta int) {
 	current := s.at()
 	switch {

@@ -58,7 +58,7 @@ func shadowsocks(uri string) (domain.Node, error) {
 		}
 	}
 	method, password := credentials(userinfo)
-	host, port, err := hostPort(strings.TrimSuffix(rest[at+1:], "/")) // SIP002 allows an empty path
+	host, port, err := hostPort(strings.TrimSuffix(rest[at+1:], "/")) // optional trailing slash in SIP002
 	if err != nil {
 		return domain.Node{}, fmt.Errorf("ss: %w", err)
 	}

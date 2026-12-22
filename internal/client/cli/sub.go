@@ -49,7 +49,7 @@ func (a *app) add(cmd *cobra.Command, args []string) error {
 	}
 	a.done("Added node to " + a.clean(sub.Name))
 	count := [2]string{"Nodes", strconv.Itoa(sub.NodeCount)}
-	// Nodes follow subscription order. Use the count at insertion in case another client appended a node.
+	// nodes follow subscription order, other clients may append more
 	i := sub.NodeCount - 1
 	for _, group := range snapshot.Subscriptions {
 		if group.SubscriptionID == sub.SubscriptionID {

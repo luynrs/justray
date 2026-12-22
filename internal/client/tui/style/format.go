@@ -34,7 +34,7 @@ func Pad(text string, width int) string {
 	return text + strings.Repeat(" ", max(0, width-lipgloss.Width(text)))
 }
 
-// Flush right-aligns right, at least two spaces apart
+// right-align the second field, minimum gap of two spaces
 func Flush(left, right string, width int) string {
 	if right == "" {
 		return left

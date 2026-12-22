@@ -111,7 +111,7 @@ func dnsServers(address, detourTag, tag string) []option.DNSServerOptions {
 	if detourTag != "" {
 		transportType = C.DNSTypeTCP
 	}
-	u, _ := url.Parse(address) // Settings.Normalize validates the URL
+	u, _ := url.Parse(address)
 	if u != nil && u.Hostname() != "" {
 		transportType = C.DNSTypeHTTPS
 		remote.Server = u.Hostname()

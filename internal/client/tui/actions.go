@@ -2,7 +2,6 @@ package tui
 
 import (
 	"errors"
-	"slices"
 
 	tea "charm.land/bubbletea/v2"
 
@@ -48,19 +47,15 @@ func (m *Model) probe() tea.Cmd {
 	if !ok {
 		return nil
 	}
-	if row.Node == nil {
-		return action(false, m.start, func() error {
-			return m.client.Probe(m.watch, row.Sub.SubscriptionID, "")
-		})
+	var nodeID string
+	if row.Node != nil {
+		if m.live && row.Node.Probing {
+			return nil
+		}
+		m.err = ""
+		nodeID = row.Node.NodeID
 	}
-	if m.live && row.Node.Probing {
-		return nil
-	}
-	m.err = ""
-	ref := row.Node.Ref()
-	return action(false, m.start, func() error {
-		return m.client.Probe(m.watch, ref.SubscriptionID, ref.NodeID)
-	})
+	return action(false, m.start, func() error { return m.client.Probe(m.watch, row.Sub.SubscriptionID, nodeID) })
 }
 
 func (m *Model) refresh() tea.Cmd {
@@ -72,17 +67,11 @@ func (m *Model) refresh() tea.Cmd {
 }
 
 func (m *Model) reorder(dir int) tea.Cmd {
-	r, ok := m.list.At(m.cursor)
-	if !ok || r.Kind != tree.Header {
+	row, ok := m.list.At(m.cursor)
+	if !ok || row.Kind != tree.Header {
 		return nil
 	}
-	id := r.Sub.SubscriptionID
-	i := slices.IndexFunc(m.snapshot.Subscriptions, func(sub ipc.Subscription) bool { return sub.SubscriptionID == id })
-	j := i + dir
-	if i < 0 || j < 0 || j >= len(m.snapshot.Subscriptions) {
-		return nil
-	}
-	return action(false, m.start, func() error { return m.client.MoveSubscription(m.watch, id, dir) })
+	return action(false, m.start, func() error { return m.client.MoveSubscription(m.watch, row.Sub.SubscriptionID, dir) })
 }
 
 func (m *Model) setTun(enable bool) tea.Cmd {
