@@ -14,8 +14,8 @@ func (m *Model) helpAt(click tea.MouseClickMsg) bool {
 	if click.Button != tea.MouseLeft || !m.hasBody() || click.Y != m.h-2 || click.X >= m.w {
 		return false
 	}
-	hint := m.helpHint()
-	return click.X >= m.w-lipgloss.Width(hint) && strings.HasSuffix(m.footerHint(), hint)
+	hint, help := m.footerHint()
+	return help && click.X >= m.w-lipgloss.Width(hint)
 }
 
 func (m *Model) shortcuts(width int) string {

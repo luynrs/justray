@@ -59,15 +59,12 @@ func New(ctx context.Context, st store.Disk, conn *connection.Service, subs *sub
 		restart:   make(chan struct{}, 1),
 	}
 	c.opMu.Lock()
-	value, err := c.readAutostart(ctx, nil)
-	c.stMu.Lock()
-	c.state.Settings.Autostart = value
-	c.publishLocked()
-	c.stMu.Unlock()
+	c.state.Settings.Autostart, err = c.autostart(ctx, "")
 	c.opMu.Unlock()
 	if err != nil {
 		log.Warn("cannot read autostart status: ", err)
 	}
+	c.publish()
 	return c, nil
 }
 
@@ -118,4 +115,12 @@ func (c *Core) commit(state store.State) error {
 	}
 	c.stMu.Unlock()
 	return nil
+}
+
+func rollbackError(err error, action string, cause error) error {
+	if cause == nil {
+		return err
+	}
+	log.Error("cannot ", action, ": ", cause)
+	return fmt.Errorf("%w; cannot %s: %w", err, action, cause)
 }

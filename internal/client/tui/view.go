@@ -127,25 +127,21 @@ func (m *Model) footer() string {
 
 	status := iconStyle.Render(icon) + " " + label
 
-	hint := m.footerHint()
+	hint, _ := m.footerHint()
 	hintWidth := lipgloss.Width(hint)
 	width := max(m.w-hintWidth-2, 0)
 	status = ansi.Truncate(status, width, strings.Repeat(".", min(3, width)))
 	return style.Pad(status, max(m.w-hintWidth, 0)) + hint
 }
 
-func (m *Model) footerHint() string {
+func (m *Model) footerHint() (hint string, help bool) {
 	switch {
 	case m.activeModal != modalNone:
-		return m.terminal.KeyHints(m.w, [2]string{"esc", "cancel"})
+		return m.terminal.KeyHints(m.w, [2]string{"esc", "cancel"}), false
 	case m.editing():
-		return m.terminal.KeyHints(m.w, [2]string{m.terminal.Enter(), "apply"}, [2]string{"esc", "cancel"})
+		return m.terminal.KeyHints(m.w, [2]string{m.terminal.Enter(), "apply"}, [2]string{"esc", "cancel"}), false
 	case m.dialog != nil && m.dialog.Changed():
-		return m.terminal.KeyHints(m.w, [2]string{"esc", "save"}, [2]string{"q", "cancel"})
+		return m.terminal.KeyHints(m.w, [2]string{"esc", "save"}, [2]string{"q", "cancel"}), false
 	}
-	return m.helpHint()
-}
-
-func (m *Model) helpHint() string {
-	return m.terminal.KeyHints(max(m.w-4, 1), [2]string{"?", "shortcuts"})
+	return m.terminal.KeyHints(max(m.w-4, 1), [2]string{"?", "shortcuts"}), true
 }

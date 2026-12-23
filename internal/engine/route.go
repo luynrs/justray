@@ -19,53 +19,53 @@ var (
 	toProxy  = option.RuleAction{Action: C.RuleActionTypeRoute, RouteOptions: option.RouteActionOptions{Outbound: tagProxy}}
 )
 
-func match(list []string, action option.RuleAction) []option.Rule {
-	cidrs, sources, domains, keywords, processNames, processPaths, sets := domain.SplitRules(list)
-
+func rules(s domain.Settings) []option.Rule {
 	var out []option.Rule
-	for _, m := range []option.RawDefaultRule{
-		{ProcessName: processNames}, {ProcessPath: processPaths},
-		{IPCIDR: cidrs}, {SourceIPCIDR: sources}, {DomainSuffix: domains}, {DomainKeyword: keywords}, {RuleSet: sets},
-	} {
-		if len(m.ProcessName)+len(m.ProcessPath)+len(m.SourceIPCIDR)+len(m.IPCIDR)+len(m.DomainSuffix)+len(m.DomainKeyword)+len(m.RuleSet) == 0 {
-			continue
-		}
+	add := func(rule option.RawDefaultRule, action option.RuleAction) {
 		out = append(out, option.Rule{Type: C.RuleTypeDefault, DefaultOptions: option.DefaultRule{
-			RawDefaultRule: m,
+			RawDefaultRule: rule,
 			RuleAction:     action,
 		}})
 	}
-	return out
-}
-
-func rules(s domain.Settings) []option.Rule {
-	var out []option.Rule
 	if s.DNSHijack == "on" {
-		out = append(out, option.Rule{Type: C.RuleTypeDefault, DefaultOptions: option.DefaultRule{
-			RawDefaultRule: option.RawDefaultRule{Inbound: []string{tagTun}, Port: []uint16{53}},
-			RuleAction:     option.RuleAction{Action: C.RuleActionTypeHijackDNS},
-		}})
+		add(option.RawDefaultRule{Inbound: []string{tagTun}, Port: []uint16{53}},
+			option.RuleAction{Action: C.RuleActionTypeHijackDNS})
 	}
-	out = append(out, option.Rule{Type: C.RuleTypeDefault, DefaultOptions: option.DefaultRule{
-		RawDefaultRule: option.RawDefaultRule{Inbound: []string{tagTun}},
-		RuleAction:     option.RuleAction{Action: C.RuleActionTypeSniff},
-	}})
+	add(option.RawDefaultRule{Inbound: []string{tagTun}}, option.RuleAction{Action: C.RuleActionTypeSniff})
 	if s.BlockQUIC == "on" {
-		out = append(out, option.Rule{Type: C.RuleTypeDefault, DefaultOptions: option.DefaultRule{
-			RawDefaultRule: option.RawDefaultRule{Network: []string{"udp"}, Port: []uint16{443}},
-			RuleAction:     reject,
-		}})
+		add(option.RawDefaultRule{Network: []string{"udp"}, Port: []uint16{443}}, reject)
 	}
-	// block > direct > proxy > direct lan > mode
-	out = append(out, match(s.Block, reject)...)
-	out = append(out, match(s.Direct, toDirect)...)
-	out = append(out, match(s.Proxy, toProxy)...)
 
+	match := func(list []string, action option.RuleAction) {
+		groups := domain.SplitRules(list)
+		if len(groups.ProcessNames) > 0 {
+			add(option.RawDefaultRule{ProcessName: groups.ProcessNames}, action)
+		}
+		if len(groups.ProcessPaths) > 0 {
+			add(option.RawDefaultRule{ProcessPath: groups.ProcessPaths}, action)
+		}
+		if len(groups.CIDRs) > 0 {
+			add(option.RawDefaultRule{IPCIDR: groups.CIDRs}, action)
+		}
+		if len(groups.SourceCIDRs) > 0 {
+			add(option.RawDefaultRule{SourceIPCIDR: groups.SourceCIDRs}, action)
+		}
+		if len(groups.Domains) > 0 {
+			add(option.RawDefaultRule{DomainSuffix: groups.Domains}, action)
+		}
+		if len(groups.Keywords) > 0 {
+			add(option.RawDefaultRule{DomainKeyword: groups.Keywords}, action)
+		}
+		if len(groups.Sets) > 0 {
+			add(option.RawDefaultRule{RuleSet: groups.Sets}, action)
+		}
+	}
+
+	match(s.Block, reject)
+	match(s.Direct, toDirect)
+	match(s.Proxy, toProxy)
 	if s.BypassLocal == "on" {
-		out = append(out, option.Rule{Type: C.RuleTypeDefault, DefaultOptions: option.DefaultRule{
-			RawDefaultRule: option.RawDefaultRule{IPIsPrivate: true},
-			RuleAction:     toDirect,
-		}})
+		add(option.RawDefaultRule{IPIsPrivate: true}, toDirect)
 	}
 	return out
 }

@@ -34,19 +34,18 @@ func build(config outbound.Config, s domain.Settings, logPath string, tun bool) 
 	options.DNS.ReverseMapping = true
 	options.Route.Final = final(s)
 	options.Route.Rules = rules(s)
-	detour := final(s)
+	detour := options.Route.Final
 	if detour == tagDirect {
 		detour = ""
 	}
 	seen := make(map[string]bool)
-	for _, list := range [][]string{s.Block, s.Direct, s.Proxy} {
-		for _, rule := range list {
-			kind, name, ok := strings.Cut(rule, ":")
-			if !ok || kind != "geoip" && kind != "geosite" || seen[rule] {
+	for i := range options.Route.Rules {
+		for _, tag := range options.Route.Rules[i].DefaultOptions.RuleSet {
+			if seen[tag] {
 				continue
 			}
-			seen[rule] = true
-			tag := kind + "-" + name
+			seen[tag] = true
+			kind, _, _ := strings.Cut(tag, "-")
 			options.Route.RuleSet = append(options.Route.RuleSet, option.RuleSet{
 				Type: C.RuleSetTypeRemote, Tag: []string{tag}, Format: C.RuleSetFormatBinary,
 				RemoteOptions: option.RemoteRuleSet{

@@ -1,14 +1,15 @@
 package core
 
 import (
+	"cmp"
 	"context"
 	"errors"
-	"fmt"
 	"slices"
+	"time"
 
-	"github.com/sagernet/sing-box/log"
-
+	"github.com/luynrs/justray/internal/daemon/store"
 	"github.com/luynrs/justray/internal/domain"
+	"github.com/luynrs/justray/internal/platform/autostart"
 )
 
 func (c *Core) SetSettings(ctx context.Context, prev, next domain.Settings) error {
@@ -17,83 +18,104 @@ func (c *Core) SetSettings(ctx context.Context, prev, next domain.Settings) erro
 		if err != nil {
 			return err
 		}
+
 		state := c.current()
-		if autostart, autostartErr := c.readAutostart(ctx, nil); autostartErr == nil {
-			state.Settings.Autostart = autostart
+		if value, err := c.autostart(ctx, ""); err == nil {
+			state.Settings.Autostart = value
 		} else if next.Autostart != "" && next.Autostart != state.Settings.Autostart {
-			return autostartErr
+			return err
 		}
-		if next.Autostart == "" {
-			next.Autostart = state.Settings.Autostart
-		}
-		if !prev.Equal(state.Settings) {
-			c.stMu.Lock()
-			c.state.Settings.Autostart = state.Settings.Autostart
-			c.stMu.Unlock()
-			return errors.New("settings conflict")
-		}
-		if prev.Equal(next) {
+		next.Autostart = cmp.Or(next.Autostart, state.Settings.Autostart)
+		switch {
+		case !prev.Equal(state.Settings):
+			err = errors.New("settings conflict")
+		case prev.Equal(next):
 			return nil
-		}
-		status := c.conn.Status()
-		display := prev
-		display.Emoji, display.ForceTTY, display.Details = next.Emoji, next.ForceTTY, next.Details
-		reconfigure := !display.Equal(next)
-		apply := reconfigure && status.Connected
-		var node domain.Node
-		if apply {
-			node, _, err = find(state.Subscriptions, status.NodeRef)
-			if err != nil {
-				return err
-			}
-		}
-		if reconfigure {
-			if err := c.drainProbes(ctx); err != nil {
-				return err
-			}
-		}
-		if apply {
-			err = c.external(func() error { return c.conn.Apply(ctx, node, status.NodeRef, next, status.Tun) })
-		}
-		if err == nil {
-			if prev.Autostart != next.Autostart {
-				_, err = c.readAutostart(ctx, new(next.Autostart == "on"))
-			}
-			if err == nil {
-				err = ctx.Err()
-			}
-			if err == nil {
-				err = c.store.SaveConfig(next)
-			}
-			if err != nil && prev.Autostart != next.Autostart {
-				if _, rollbackErr := c.readAutostart(context.WithoutCancel(ctx), new(prev.Autostart == "on")); rollbackErr != nil {
-					log.Error("cannot restore autostart: ", rollbackErr)
-					err = fmt.Errorf("%w; cannot restore autostart: %w", err, rollbackErr)
-					var readErr error
-					state.Settings.Autostart, readErr = c.readAutostart(context.WithoutCancel(ctx), nil)
-					if readErr != nil {
-						log.Error("cannot read autostart status: ", readErr)
-						err = fmt.Errorf("%w; cannot read autostart status: %w", err, readErr)
-					}
-				}
-			}
-		}
-		if err != nil {
-			if apply {
-				if rollbackErr := c.external(func() error {
-					return c.conn.Apply(context.WithoutCancel(ctx), node, status.NodeRef, state.Settings, status.Tun)
-				}); rollbackErr != nil {
-					log.Error("cannot restore settings: ", rollbackErr)
-					err = fmt.Errorf("%w; cannot restore settings: %w", err, rollbackErr)
-				}
-			}
-			next = state.Settings
+		default:
+			state.Settings, err = c.applySettings(ctx, state, next)
 		}
 		c.stMu.Lock()
-		c.state.Settings = next
+		c.state.Settings = state.Settings
 		c.stMu.Unlock()
 		return err
 	})
+}
+
+func (c *Core) applySettings(ctx context.Context, state store.State, next domain.Settings) (domain.Settings, error) {
+	prev := state.Settings
+	display := prev
+	display.Emoji, display.ForceTTY, display.Details = next.Emoji, next.ForceTTY, next.Details
+	if display.Equal(next) {
+		return c.saveSettings(ctx, prev, next)
+	}
+
+	status := c.conn.Status()
+	var node domain.Node
+	var err error
+	if status.Connected {
+		if node, _, err = find(state.Subscriptions, status.NodeRef); err != nil {
+			return prev, err
+		}
+	}
+	if err := c.drainProbes(ctx); err != nil {
+		return prev, err
+	}
+	if !status.Connected {
+		return c.saveSettings(ctx, prev, next)
+	}
+
+	apply := func(ctx context.Context, settings domain.Settings) error {
+		return c.external(func() error { return c.conn.Apply(ctx, node, status.NodeRef, settings, status.Tun) })
+	}
+	if err = apply(ctx, next); err == nil {
+		state.Settings, err = c.saveSettings(ctx, prev, next)
+	}
+	if err != nil {
+		err = rollbackError(err, "restore settings", apply(context.WithoutCancel(ctx), state.Settings))
+	}
+	return state.Settings, err
+}
+
+func (c *Core) saveSettings(ctx context.Context, prev, next domain.Settings) (domain.Settings, error) {
+	changed := prev.Autostart != next.Autostart
+	var err error
+	if changed {
+		_, err = c.autostart(ctx, next.Autostart)
+	}
+	if err = cmp.Or(err, ctx.Err()); err == nil {
+		err = c.store.SaveConfig(next)
+	}
+	if err == nil {
+		return next, nil
+	}
+
+	if changed {
+		ctx = context.WithoutCancel(ctx)
+		if _, restoreErr := c.autostart(ctx, prev.Autostart); restoreErr != nil {
+			err = rollbackError(err, "restore autostart", restoreErr)
+			var readErr error
+			prev.Autostart, readErr = c.autostart(ctx, "")
+			err = rollbackError(err, "read autostart status", readErr)
+		}
+	}
+	return prev, err
+}
+
+func (c *Core) autostart(ctx context.Context, value string) (string, error) {
+	if err := ctx.Err(); err != nil {
+		return "", err
+	}
+	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	defer cancel()
+	err := c.external(func() error {
+		if value != "" {
+			return autostart.Set(ctx, value == "on")
+		}
+		var err error
+		value, err = autostart.Current(ctx)
+		return err
+	})
+	return value, err
 }
 
 func (c *Core) SetCollapsed(ctx context.Context, id string, collapsed *bool) error {

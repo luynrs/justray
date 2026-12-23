@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"reflect"
 	"strconv"
 	"sync/atomic"
 	"testing"
@@ -296,8 +297,35 @@ func TestProbeEngine(t *testing.T) {
 	}
 }
 
+func TestRuleGroups(t *testing.T) {
+	var settings domain.Settings
+	settings.Direct = []string{
+		"geosite:category-games", "*media*", "*.example.org", "src:192.0.2.1", "2001:db8::1", "/bin/app", "app.exe",
+	}
+	want := []option.RawDefaultRule{
+		{ProcessName: []string{"app.exe"}},
+		{ProcessPath: []string{"/bin/app"}},
+		{IPCIDR: []string{"2001:db8::1/128"}},
+		{SourceIPCIDR: []string{"192.0.2.1/32"}},
+		{DomainSuffix: []string{".example.org"}},
+		{DomainKeyword: []string{"media"}},
+		{RuleSet: []string{"geosite-category-games"}},
+	}
+	got := rules(settings)
+	if len(got) != len(want)+1 {
+		t.Fatalf("expected sniff and %d direct rules, got %d rules", len(want), len(got))
+	}
+	for i, match := range want {
+		rule := got[i+1].DefaultOptions
+		if rule.RouteOptions.Outbound != tagDirect || !reflect.DeepEqual(rule.RawDefaultRule, match) {
+			t.Errorf("direct rule %d: %+v, want %+v", i, rule, match)
+		}
+	}
+}
+
 func TestRuleSetDetour(t *testing.T) {
 	settings, _ := (domain.Settings{}).Normalize()
+	settings.Block = []string{"geoip:private"}
 	settings.Direct = []string{"geoip:private"}
 
 	for mode, want := range map[string]string{"proxy all": tagProxy, "direct all": ""} {

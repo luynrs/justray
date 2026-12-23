@@ -96,6 +96,27 @@ func TestConnection(t *testing.T) {
 	}
 }
 
+func TestSettingsRollback(t *testing.T) {
+	fake := &fakeEngine{}
+	app := testCore(t, fake, store.State{
+		Subscriptions: []store.Subscription{{ID: "sub", Nodes: []domain.Node{{ID: "node"}}}},
+	})
+	must(t, app.Connect(t.Context(), "node", "sub", nil))
+	prev := app.Snapshot().Settings
+	next := prev
+	next.Port++
+	app.store.Dir = filepath.Join(app.store.Dir, "missing")
+	if err := app.SetSettings(t.Context(), prev, next); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("expected config write failure, got %v", err)
+	}
+	if fake.applies != 3 || !fake.spec.Settings.Equal(prev) {
+		t.Fatalf("engine settings after %d applies: %+v", fake.applies, fake.spec.Settings)
+	}
+	if s := app.Snapshot(); !s.Settings.Equal(prev) || !s.Status.Connected || s.Status.Port != prev.Port {
+		t.Fatalf("settings rollback: %+v", s)
+	}
+}
+
 func TestRestore(t *testing.T) {
 	fake := &fakeEngine{}
 	app := testCore(t, fake, store.State{

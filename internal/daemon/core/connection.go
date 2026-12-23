@@ -98,24 +98,30 @@ func (c *Core) RequestRestart(err error) {
 	}
 }
 
+func (c *Core) connectionState() (store.State, ipc.Status) {
+	state := c.current()
+	status := c.conn.Status()
+	if status.Connected {
+		state.Active, state.Last, state.Tun = status.NodeRef, status.NodeRef, status.Tun
+	}
+	state.Pending = nil
+	return state, status
+}
+
 func (c *Core) Connect(ctx context.Context, nodeID, subID string, mode *bool) error {
 	return c.change(ctx, func(ctx context.Context) error {
-		prev := c.current()
-		status := c.conn.Status()
-		if status.Connected {
-			prev.Active, prev.Last, prev.Tun = status.NodeRef, status.NodeRef, status.Tun
-		}
-		prev.Pending = nil
-		next := prev
-		node, ref, err := find(next.Subscriptions, domain.NodeRef{SubscriptionID: subID, NodeID: nodeID})
+		prev, status := c.connectionState()
+		node, ref, err := find(prev.Subscriptions, domain.NodeRef{SubscriptionID: subID, NodeID: nodeID})
 		if err != nil {
 			return err
 		}
+		next := prev
 		next.Active, next.Last = ref, ref
 		if mode != nil {
 			next.Tun = *mode
 		}
-		return c.finishConnection(ctx, prev, next, status, c.external(func() error { return c.conn.Connect(ctx, node, ref, next.Settings, next.Tun) }))
+		err = c.external(func() error { return c.conn.Connect(ctx, node, ref, next.Settings, next.Tun) })
+		return c.finishConnection(ctx, prev, next, status, err)
 	})
 }
 
@@ -140,12 +146,7 @@ func (c *Core) finishDisconnect(ctx context.Context, next store.State, dropConn 
 
 func (c *Core) SetTun(ctx context.Context, enable bool) error {
 	return c.change(ctx, func(ctx context.Context) error {
-		prev := c.current()
-		status := c.conn.Status()
-		if status.Connected {
-			prev.Active, prev.Last, prev.Tun = status.NodeRef, status.NodeRef, status.Tun
-		}
-		prev.Pending = nil
+		prev, status := c.connectionState()
 		next := prev
 		next.Tun = enable
 		var applyErr error
@@ -177,10 +178,7 @@ func (c *Core) finishConnection(ctx context.Context, prev, next store.State, sta
 			return &elevationRequest{prev.Pending}
 		}
 	default:
-		if saveErr := c.commit(prev); saveErr != nil {
-			log.Error("cannot roll back state: ", saveErr)
-			err = fmt.Errorf("%w; cannot roll back state: %w", err, saveErr)
-		}
+		err = rollbackError(err, "roll back state", c.commit(prev))
 	}
 	if restoreErr := c.restore(ctx, prev, status); restoreErr != nil {
 		c.conn.SetError(restoreErr)

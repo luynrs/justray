@@ -282,27 +282,35 @@ func ParseRule(raw string) (string, error) {
 	return rule, nil
 }
 
-func SplitRules(list []string) (cidrs, sources, domains, keywords, processNames, processPaths, sets []string) {
+type RuleGroups struct {
+	CIDRs, SourceCIDRs         []string
+	Domains, Keywords          []string
+	ProcessNames, ProcessPaths []string
+	Sets                       []string
+}
+
+func SplitRules(list []string) RuleGroups {
+	var groups RuleGroups
 	for _, rule := range list {
 		kind, rule := classify(rule)
 		switch kind {
 		case ruleSourceCIDR:
-			sources = append(sources, rule)
+			groups.SourceCIDRs = append(groups.SourceCIDRs, rule)
 		case ruleCIDR:
-			cidrs = append(cidrs, rule)
+			groups.CIDRs = append(groups.CIDRs, rule)
 		case rulePath:
-			processPaths = append(processPaths, rule)
+			groups.ProcessPaths = append(groups.ProcessPaths, rule)
 		case ruleSet:
-			sets = append(sets, strings.Replace(rule, ":", "-", 1))
+			groups.Sets = append(groups.Sets, strings.Replace(rule, ":", "-", 1))
 		case ruleKeyword:
-			keywords = append(keywords, strings.Trim(rule, "*."))
+			groups.Keywords = append(groups.Keywords, strings.Trim(rule, "*."))
 		case ruleDomain:
-			domains = append(domains, strings.TrimPrefix(rule, "*"))
+			groups.Domains = append(groups.Domains, strings.TrimPrefix(rule, "*"))
 		case ruleProcess:
-			processNames = append(processNames, rule)
+			groups.ProcessNames = append(groups.ProcessNames, rule)
 		}
 	}
-	return cidrs, sources, domains, keywords, processNames, processPaths, sets
+	return groups
 }
 
 func classify(rule string) (routingRuleKind, string) {
