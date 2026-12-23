@@ -196,10 +196,10 @@ func (a *app) connect(ctx context.Context, startMissing bool, warnings io.Writer
 			return err
 		}
 		deadline, _ := ctx.Deadline()
-		stopCtx, finish := context.WithDeadline(context.WithoutCancel(ctx), deadline)
-		defer finish()
-		_ = a.client.Shutdown(stopCtx)
-		if err := waitStopped(stopCtx, socket, ipc.Wait); err != nil {
+		shutdownCtx, cancelShutdown := context.WithDeadline(context.WithoutCancel(ctx), deadline)
+		defer cancelShutdown()
+		_ = a.client.Shutdown(shutdownCtx)
+		if err := waitStopped(shutdownCtx, socket, ipc.Wait); err != nil {
 			return fmt.Errorf("cannot restart daemon: %w", err)
 		}
 	}

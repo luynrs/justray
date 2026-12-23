@@ -163,8 +163,8 @@ func TestSubscriptions(t *testing.T) {
 		{ID: "second"},
 	}})
 	must(t, app.Connect(t.Context(), "node", "first", nil))
-	_, updates, cancel := app.Watch()
-	defer cancel()
+	_, updates, cancelWatch := app.Watch()
+	defer cancelWatch()
 	must(t, app.MoveSubscription(t.Context(), "first", 1))
 	if snapshot := <-updates; len(snapshot.Subscriptions) != 2 || snapshot.Subscriptions[0].SubscriptionID != "second" {
 		t.Fatalf("subscription order: %+v", snapshot.Subscriptions)
@@ -199,7 +199,7 @@ func TestFind(t *testing.T) {
 	}
 }
 
-func TestContextCancelled(t *testing.T) {
+func TestContextCanceled(t *testing.T) {
 	settings, _ := domain.Settings{}.Normalize()
 	app := testCore(t, &fakeEngine{}, store.State{
 		Settings:      settings,

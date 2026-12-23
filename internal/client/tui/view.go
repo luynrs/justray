@@ -141,7 +141,7 @@ func (m *Model) footerHint() string {
 	case m.editing():
 		return m.terminal.KeyHints(m.w, [2]string{m.terminal.Enter(), "apply"}, [2]string{"esc", "cancel"})
 	case m.dialog != nil && m.dialog.Changed():
-		return m.terminal.KeyHints(m.w, [2]string{"esc", "save"}, [2]string{"q", "discard"}, [2]string{"?", "shortcuts"})
+		return m.terminal.KeyHints(m.w, [2]string{"esc", "save"}, [2]string{"q", "cancel"})
 	}
 	return m.helpHint()
 }

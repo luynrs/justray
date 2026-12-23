@@ -39,7 +39,7 @@ func (p *probeCall) waiting() bool {
 	return false
 }
 
-func (c *Core) stopProbes() map[*probeCall]struct{} {
+func (c *Core) cancelProbes() map[*probeCall]struct{} {
 	if len(c.probing) == 0 {
 		return nil
 	}
@@ -81,9 +81,9 @@ func (c *Core) Probe(ctx context.Context, subID, nodeID string) error {
 			continue
 		}
 		if call == nil {
-			jobCtx, jobCancel := context.WithTimeout(c.ctx, ipc.Timeout)
+			jobCtx, cancelJob := context.WithTimeout(c.ctx, ipc.Timeout)
 			call = &probeCall{
-				ctx: jobCtx, cancel: jobCancel, done: make(chan struct{}),
+				ctx: jobCtx, cancel: cancelJob, done: make(chan struct{}),
 				pending: make([]*probeNode, 0, len(refs)-i),
 			}
 		}
@@ -102,16 +102,16 @@ func (c *Core) Probe(ctx context.Context, subID, nodeID string) error {
 	defer func() {
 		c.stMu.Lock()
 		defer c.stMu.Unlock()
-		cancelled := false
+		canceled := false
 		for _, node := range wait {
 			node.waiters--
 			owner := node.call
 			if node.waiters == 0 && owner.ctx.Err() == nil && !owner.waiting() {
 				owner.cancel()
-				cancelled = true
+				canceled = true
 			}
 		}
-		if cancelled {
+		if canceled {
 			c.publishLocked()
 		}
 	}()

@@ -133,14 +133,14 @@ func main() {
 				app.RestoreFailed(err)
 			} else {
 				shutdown(true)
-				ready, finish := context.WithTimeout(context.Background(), ipc.Timeout)
+				ready, cancelReady := context.WithTimeout(context.Background(), ipc.Timeout)
 				for client := ipc.New(socket); client.Ping(ready) != nil && ready.Err() == nil; {
 					time.Sleep(ipc.Poll)
 				}
 				if err := ready.Err(); err != nil {
 					log.Fatal("cannot start elevated daemon: ", err)
 				}
-				finish()
+				cancelReady()
 				lock.Close(reservation)
 				return
 			}

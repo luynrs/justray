@@ -53,7 +53,7 @@ type Model struct {
 	live       bool
 	updates    chan pushed
 	watch      context.Context
-	stop       context.CancelFunc
+	cancel     context.CancelFunc
 	starting   bool
 	connecting bool
 	importing  int
@@ -68,7 +68,7 @@ type Model struct {
 }
 
 func New(c *ipc.Client, start func(context.Context) error) *Model {
-	watch, stop := context.WithCancel(context.Background())
+	watch, cancel := context.WithCancel(context.Background())
 	editor := textarea.New()
 	editor.Prompt = ""
 	editor.ShowLineNumbers = false
@@ -91,7 +91,7 @@ func New(c *ipc.Client, start func(context.Context) error) *Model {
 		updates:      make(chan pushed),
 		dimmedColors: make(map[color.Color]color.Color),
 		watch:        watch,
-		stop:         stop,
+		cancel:       cancel,
 	}
 	m.help.SoftWrap = true
 	if start != nil {
@@ -172,13 +172,13 @@ func (m *Model) refilter() {
 
 func (m *Model) quit() tea.Cmd {
 	m.quitting = true
-	m.stop()
+	m.cancel()
 	return tea.Quit
 }
 
 func Run(c *ipc.Client, start func(context.Context) error) error {
 	m := New(c, start)
-	defer m.stop()
+	defer m.cancel()
 	_, err := tea.NewProgram(m).Run()
 	return err
 }

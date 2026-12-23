@@ -115,8 +115,8 @@ func (s *Server) watch(conn net.Conn) {
 	ctx, cancel := context.WithCancel(s.ctx)
 	defer cancel()
 	go drain(conn, cancel)
-	snapshot, updates, stop := s.core.Watch()
-	defer stop()
+	snapshot, updates, cancelWatch := s.core.Watch()
+	defer cancelWatch()
 	for reply(conn, snapshot, nil) == nil {
 		select {
 		case <-ctx.Done():

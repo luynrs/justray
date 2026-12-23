@@ -74,7 +74,7 @@ func New(ctx context.Context, st store.Disk, conn *connection.Service, subs *sub
 func (c *Core) Shutdown() {
 	c.cancel()
 	c.stMu.Lock()
-	probes := c.stopProbes()
+	probes := c.cancelProbes()
 	refreshes := slices.Collect(maps.Values(c.refreshes))
 	c.stMu.Unlock()
 	for probe := range probes {

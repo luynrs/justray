@@ -116,7 +116,7 @@ func (c *Core) drainProbes(ctx context.Context) error {
 		c.stMu.Unlock()
 		return err
 	}
-	probes := c.stopProbes()
+	probes := c.cancelProbes()
 	c.stMu.Unlock()
 	if len(probes) == 0 {
 		return nil

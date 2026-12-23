@@ -122,8 +122,8 @@ func (c *Core) refresh(ctx context.Context, id string) error {
 				c.stMu.Unlock()
 				return err
 			}
-			jobCtx, cancel := context.WithTimeout(c.ctx, ipc.Timeout)
-			call = &refreshCall{ctx: jobCtx, cancel: cancel, done: make(chan struct{})}
+			jobCtx, cancelJob := context.WithTimeout(c.ctx, ipc.Timeout)
+			call = &refreshCall{ctx: jobCtx, cancel: cancelJob, done: make(chan struct{})}
 			c.refreshes[id] = call
 			c.publishLocked()
 			go c.runRefresh(call, c.state.Subscriptions[i])

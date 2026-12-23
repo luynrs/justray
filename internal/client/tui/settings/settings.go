@@ -23,7 +23,7 @@ type Model struct {
 	height     int
 	navigation navigation.Keys
 	input      textinput.Model
-	discard    bool
+	cancel     bool
 	err        string
 }
 
@@ -41,7 +41,7 @@ func New(prev domain.Settings, top, width, height int) *Model {
 }
 
 func (s *Model) Result() (prev, next domain.Settings, err error) {
-	if s.discard || !s.Changed() {
+	if s.cancel || !s.Changed() {
 		return s.prev, s.prev, nil
 	}
 	next, err = s.next.Normalize()
@@ -96,7 +96,7 @@ func (s *Model) key(key string) (bool, tea.Cmd) {
 	}
 	switch key {
 	case "esc", "q":
-		s.discard = key == "q"
+		s.cancel = key == "q"
 		return true, nil
 	case "right", "l":
 		s.step(1)

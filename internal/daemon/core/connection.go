@@ -161,8 +161,8 @@ func (c *Core) SetTun(ctx context.Context, enable bool) error {
 }
 
 func (c *Core) finishConnection(ctx context.Context, prev, next store.State, status ipc.Status, err error) error {
-	if cancellation := ctx.Err(); cancellation != nil {
-		err = cancellation
+	if cancelErr := ctx.Err(); cancelErr != nil {
+		err = cancelErr
 	}
 	switch {
 	case err == nil:

@@ -19,10 +19,18 @@ func (m *Model) helpAt(click tea.MouseClickMsg) bool {
 }
 
 func (m *Model) shortcuts(width int) string {
-	keys := [][2]string{
-		{m.terminal.Move(), "Move"}, {m.terminal.Fold(), "Fold"}, {m.terminal.Enter(), "Toggle"}, {"m", "Proxy / TUN"},
-		{"a/d", "Add / Delete"}, {"t/T", "Ping one/all"}, {"r/R", "Refresh one/all"},
-		{"o", "Settings"}, {"/", "Filter"}, {"q", "Quit"},
+	var keys [][2]string
+	if m.dialog != nil {
+		keys = [][2]string{
+			{m.terminal.Move(), "Move"}, {m.terminal.Fold(), "Change"}, {m.terminal.Enter(), "Edit / toggle"},
+			{"tab", "Switch tab"}, {"esc", "Save"}, {"q", "Cancel"},
+		}
+	} else {
+		keys = [][2]string{
+			{m.terminal.Move(), "Move"}, {m.terminal.Fold(), "Fold"}, {m.terminal.Enter(), "Toggle"}, {"m", "Proxy / TUN"},
+			{"a/d", "Add / Delete"}, {"t/T", "Ping one/all"}, {"r/R", "Refresh one/all"},
+			{"o", "Settings"}, {"/", "Filter"}, {"q", "Quit"},
+		}
 	}
 	lines := make([]string, len(keys))
 	columnWidth := 0

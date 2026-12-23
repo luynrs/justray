@@ -75,10 +75,10 @@ func TestProbeCanceled(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
 	if err := app.Probe(ctx, "s", ""); !errors.Is(err, context.Canceled) {
-		t.Fatalf("cancelled probe: %v", err)
+		t.Fatalf("canceled probe: %v", err)
 	}
 	if next := app.snapshot.Load(); prev != next {
-		t.Fatal("cancelled probe changed published state")
+		t.Fatal("canceled probe changed published state")
 	}
 }
 
@@ -160,8 +160,8 @@ func TestProbeProgress(t *testing.T) {
 		return engine.Result{}, ctx.Err()
 	}
 	app := probeCore(t, 2, probe)
-	_, updates, stop := app.Watch()
-	defer stop()
+	_, updates, cancelWatch := app.Watch()
+	defer cancelWatch()
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	done := make(chan error, 1)
@@ -173,7 +173,7 @@ func TestProbeProgress(t *testing.T) {
 			if update.Nodes[0].Probed && update.Nodes[1].Probing {
 				cancel()
 				if err := <-done; !errors.Is(err, context.Canceled) {
-					t.Fatalf("cancelled probe: %v", err)
+					t.Fatalf("canceled probe: %v", err)
 				}
 				final := app.Snapshot()
 				if !final.Nodes[0].Probed || final.Nodes[0].Probing || final.Nodes[1].Probing {
@@ -202,8 +202,8 @@ func TestProbeOverlap(t *testing.T) {
 			return engine.Result{}, ctx.Err()
 		}
 	})
-	_, updates, stop := app.Watch()
-	defer stop()
+	_, updates, cancelWatch := app.Watch()
+	defer cancelWatch()
 
 	waitStarted := func(want string) {
 		t.Helper()

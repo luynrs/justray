@@ -96,8 +96,8 @@ func (m engineFiles) OpenFile(path string, flags int, perm os.FileMode) (*os.Fil
 }
 
 func (e *box) start(ctx context.Context, spec Spec, config outbound.Config) error {
-	ctx, finish := context.WithTimeout(ctx, C.StartTimeout)
-	defer finish()
+	ctx, cancelStart := context.WithTimeout(ctx, C.StartTimeout)
+	defer cancelStart()
 	if err := ctx.Err(); err != nil {
 		return err
 	}

@@ -47,6 +47,14 @@ func (m *Model) resizeModal() {
 		insetY = 1 + min(1, (height-3)/2)
 	}
 	left, top := max((m.w-width)/2, 0), max((m.h-height)/2, 0)
+	if m.hasBody() && top+height > m.h-2 {
+		if insetY == 2 {
+			insetY--
+			height -= 2
+		} else {
+			top = 0
+		}
+	}
 	m.modalBounds = image.Rect(left, top, left+width, top+height)
 	body := image.Rect(left+insetX, top+insetY, left+width-insetX, top+height-insetY)
 	m.modalBody = body

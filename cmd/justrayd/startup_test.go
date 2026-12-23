@@ -389,8 +389,8 @@ func TestStartup(t *testing.T) {
 	}
 	uriOptions.Set("jmin", "81")
 	run("sub", "add", (&url.URL{Scheme: "wireguard", User: url.User(base64.StdEncoding.EncodeToString(clientKey.Bytes())), Host: fmt.Sprintf("%s:%d", peerAddress, peerPorts[2]), RawQuery: uriOptions.Encode(), Fragment: "invalid-awg"}).String())
-	failureCtx, failureCancel := context.WithTimeout(t.Context(), 15*time.Second)
-	defer failureCancel()
+	failureCtx, cancelFailure := context.WithTimeout(t.Context(), 15*time.Second)
+	defer cancelFailure()
 	if output, err := exec.CommandContext(failureCtx, filepath.Join(bin, "justray"), "up", "invalid-awg", "--proxy").CombinedOutput(); err == nil {
 		t.Fatalf("invalid AWG junk range: %s, %v", output, err)
 	}
@@ -408,8 +408,8 @@ func TestStartup(t *testing.T) {
 		release := make(chan struct{})
 		blocked <- release
 		probeResult := make(chan error, 1)
-		probeCtx, probeCancel := context.WithTimeout(t.Context(), 10*time.Second)
-		defer probeCancel()
+		probeCtx, cancelProbe := context.WithTimeout(t.Context(), 10*time.Second)
+		defer cancelProbe()
 		go func() {
 			output, err := exec.CommandContext(probeCtx, filepath.Join(bin, "justray"), "probe", transition.probe).CombinedOutput()
 			if len(output) != 0 {
@@ -487,8 +487,8 @@ func TestStartup(t *testing.T) {
 		}
 		time.Sleep(20 * time.Millisecond)
 	}
-	statusCtx, statusCancel := context.WithTimeout(t.Context(), 15*time.Second)
-	defer statusCancel()
+	statusCtx, cancelStatus := context.WithTimeout(t.Context(), 15*time.Second)
+	defer cancelStatus()
 	statusResult := make(chan error, 1)
 	go func() {
 		_, err := exec.CommandContext(statusCtx, filepath.Join(bin, "justray"), "status").CombinedOutput()

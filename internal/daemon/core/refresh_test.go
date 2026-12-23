@@ -145,8 +145,8 @@ func TestRefreshCanceled(t *testing.T) {
 	app := testCore(t, &fakeEngine{}, store.State{Subscriptions: []store.Subscription{
 		{ID: "fast", URL: server.URL + "/fast"}, {ID: "slow", URL: server.URL + "/slow"},
 	}})
-	_, updates, stop := app.Watch()
-	defer stop()
+	_, updates, cancelWatch := app.Watch()
+	defer cancelWatch()
 	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
 	defer cancel()
 	done := make(chan error, 1)
@@ -213,8 +213,8 @@ func TestRefreshOrdering(t *testing.T) {
 	app := testCore(t, &fakeEngine{}, store.State{Subscriptions: []store.Subscription{
 		{ID: "a", URL: server.URL + "/a"}, {ID: "b", URL: server.URL + "/b"},
 	}})
-	_, updates, stop := app.Watch()
-	defer stop()
+	_, updates, cancelWatch := app.Watch()
+	defer cancelWatch()
 	done := make(chan error, 1)
 	go func() { done <- app.RefreshSubscriptions(ctx) }()
 	select {

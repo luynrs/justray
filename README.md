@@ -129,7 +129,8 @@ If you install JustRay via a package manager (except winget) or a script, you ca
 | `m`            | Switch mode (PROXY / TUN)   | `?`           | Show help              |
 | `a`            | Add subscription / node     | `d`           | Delete subscription    |
 | `o`            | Open settings               | `Tab`         | Switch settings tabs   |
-| `Esc`          | Save settings / cancel edit | `q`, `Ctrl+C` | Exit TUI               |
+| `Esc`          | Save settings / cancel edit | `q` in settings | Cancel changes       |
+| `q` in the node list | Exit TUI              | `Ctrl+C`      | Exit TUI from any screen |
 
 ### Screenshots
 
