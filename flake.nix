@@ -70,8 +70,6 @@
           ldflags = [
             "-s"
             "-w"
-            "-X"
-            "github.com/luynrs/justray/internal/version.Version=${version}"
           ];
 
           nativeBuildInputs = [ installShellFiles ];

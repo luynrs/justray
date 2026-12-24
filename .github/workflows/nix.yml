@@ -32,4 +32,3 @@ jobs:
           if [ -z "$pr" ]; then
             gh pr create --base main --head workflows/nix --title "chore(nix): update hash" --body ""
           fi
-          gh pr merge --auto --squash workflows/nix
