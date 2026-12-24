@@ -72,6 +72,9 @@ func validateWireGuard(settings *option.WireGuardEndpointOptions) error {
 		if len(peer.Reserved) != 0 && len(peer.Reserved) != 3 {
 			return errors.New("wireguard: reserved must be three bytes")
 		}
+		if _, err := peer.PersistentKeepaliveInterval.SpecMax(math.MaxUint16); err != nil {
+			return fmt.Errorf("wireguard: persistent_keepalive_interval: %w", err)
+		}
 	}
 	junkBytes := uint64(settings.Jc) * (uint64(settings.Jmax) + 8)
 	if settings.Jc > math.MaxUint16 || max(settings.Jmin, settings.Jmax) > maxDatagramSize || junkBytes > 8<<20 {

@@ -36,7 +36,7 @@
           buildGo127Module,
           installShellFiles,
           stdenv,
-          vendorHash ? "sha256-nfO0zwY/uFcf9mwQAnWN31utn2yKGt050W30WfJYxVQ=",
+          vendorHash ? "sha256-BQsiZCy5yH8YnHn/AQR3IcBm6nAR4iZRkuzuVumG8eY=",
           proxyVendor ? true,
           overrideModAttrs ? (_: { }),
         }:
@@ -112,7 +112,7 @@
         };
     in
     flake-parts.lib.mkFlake { inherit inputs; } {
-      systems = [
+      systems = inputs.nixpkgs.lib.intersectLists inputs.nixpkgs.lib.systems.flakeExposed [
         "x86_64-linux"
         "aarch64-linux"
         "x86_64-darwin"

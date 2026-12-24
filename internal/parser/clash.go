@@ -9,7 +9,7 @@ import (
 	"strings"
 
 	"github.com/sagernet/sing-box/option"
-	"gopkg.in/yaml.v3"
+	"go.yaml.in/yaml/v3"
 
 	"github.com/luynrs/justray/internal/domain"
 	"github.com/luynrs/justray/internal/engine/outbound"
