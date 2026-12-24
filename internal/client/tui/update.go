@@ -92,17 +92,23 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.syncTTY()
 
 	case started:
-		if m.starting && m.watch.Err() == nil {
+		m.starting = false
+		if m.watch.Err() == nil {
 			m.setErr(style.ErrorText(msg.err))
 			cmd = watch(m.watch, m.client, m.updates)
 		}
-		m.starting = false
 
 	case tea.FocusMsg:
 		m.focused = time.Now()
 
 	case pushed:
-		m.updateSnapshot(msg)
+		prev := m.offline
+		m.offline = msg.err
+		if msg.err == nil {
+			m.updateSnapshot(msg.snapshot)
+		} else if prev == nil {
+			m.updateList("", false)
+		}
 		cmd = next(m.watch, m.updates)
 
 	default:
@@ -157,42 +163,31 @@ func (m *Model) setErr(text string) {
 	}
 }
 
-func (m *Model) updateSnapshot(msg pushed) {
-	if !msg.live {
-		if !m.starting && !m.connecting {
-			m.setErr(style.ErrorText(msg.err))
-		}
-		if !m.live {
-			return
-		}
-	}
+func (m *Model) updateSnapshot(snapshot ipc.Snapshot) {
 	initial := m.snapshot.Settings.Port == 0
-	m.live = msg.live
 	var added string
-	if msg.live {
-		if !initial {
-			var warning string
-			added, warning = subscriptionChange(m.snapshot.Subscriptions, msg.snapshot.Subscriptions)
-			m.setErr(warning)
-		}
-		prev, next := m.snapshot.Status, msg.snapshot.Status
-		if prev.Error != next.Error || next.Error != "" && prev.Connected != next.Connected {
-			switch {
-			case next.Error != "" && next.Connected:
-				m.setErr("Warning: " + next.Error)
-			case next.Error != "":
-				m.setErr("Error: " + next.Error)
-			case m.err == "Error: "+prev.Error || m.err == "Warning: "+prev.Error:
-				m.err = ""
-			}
-		}
-		m.snapshot = msg.snapshot
-		m.groups = tree.Groups(m.snapshot.Subscriptions, m.snapshot.Nodes)
-		m.busy = m.snapshot.Status.Busy ||
-			slices.ContainsFunc(m.snapshot.Subscriptions, func(sub ipc.Subscription) bool { return sub.Refreshing }) ||
-			slices.ContainsFunc(m.snapshot.Nodes, func(node ipc.Node) bool { return node.Probing })
-		m.syncTTY()
+	if !initial {
+		var warning string
+		added, warning = subscriptionChange(m.snapshot.Subscriptions, snapshot.Subscriptions)
+		m.setErr(warning)
 	}
+	prev, next := m.snapshot.Status, snapshot.Status
+	if prev.Error != next.Error || next.Error != "" && prev.Connected != next.Connected {
+		switch {
+		case next.Error != "" && next.Connected:
+			m.setErr("Warning: " + next.Error)
+		case next.Error != "":
+			m.setErr("Error: " + next.Error)
+		case m.err == "Error: "+prev.Error || m.err == "Warning: "+prev.Error:
+			m.err = ""
+		}
+	}
+	m.snapshot = snapshot
+	m.groups = tree.Groups(snapshot.Subscriptions, snapshot.Nodes)
+	m.busy = snapshot.Status.Busy ||
+		slices.ContainsFunc(snapshot.Subscriptions, func(sub ipc.Subscription) bool { return sub.Refreshing }) ||
+		slices.ContainsFunc(snapshot.Nodes, func(node ipc.Node) bool { return node.Probing })
+	m.syncTTY()
 	m.updateList(added, initial)
 }
 

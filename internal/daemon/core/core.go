@@ -19,7 +19,7 @@ import (
 )
 
 type Core struct {
-	//  op always before st, no i/o under st mutex
+	// op always before st, no i/o under st mutex
 	opMu    sync.Mutex
 	stMu    sync.Mutex
 	ctx     context.Context
@@ -103,13 +103,20 @@ func (c *Core) current() store.State {
 	return state
 }
 
-func (c *Core) commit(state store.State) error {
+func (c *Core) commit(state store.State, stale ...domain.NodeRef) error {
 	if err := c.store.SaveState(state); err != nil {
 		return err
 	}
 	c.stMu.Lock()
-	state.Settings.Autostart = c.state.Settings.Autostart
 	c.state = state
+	for _, ref := range stale {
+		delete(c.probes, ref)
+		if node := c.probing[ref]; node != nil {
+			c.finishProbe(node)
+			node.err = context.Canceled
+			close(node.done)
+		}
+	}
 	if c.changing == nil {
 		c.publishLocked()
 	}

@@ -56,7 +56,7 @@ func (c *Core) AddSubscription(ctx context.Context, rawURL string) (ipc.Subscrip
 	return subView(sub, false), nil
 }
 
-func assign(prev, next []domain.Node) []string {
+func assign(prev, next []domain.Node, subID string) []domain.NodeRef {
 	type nodeMatch struct{ config, name string }
 	byName := make(map[nodeMatch][]int, len(prev))
 	configs := make([]string, len(prev))
@@ -87,6 +87,7 @@ func assign(prev, next []domain.Node) []string {
 	profileKey := func(n domain.Node) profile {
 		return profile{n.Protocol, strings.ToLower(n.Server), n.Port, cmp.Or(n.Transport.Network, "tcp"), n.Name}
 	}
+	var stale []domain.NodeRef
 	prevIDs := make(map[profile][]string)
 	for i, config := range configs {
 		if config == "" {
@@ -98,6 +99,7 @@ func assign(prev, next []domain.Node) []string {
 		} else {
 			k := profileKey(prev[i])
 			prevIDs[k] = append(prevIDs[k], prev[i].ID)
+			stale = append(stale, domain.NodeRef{SubscriptionID: subID, NodeID: prev[i].ID})
 		}
 	}
 
@@ -108,18 +110,16 @@ func assign(prev, next []domain.Node) []string {
 			nextIndices[k] = append(nextIndices[k], i)
 		}
 	}
-	var changed []string
 	for k, indices := range nextIndices {
 		if ids := prevIDs[k]; len(ids) == 1 && len(indices) == 1 {
 			next[indices[0]].ID = ids[0]
-			changed = append(changed, ids[0])
 			continue
 		}
 		for _, i := range indices {
 			next[i].ID = store.NewNodeID()
 		}
 	}
-	return changed
+	return stale
 }
 
 func (c *Core) RemoveSubscription(ctx context.Context, id string) error {
@@ -134,11 +134,14 @@ func (c *Core) RemoveSubscription(ctx context.Context, id string) error {
 }
 
 func (c *Core) removeSubscription(ctx context.Context, next store.State, i int) error {
-	id := next.Subscriptions[i].ID
+	sub := next.Subscriptions[i]
+	stale := make([]domain.NodeRef, len(sub.Nodes))
+	for i, node := range sub.Nodes {
+		stale[i] = domain.NodeRef{SubscriptionID: sub.ID, NodeID: node.ID}
+	}
 	next.Subscriptions = slices.Delete(next.Subscriptions, i, i+1)
-	next.Collapsed = slices.DeleteFunc(next.Collapsed, func(s string) bool { return s == id })
-	drop := c.sanitizeRefs(&next, store.Subscription{ID: id})
-	return c.finishDisconnect(ctx, next, drop)
+	next.Collapsed = slices.DeleteFunc(next.Collapsed, func(s string) bool { return s == sub.ID })
+	return c.updateSubscription(ctx, next, store.Subscription{ID: sub.ID}, stale...)
 }
 
 func (c *Core) RemoveNode(ctx context.Context, ref domain.NodeRef) error {
@@ -164,11 +167,60 @@ func (c *Core) RemoveNode(ctx context.Context, ref domain.NodeRef) error {
 			}
 			sub.Nodes = slices.Concat(sub.Nodes[:j], sub.Nodes[j+1:])
 			next.Subscriptions[i] = sub
-			drop := c.sanitizeRefs(&next, sub)
-			return c.finishDisconnect(ctx, next, drop)
+			ref.SubscriptionID = sub.ID
+			return c.updateSubscription(ctx, next, sub, ref)
 		}
 		return fmt.Errorf("node not found: %s", ref.NodeID)
 	})
+}
+
+func (c *Core) updateSubscription(ctx context.Context, state store.State, sub store.Subscription, stale ...domain.NodeRef) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	index := func(ref domain.NodeRef) int {
+		return slices.IndexFunc(sub.Nodes, func(n domain.Node) bool { return n.ID == ref.NodeID })
+	}
+	for _, ref := range []*domain.NodeRef{&state.Active, &state.Last} {
+		if ref.SubscriptionID == sub.ID && index(*ref) < 0 {
+			*ref = domain.NodeRef{}
+		}
+	}
+	if p := state.Pending; p != nil && p.Ref.SubscriptionID == sub.ID && index(p.Ref) < 0 {
+		state.Pending = nil
+	}
+
+	status := c.conn.Status()
+	if !status.Connected || status.NodeRef.SubscriptionID != sub.ID {
+		return c.commit(state, stale...)
+	}
+	i := index(status.NodeRef)
+	if i < 0 {
+		return c.finishDisconnect(ctx, state, stale...)
+	}
+	next := sub.Nodes[i]
+	if !slices.Contains(stale, status.NodeRef) {
+		err := c.commit(state, stale...)
+		if err == nil && next.Name != status.NodeName {
+			c.conn.Rename(status.NodeRef, next.Name)
+		}
+		return err
+	}
+	prev, _, err := find(c.changing.prevState.Subscriptions, status.NodeRef)
+	if err != nil {
+		return err
+	}
+	if err := c.drainProbes(ctx); err != nil {
+		return err
+	}
+	err = cmp.Or(c.apply(ctx, next, status, state.Settings), ctx.Err())
+	if err == nil {
+		err = c.commit(state, stale...)
+	}
+	if err != nil {
+		return c.restoreError(err, c.apply(context.WithoutCancel(ctx), prev, status, state.Settings))
+	}
+	return nil
 }
 
 func (c *Core) MoveSubscription(ctx context.Context, id string, dir int) error {

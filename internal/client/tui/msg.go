@@ -3,7 +3,7 @@ package tui
 import (
 	"context"
 	"errors"
-	"os"
+	"io"
 	"time"
 
 	tea "charm.land/bubbletea/v2"
@@ -24,7 +24,6 @@ type imported struct{ err error }
 
 type pushed struct {
 	snapshot ipc.Snapshot
-	live     bool
 	err      error
 }
 
@@ -46,17 +45,24 @@ func request(start, fn func() error) error {
 
 type tick struct{}
 
-func watch(ctx context.Context, c *ipc.Client, ch chan<- pushed) tea.Cmd {
-	return func() tea.Msg {
-		for ctx.Err() == nil {
+func watch(ctx context.Context, c *ipc.Client, ch chan pushed) tea.Cmd {
+	return tea.Batch(next(ctx, ch), func() tea.Msg {
+		retry := ipc.Poll
+		for {
 			err := c.Watch(ctx, func(snapshot ipc.Snapshot) {
+				retry = ipc.Poll
 				select {
-				case ch <- pushed{snapshot: snapshot, live: true}:
+				case ch <- pushed{snapshot: snapshot}:
 				case <-ctx.Done():
 				}
 			})
-			if !errors.Is(err, ipc.ErrVersion) && !errors.Is(err, os.ErrPermission) {
-				err = nil
+			if ctx.Err() != nil {
+				return nil
+			}
+			if errors.Is(err, ipc.ErrNoDaemon) || errors.Is(err, io.EOF) {
+				err = ipc.ErrNoDaemon
+			} else {
+				retry = time.Second
 			}
 			select {
 			case ch <- pushed{err: err}:
@@ -64,13 +70,13 @@ func watch(ctx context.Context, c *ipc.Client, ch chan<- pushed) tea.Cmd {
 				return nil
 			}
 			select {
-			case <-time.After(ipc.Poll):
+			case <-time.After(retry):
+				retry = min(2*retry, time.Second)
 			case <-ctx.Done():
 				return nil
 			}
 		}
-		return nil
-	}
+	})
 }
 
 func next(ctx context.Context, ch <-chan pushed) tea.Cmd {

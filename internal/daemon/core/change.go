@@ -20,15 +20,6 @@ type changeCall struct {
 var errChanging = errors.New("state change in progress")
 
 func (c *Core) change(ctx context.Context, action func(context.Context) error) error {
-	return c.serialize(ctx, func(ctx context.Context) error {
-		if err := c.drainProbes(ctx); err != nil {
-			return err
-		}
-		return action(ctx)
-	})
-}
-
-func (c *Core) serialize(ctx context.Context, action func(context.Context) error) error {
 	ctx, cancel := c.context(ctx)
 	defer cancel()
 	call, err := c.begin(ctx, false, action)
@@ -102,7 +93,6 @@ func (c *Core) begin(ctx context.Context, wait bool, action func(context.Context
 		c.stMu.Lock()
 		c.changing = nil
 		c.publishLocked()
-		c.pruneProbes()
 		c.stMu.Unlock()
 		close(call.done)
 		c.opMu.Unlock()

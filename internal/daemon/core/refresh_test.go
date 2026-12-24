@@ -6,6 +6,8 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -55,6 +57,100 @@ func TestRefreshReality(t *testing.T) {
 		if n.NodeID == "" || prevIDs[n.NodeID] {
 			t.Fatalf("ambiguous profile inherited an ID: %q", n.NodeID)
 		}
+	}
+}
+
+func socksSubscription(t *testing.T, id, link string) store.Subscription {
+	t.Helper()
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = io.WriteString(w, link)
+	}))
+	t.Cleanup(server.Close)
+	node := domain.Node{ID: "n", Name: "node", Protocol: domain.SOCKS, Server: "example.com", Port: 1080}
+	return store.Subscription{ID: id, URL: server.URL, Nodes: []domain.Node{node}}
+}
+
+func TestRefreshRollback(t *testing.T) {
+	sub := socksSubscription(t, "s", "socks://user:next@example.com:1080#node")
+	fake := &fakeEngine{}
+	app := testCore(t, fake, store.State{Subscriptions: []store.Subscription{sub}})
+	must(t, app.Connect(t.Context(), "n", "s", nil))
+	status := app.Snapshot().Status
+	disk := app.store
+	applyErr := errors.New("rejected node")
+	var restoreErr error
+	fake.apply = func(spec engine.Spec) error {
+		if spec.Node.Auth.Password == "next" {
+			return applyErr
+		}
+		return restoreErr
+	}
+	check := func(want error) {
+		t.Helper()
+		if err := app.RefreshSubscriptions(t.Context()); !errors.Is(err, want) {
+			t.Fatalf("refresh error: %v, want %v", err, want)
+		}
+		saved, err := disk.Load()
+		must(t, err)
+		if s := app.Snapshot(); s.Status != status || !s.Subscriptions[0].UpdatedAt.IsZero() ||
+			saved.Subscriptions[0].Nodes[0].Auth != sub.Nodes[0].Auth || fake.spec.Node.Auth != sub.Nodes[0].Auth {
+			t.Fatalf("failed refresh changed the active node: %+v", s)
+		}
+	}
+	check(applyErr)
+	applyErr = nil
+	app.store.Dir = filepath.Join(disk.Dir, "missing")
+	check(os.ErrNotExist)
+	restoreErr = errors.New("restore failed")
+	err := app.RefreshSubscriptions(t.Context())
+	if !errors.Is(err, os.ErrNotExist) || !errors.Is(err, restoreErr) || app.Snapshot().Status.Error != restoreErr.Error() {
+		t.Fatalf("lost write or rollback error: %v", err)
+	}
+}
+
+func TestRefreshDuringProbe(t *testing.T) {
+	started, release := make(chan struct{}), make(chan struct{})
+	fake := &fakeEngine{probe: func(ctx context.Context, nodes []domain.Node, _ domain.Settings, result func(int, engine.Result)) error {
+		if len(nodes) == 1 {
+			result(0, engine.Result{Alive: true, Duration: 12})
+			return nil
+		}
+		close(started)
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-release:
+			result(1, engine.Result{Alive: true})
+			result(0, engine.Result{Alive: true})
+			return nil
+		}
+	}}
+	app := testCore(t, fake, store.State{Subscriptions: []store.Subscription{
+		socksSubscription(t, "a", "socks://example.com:1080#renamed"),
+		socksSubscription(t, "b", "socks://user:next@example.com:1080#node"),
+	}})
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	must(t, app.Connect(ctx, "n", "a", nil))
+	done := make(chan error, 1)
+	go func() { done <- app.Probe(ctx, "", "") }()
+	select {
+	case <-started:
+	case <-ctx.Done():
+		t.Fatal(ctx.Err())
+	}
+	must(t, app.RefreshSubscriptions(ctx))
+	s := app.Snapshot()
+	if s.Status.NodeName != "renamed" || fake.applies != 1 || !s.Nodes[0].Probing || s.Nodes[1].Probing || s.Nodes[1].Probed {
+		t.Fatalf("refresh interrupted a rename or kept a stale probe: %+v", s)
+	}
+	must(t, app.Probe(ctx, "b", "n"))
+	close(release)
+	if err := <-done; !errors.Is(err, context.Canceled) {
+		t.Fatalf("changed node probe: %v", err)
+	}
+	if nodes := app.Snapshot().Nodes; !nodes[0].Alive || nodes[1].Duration != 12 {
+		t.Fatalf("lost an unrelated result or overwrote the new one: %+v", nodes)
 	}
 }
 

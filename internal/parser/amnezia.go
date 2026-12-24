@@ -19,32 +19,40 @@ import (
 	"github.com/luynrs/justray/internal/engine/outbound"
 )
 
-func amnezia(uri string) (domain.Node, error) {
+func decodeAmnezia(uri string) ([]byte, error) {
 	const maxConfigSize = 1 << 20
 	_, encoded, _ := strings.Cut(uri, "://")
 	if len(encoded) > 2*maxConfigSize {
-		return domain.Node{}, errors.New("amnezia: encoded configuration exceeds size limit")
+		return nil, errors.New("amnezia: encoded configuration exceeds size limit")
 	}
 	payload, err := decode(encoded)
 	if err != nil {
-		return domain.Node{}, errors.New("amnezia: invalid base64 payload")
+		return nil, errors.New("amnezia: invalid base64 payload")
 	}
 	if !bytes.HasPrefix(bytes.TrimSpace(payload), []byte("{")) {
 		if len(payload) <= 4 {
-			return domain.Node{}, errors.New("amnezia: invalid compressed payload")
+			return nil, errors.New("amnezia: invalid compressed payload")
 		}
 		reader, err := zlib.NewReader(bytes.NewReader(payload[4:]))
 		if err != nil {
-			return domain.Node{}, errors.New("amnezia: invalid compressed payload")
+			return nil, errors.New("amnezia: invalid compressed payload")
 		}
 		payload, err = io.ReadAll(io.LimitReader(reader, maxConfigSize+1))
 		_ = reader.Close()
 		if err != nil {
-			return domain.Node{}, errors.New("amnezia: invalid compressed payload")
+			return nil, errors.New("amnezia: invalid compressed payload")
 		}
 	}
 	if len(payload) > maxConfigSize {
-		return domain.Node{}, errors.New("amnezia: configuration exceeds 1 MiB limit")
+		return nil, errors.New("amnezia: configuration exceeds 1 MiB limit")
+	}
+	return payload, nil
+}
+
+func amnezia(uri string) (domain.Node, error) {
+	payload, err := decodeAmnezia(uri)
+	if err != nil {
+		return domain.Node{}, err
 	}
 	var profile struct {
 		FormatVersion    int    `json:"format_version"`
@@ -63,11 +71,8 @@ func amnezia(uri string) (domain.Node, error) {
 	if profile.FormatVersion < 0 || profile.FormatVersion > 1 {
 		return domain.Node{}, errors.New("amnezia: unsupported format_version")
 	}
-	type protocolConfig struct {
-		Port       flexInt `json:"port"`
-		LastConfig string  `json:"last_config"`
-	}
-	var selected *protocolConfig
+	node := domain.Node{Name: profile.Description, Server: profile.HostName}
+	var config string
 	for _, container := range profile.Containers {
 		if profile.DefaultContainer != "" && container.Container != profile.DefaultContainer {
 			continue
@@ -84,7 +89,10 @@ func amnezia(uri string) (domain.Node, error) {
 			}
 			continue
 		}
-		var candidate protocolConfig
+		var candidate struct {
+			Port       flexInt `json:"port"`
+			LastConfig string  `json:"last_config"`
+		}
 		if json.Unmarshal(raw, &candidate) != nil {
 			return domain.Node{}, errors.New("amnezia: invalid protocol configuration")
 		}
@@ -94,14 +102,18 @@ func amnezia(uri string) (domain.Node, error) {
 			}
 			continue
 		}
-		if selected != nil {
+		if config != "" {
 			return domain.Node{}, errors.New("amnezia: ambiguous WireGuard containers")
 		}
-		selected = &candidate
+		config, node.Port = candidate.LastConfig, int(candidate.Port)
 	}
-	if selected == nil {
+	if config == "" {
 		return domain.Node{}, errors.New("amnezia: no ready WireGuard client configuration")
 	}
+	return amneziaClient(node, []byte(config))
+}
+
+func amneziaClient(node domain.Node, data []byte) (domain.Node, error) {
 	var client struct {
 		HostName     string   `json:"hostName"`
 		Port         *flexInt `json:"port"`
@@ -113,14 +125,14 @@ func amnezia(uri string) (domain.Node, error) {
 		MTU       flexInt         `json:"mtu"`
 		Keepalive option.AWGRange `json:"persistent_keep_alive"`
 	}
-	if json.Unmarshal([]byte(selected.LastConfig), &client) != nil {
+	if json.Unmarshal(data, &client) != nil {
 		return domain.Node{}, errors.New("amnezia: invalid last_config client fields")
 	}
 	if client.MTU < 0 || uint64(client.MTU) > math.MaxUint32 {
 		return domain.Node{}, errors.New("amnezia: invalid mtu")
 	}
 	var fields map[string]any
-	if json.Unmarshal([]byte(selected.LastConfig), &fields) != nil {
+	if json.Unmarshal(data, &fields) != nil {
 		return domain.Node{}, errors.New("amnezia: invalid last_config JSON")
 	}
 	for name := range fields {
@@ -133,20 +145,18 @@ func amnezia(uri string) (domain.Node, error) {
 		return domain.Node{}, err
 	}
 	w := outbound.WireGuard{
-		AmneziaWGOptions: awg,
-		PrivateKey:       client.PrivateKey,
-		PeerPublicKey:    client.PublicKey,
-		PreSharedKey:     client.PreSharedKey,
-		Address:          addresses(client.Address, ""),
-		MTU:              uint32(client.MTU),
+		AmneziaWGOptions:            awg,
+		PrivateKey:                  client.PrivateKey,
+		PeerPublicKey:               client.PublicKey,
+		PreSharedKey:                client.PreSharedKey,
+		Address:                     addresses(client.Address, ""),
+		MTU:                         uint32(client.MTU),
+		PersistentKeepaliveInterval: client.Keepalive,
 	}
-	node := domain.Node{Server: strings.Trim(cmp.Or(client.HostName, profile.HostName), "[]"), Port: int(selected.Port)}
-	node.Name = cmp.Or(profile.Description, node.Server)
+	node.Server = strings.Trim(cmp.Or(client.HostName, node.Server), "[]")
+	node.Name = cmp.Or(node.Name, node.Server)
 	if client.Port != nil {
 		node.Port = int(*client.Port)
-	}
-	if client.Keepalive != "" {
-		w.PersistentKeepaliveInterval = &client.Keepalive
 	}
 	return w.Node(node)
 }

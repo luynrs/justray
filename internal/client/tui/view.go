@@ -10,6 +10,7 @@ import (
 
 	"github.com/luynrs/justray/internal/client/tui/style"
 	"github.com/luynrs/justray/internal/client/tui/tree"
+	"github.com/luynrs/justray/internal/ipc"
 )
 
 const (
@@ -47,6 +48,9 @@ func (m *Model) content() string {
 		}
 		content = style.Fit(content+"\n\n"+body, m.h-footerLines) + "\n\n" + m.footer() + "\n"
 		err := m.err
+		if !m.connecting && m.offline != ipc.ErrNoDaemon {
+			err = cmp.Or(err, style.ErrorText(m.offline))
+		}
 		if m.dialog != nil {
 			err = cmp.Or(m.dialog.Err(), err)
 		}
@@ -102,7 +106,7 @@ func (m *Model) tree() string {
 
 func (m *Model) footer() string {
 	connected := m.connected()
-	connecting := m.connecting || m.live && m.snapshot.Status.Busy
+	connecting := m.connecting || m.offline == nil && m.snapshot.Status.Busy
 	icon, iconStyle := m.terminal.Dot(connected), style.Gray
 	switch {
 	case m.starting || connecting || m.importing > 0:

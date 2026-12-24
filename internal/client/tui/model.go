@@ -50,7 +50,7 @@ type Model struct {
 	modalBody    image.Rectangle
 	dimmedColors map[color.Color]color.Color
 
-	live       bool
+	offline    error
 	updates    chan pushed
 	watch      context.Context
 	cancel     context.CancelFunc
@@ -88,6 +88,7 @@ func New(c *ipc.Client, start func(context.Context) error) *Model {
 		editor:       editor,
 		filter:       filter,
 		help:         viewport.New(),
+		offline:      ipc.ErrNoDaemon,
 		updates:      make(chan pushed),
 		dimmedColors: make(map[color.Color]color.Color),
 		watch:        watch,
@@ -102,21 +103,14 @@ func New(c *ipc.Client, start func(context.Context) error) *Model {
 }
 
 func (m *Model) Init() tea.Cmd {
-	var start tea.Cmd
 	if m.starting {
-		start = func() tea.Msg { return started{err: m.start()} }
-	} else {
-		start = watch(m.watch, m.client, m.updates)
+		return tea.Batch(tickCmd(), m.spin.Tick, func() tea.Msg { return started{err: m.start()} })
 	}
-	var spin tea.Cmd
-	if m.needsSpinner() {
-		spin = m.spin.Tick
-	}
-	return tea.Batch(next(m.watch, m.updates), tickCmd(), start, spin)
+	return tea.Batch(tickCmd(), watch(m.watch, m.client, m.updates))
 }
 
 func (m *Model) needsSpinner() bool {
-	return m.connecting || m.starting || m.importing > 0 || m.live && m.busy
+	return m.connecting || m.starting || m.importing > 0 || m.offline == nil && m.busy
 }
 
 func (m *Model) syncTTY() {
@@ -146,7 +140,7 @@ func (m *Model) data() tree.Data {
 	return tree.Data{
 		Collapsed: m.snapshot.Collapsed,
 		Status:    m.snapshot.Status,
-		Live:      m.live,
+		Live:      m.offline == nil,
 		Terminal:  m.terminal,
 		Emoji:     m.emoji(),
 		Spinner:   m.spin.View(),
@@ -159,7 +153,7 @@ func (m *Model) visible() bool {
 	return pos >= m.scroll && pos < m.scroll+m.height()
 }
 
-func (m *Model) connected() bool { return m.live && m.snapshot.Status.Connected }
+func (m *Model) connected() bool { return m.offline == nil && m.snapshot.Status.Connected }
 
 func (m *Model) height() int { return max(m.h-topLines-footerLines, 1) }
 

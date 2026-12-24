@@ -20,29 +20,33 @@ type probeCall struct {
 	cancel  context.CancelFunc
 	done    chan struct{}
 	pending []*probeNode
+	waiters int
 }
 
 type probeNode struct {
 	ref     domain.NodeRef
 	call    *probeCall
+	index   int
 	done    chan struct{}
 	waiters int
 	err     error
 }
 
-func (p *probeCall) waiting() bool {
-	for _, node := range p.pending {
-		if node != nil && node.waiters > 0 {
-			return true
-		}
+func (n *probeNode) release(count int) {
+	n.waiters -= count
+	n.call.waiters -= count
+	if n.call.waiters == 0 {
+		n.call.cancel()
 	}
-	return false
+}
+
+func (c *Core) finishProbe(node *probeNode) {
+	delete(c.probing, node.ref)
+	node.call.pending[node.index] = nil
+	node.release(node.waiters)
 }
 
 func (c *Core) cancelProbes() map[*probeCall]struct{} {
-	if len(c.probing) == 0 {
-		return nil
-	}
 	probes := make(map[*probeCall]struct{})
 	for _, node := range c.probing {
 		probes[node.call] = struct{}{}
@@ -56,79 +60,72 @@ func (c *Core) cancelProbes() map[*probeCall]struct{} {
 func (c *Core) Probe(ctx context.Context, subID, nodeID string) error {
 	ctx, cancel := c.context(ctx)
 	defer cancel()
-	c.stMu.Lock()
-	if err := cmp.Or(c.ctx.Err(), ctx.Err()); err != nil {
-		c.stMu.Unlock()
-		return err
-	}
-	if c.changing != nil {
-		c.stMu.Unlock()
-		return errChanging
-	}
-	refs, nodes, err := probeTargets(c.state.Subscriptions, subID, nodeID)
+	wait, err := c.startProbe(ctx, subID, nodeID)
 	if err != nil {
-		c.stMu.Unlock()
 		return err
 	}
-
-	var call *probeCall
-	var runNodes []domain.Node
-	wait := make([]*probeNode, 0, len(refs))
-	for i, ref := range refs {
-		if existing := c.probing[ref]; existing != nil && existing.call.ctx.Err() == nil {
-			existing.waiters++
-			wait = append(wait, existing)
-			continue
-		}
-		if call == nil {
-			jobCtx, cancelJob := context.WithTimeout(c.ctx, ipc.Timeout)
-			call = &probeCall{
-				ctx: jobCtx, cancel: cancelJob, done: make(chan struct{}),
-				pending: make([]*probeNode, 0, len(refs)-i),
-			}
-		}
-		node := &probeNode{ref: ref, call: call, done: make(chan struct{}), waiters: 1}
-		c.probing[ref] = node
-		call.pending = append(call.pending, node)
-		runNodes = append(runNodes, nodes[i])
-		wait = append(wait, node)
-	}
-	if call != nil {
-		c.publishLocked()
-		go c.runProbe(call, runNodes, c.state.Settings.Clone())
-	}
-	c.stMu.Unlock()
-
-	defer func() {
-		c.stMu.Lock()
-		defer c.stMu.Unlock()
-		canceled := false
-		for _, node := range wait {
-			node.waiters--
-			owner := node.call
-			if node.waiters == 0 && owner.ctx.Err() == nil && !owner.waiting() {
-				owner.cancel()
-				canceled = true
-			}
-		}
-		if canceled {
-			c.publishLocked()
-		}
-	}()
-	for _, node := range wait {
+	for i, node := range wait {
 		select {
 		case <-node.done:
 			err = cmp.Or(err, node.err)
 		case <-ctx.Done():
+			c.stMu.Lock()
+			for _, pending := range wait[i:] {
+				if c.probing[pending.ref] == pending {
+					pending.release(1)
+				}
+			}
+			c.publishLocked()
+			c.stMu.Unlock()
 			return cmp.Or(err, ctx.Err())
 		}
 	}
 	return cmp.Or(err, ctx.Err())
 }
 
+func (c *Core) startProbe(ctx context.Context, subID, nodeID string) ([]*probeNode, error) {
+	c.stMu.Lock()
+	defer c.stMu.Unlock()
+	if err := cmp.Or(c.ctx.Err(), ctx.Err()); err != nil {
+		return nil, err
+	}
+	if c.changing != nil {
+		return nil, errChanging
+	}
+	refs, nodes, err := probeTargets(c.state.Subscriptions, subID, nodeID)
+	if err != nil {
+		return nil, err
+	}
+
+	var call *probeCall
+	runNodes := nodes[:0]
+	wait := make([]*probeNode, len(refs))
+	for i, ref := range refs {
+		node := c.probing[ref]
+		if node == nil || node.call.ctx.Err() != nil {
+			if call == nil {
+				jobCtx, cancel := context.WithTimeout(c.ctx, ipc.Timeout)
+				call = &probeCall{ctx: jobCtx, cancel: cancel, done: make(chan struct{}), pending: make([]*probeNode, 0, len(refs)-i)}
+			}
+			node = &probeNode{ref: ref, call: call, index: len(call.pending), done: make(chan struct{})}
+			c.probing[ref] = node
+			call.pending = append(call.pending, node)
+			runNodes = append(runNodes, nodes[i])
+		}
+		node.waiters++
+		node.call.waiters++
+		wait[i] = node
+	}
+	if call != nil {
+		c.publishLocked()
+		go c.runProbe(call, runNodes, c.state.Settings.Clone())
+	}
+	return wait, nil
+}
+
 func (c *Core) runProbe(call *probeCall, nodes []domain.Node, settings domain.Settings) {
-	done := make(chan error, 1)
 	var ready []*probeNode
+	var timer *time.Timer
 	flush := func() {
 		if len(ready) == 0 {
 			return
@@ -140,58 +137,45 @@ func (c *Core) runProbe(call *probeCall, nodes []domain.Node, settings domain.Se
 		clear(ready)
 		ready = ready[:0]
 	}
-	go func() {
-		done <- c.conn.Probe(call.ctx, nodes, settings, func(index int, result engine.Result) {
-			c.stMu.Lock()
-			node := call.pending[index]
-			if call.ctx.Err() != nil || node == nil {
-				c.stMu.Unlock()
-				return
-			}
-			call.pending[index] = nil
-			accepted := c.probing[node.ref] == node
-			if accepted {
-				c.probes[node.ref] = result
-				delete(c.probing, node.ref)
-			}
-			ready = append(ready, node)
-			if !call.waiting() {
-				call.cancel()
-			}
-			c.stMu.Unlock()
-		})
-	}()
-	ticker := time.NewTicker(100 * time.Millisecond)
-	defer ticker.Stop()
-	for {
-		select {
-		case <-ticker.C:
-			c.stMu.Lock()
-			flush()
-			c.stMu.Unlock()
-		case err := <-done:
-			call.cancel()
-			if err != nil && !errors.Is(err, context.Canceled) {
-				log.Error("cannot probe: ", err)
-			}
-			c.stMu.Lock()
-			for _, node := range call.pending {
-				if node == nil {
-					continue
-				}
-				if c.probing[node.ref] == node {
-					delete(c.probing, node.ref)
-				}
-				node.err = err
-				ready = append(ready, node)
-			}
-			call.pending = nil
-			flush()
-			close(call.done)
-			c.stMu.Unlock()
+	err := c.conn.Probe(call.ctx, nodes, settings, func(index int, result engine.Result) {
+		c.stMu.Lock()
+		defer c.stMu.Unlock()
+		node := call.pending[index]
+		if call.ctx.Err() != nil || node == nil {
 			return
 		}
+		c.probes[node.ref] = result
+		c.finishProbe(node)
+		ready = append(ready, node)
+		if len(ready) == 1 {
+			timer = time.AfterFunc(100*time.Millisecond, func() {
+				c.stMu.Lock()
+				flush()
+				c.stMu.Unlock()
+			})
+		}
+	})
+	call.cancel()
+	if err != nil && !errors.Is(err, context.Canceled) {
+		log.Error("cannot probe: ", err)
 	}
+	c.stMu.Lock()
+	defer c.stMu.Unlock()
+	if timer != nil {
+		timer.Stop()
+	}
+	for _, node := range call.pending {
+		if node == nil {
+			continue
+		}
+		if c.probing[node.ref] == node {
+			delete(c.probing, node.ref)
+		}
+		node.err = err
+		ready = append(ready, node)
+	}
+	flush()
+	close(call.done)
 }
 
 func probeTargets(subs []store.Subscription, subID, nodeID string) ([]domain.NodeRef, []domain.Node, error) {

@@ -5,7 +5,6 @@ import (
 
 	"github.com/luynrs/justray/internal/daemon/store"
 	"github.com/luynrs/justray/internal/domain"
-	"github.com/luynrs/justray/internal/engine"
 	"github.com/luynrs/justray/internal/engine/outbound"
 	"github.com/luynrs/justray/internal/ipc"
 )
@@ -67,20 +66,6 @@ func (c *Core) publishLocked() {
 		}
 		ch <- clone(*snapshot)
 	}
-}
-
-func (c *Core) pruneProbes() {
-	if len(c.probes) == 0 {
-		return
-	}
-	keep := make(map[domain.NodeRef]engine.Result, len(c.probes))
-	for _, node := range c.snapshot.Load().Nodes {
-		if node.Probed {
-			ref := node.Ref()
-			keep[ref] = c.probes[ref]
-		}
-	}
-	c.probes = keep
 }
 
 func (c *Core) nodes(subs []store.Subscription) []ipc.Node {

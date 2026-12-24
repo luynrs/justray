@@ -46,49 +46,7 @@ func New(n domain.Node, tag string) (Config, error) {
 func build(n *domain.Node, tag string, importing bool) (Config, error) {
 	if len(n.Native) > 0 {
 		if n.Protocol == domain.WG {
-			if len(n.Native) != 1 {
-				return Config{}, errors.New("wireguard: expected single native endpoint")
-			}
-			var endpoint struct {
-				Type string `json:"type"`
-				Tag  string `json:"tag"`
-				option.WireGuardEndpointOptions
-			}
-			if err := SJSON.UnmarshalDisallowUnknownFields(n.Native[0], &endpoint); err != nil {
-				return Config{}, fmt.Errorf("wireguard: %w", err)
-			}
-			if !strings.EqualFold(endpoint.Type, C.TypeWireGuard) {
-				return Config{}, errors.New("wireguard: invalid native endpoint")
-			}
-			wg := &endpoint.WireGuardEndpointOptions
-			if wg.Detour != "" {
-				return Config{}, errors.New("unsupported native endpoint detour")
-			}
-			if err := validateResolver(wg); err != nil {
-				return Config{}, err
-			}
-			if err := validateWireGuard(wg); err != nil {
-				return Config{}, err
-			}
-			if importing {
-				peer := wg.Peers[0]
-				n.Server, n.Port = peer.Address, int(peer.Port)
-				n.Name = cmp.Or(n.Name, peer.Address)
-				w := WireGuard{
-					AmneziaWGOptions: wg.AmneziaWGOptions, PrivateKey: wg.PrivateKey, PeerPublicKey: peer.PublicKey,
-					PreSharedKey: peer.PreSharedKey, Reserved: peer.Reserved, MTU: wg.MTU,
-				}
-				if peer.PersistentKeepaliveInterval != "" {
-					w.PersistentKeepaliveInterval = &peer.PersistentKeepaliveInterval
-				}
-				for _, address := range wg.Address {
-					w.Address = append(w.Address, address.String())
-				}
-				var err error
-				*n, err = w.Node(*n)
-				return Config{}, err
-			}
-			return Config{Endpoint: &option.Endpoint{Type: C.TypeWireGuard, Tag: tag, Options: wg}}, nil
+			return nativeWireGuard(n, tag, importing)
 		}
 		return native(n, tag, importing)
 	}
@@ -188,13 +146,13 @@ func shadowTLS(n domain.Node) *option.ShadowTLSOutboundOptions {
 
 type WireGuard struct {
 	option.AmneziaWGOptions
-	PrivateKey                  string           `json:"private_key,omitempty"`
-	PeerPublicKey               string           `json:"peer_public_key,omitempty"`
-	PreSharedKey                string           `json:"pre_shared_key,omitempty"`
-	Address                     []string         `json:"address,omitempty"`
-	Reserved                    []uint8          `json:"reserved,omitempty"`
-	MTU                         uint32           `json:"mtu,omitempty"`
-	PersistentKeepaliveInterval *option.AWGRange `json:"persistent_keepalive_interval,omitempty"`
+	PrivateKey                  string          `json:"private_key,omitempty"`
+	PeerPublicKey               string          `json:"peer_public_key,omitempty"`
+	PreSharedKey                string          `json:"pre_shared_key,omitempty"`
+	Address                     []string        `json:"address,omitempty"`
+	Reserved                    []uint8         `json:"reserved,omitempty"`
+	MTU                         uint32          `json:"mtu,omitempty"`
+	PersistentKeepaliveInterval option.AWGRange `json:"persistent_keepalive_interval,omitempty"`
 }
 
 func (w WireGuard) Node(n domain.Node) (domain.Node, error) {
@@ -211,6 +169,51 @@ func ProtocolName(n domain.Node) string {
 	return string(n.Protocol)
 }
 
+func nativeWireGuard(n *domain.Node, tag string, importing bool) (Config, error) {
+	if len(n.Native) != 1 {
+		return Config{}, errors.New("wireguard: expected single native endpoint")
+	}
+	var endpoint struct {
+		Type string `json:"type"`
+		Tag  string `json:"tag"`
+		option.WireGuardEndpointOptions
+	}
+	if err := SJSON.UnmarshalDisallowUnknownFields(n.Native[0], &endpoint); err != nil {
+		return Config{}, fmt.Errorf("wireguard: %w", err)
+	}
+	if !strings.EqualFold(endpoint.Type, C.TypeWireGuard) {
+		return Config{}, errors.New("wireguard: invalid native endpoint")
+	}
+	wg := &endpoint.WireGuardEndpointOptions
+	if wg.Detour != "" {
+		return Config{}, errors.New("unsupported native endpoint detour")
+	}
+	if err := validateResolver(wg); err != nil {
+		return Config{}, err
+	}
+	if err := validateWireGuard(wg); err != nil {
+		return Config{}, err
+	}
+	if !importing {
+		return Config{Endpoint: &option.Endpoint{Type: C.TypeWireGuard, Tag: tag, Options: wg}}, nil
+	}
+
+	peer := wg.Peers[0]
+	n.Server, n.Port = peer.Address, int(peer.Port)
+	n.Name = cmp.Or(n.Name, peer.Address)
+	w := WireGuard{
+		AmneziaWGOptions: wg.AmneziaWGOptions, PrivateKey: wg.PrivateKey, PeerPublicKey: peer.PublicKey,
+		PreSharedKey: peer.PreSharedKey, Reserved: peer.Reserved, MTU: wg.MTU,
+		PersistentKeepaliveInterval: peer.PersistentKeepaliveInterval,
+	}
+	for _, address := range wg.Address {
+		w.Address = append(w.Address, address.String())
+	}
+	var err error
+	*n, err = w.Node(*n)
+	return Config{}, err
+}
+
 func wireguard(n domain.Node, tag string) (*option.Endpoint, error) {
 	var w WireGuard
 	if err := json.Unmarshal(n.WireGuard, &w); err != nil {
@@ -224,10 +227,6 @@ func wireguard(n domain.Node, tag string) (*option.Endpoint, error) {
 		}
 		address = append(address, p)
 	}
-	var keepalive option.AWGRange
-	if w.PersistentKeepaliveInterval != nil {
-		keepalive = *w.PersistentKeepaliveInterval
-	}
 	wg := &option.WireGuardEndpointOptions{
 		AmneziaWGOptions: w.AmneziaWGOptions,
 		Address:          address,
@@ -240,7 +239,7 @@ func wireguard(n domain.Node, tag string) (*option.Endpoint, error) {
 			PreSharedKey:                w.PreSharedKey,
 			AllowedIPs:                  []netip.Prefix{netip.MustParsePrefix("0.0.0.0/0"), netip.MustParsePrefix("::/0")},
 			Reserved:                    w.Reserved,
-			PersistentKeepaliveInterval: keepalive,
+			PersistentKeepaliveInterval: w.PersistentKeepaliveInterval,
 		}},
 	}
 	if err := validateWireGuard(wg); err != nil {

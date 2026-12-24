@@ -1,6 +1,7 @@
 package core
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -90,7 +91,7 @@ func (c *Core) RequestRestart(err error) {
 		return
 	}
 	defer c.opMu.Unlock()
-	if c.current().Pending == request.Pending {
+	if c.state.Pending == request.Pending {
 		select {
 		case c.restart <- struct{}{}:
 		default:
@@ -115,6 +116,9 @@ func (c *Core) Connect(ctx context.Context, nodeID, subID string, mode *bool) er
 		if err != nil {
 			return err
 		}
+		if err := c.drainProbes(ctx); err != nil {
+			return err
+		}
 		next := prev
 		next.Active, next.Last = ref, ref
 		if mode != nil {
@@ -130,18 +134,23 @@ func (c *Core) Disconnect(ctx context.Context) error {
 		next := c.current()
 		next.Active = domain.NodeRef{}
 		next.Pending = nil
-		return c.finishDisconnect(ctx, next, true)
+		return c.finishDisconnect(ctx, next)
 	})
 }
 
-func (c *Core) finishDisconnect(ctx context.Context, next store.State, dropConn bool) error {
-	if err := c.commit(next); err != nil {
+func (c *Core) finishDisconnect(ctx context.Context, next store.State, stale ...domain.NodeRef) error {
+	if err := c.commit(next, stale...); err != nil {
 		return err
 	}
-	if dropConn {
-		return c.external(func() error { return c.conn.Disconnect(context.WithoutCancel(ctx)) })
+	if !c.conn.Status().Connected {
+		c.conn.SetError(nil)
+		return nil
 	}
-	return nil
+	ctx = context.WithoutCancel(ctx)
+	if err := c.drainProbes(ctx); err != nil {
+		return err
+	}
+	return c.external(func() error { return c.conn.Disconnect(ctx) })
 }
 
 func (c *Core) SetTun(ctx context.Context, enable bool) error {
@@ -149,22 +158,27 @@ func (c *Core) SetTun(ctx context.Context, enable bool) error {
 		prev, status := c.connectionState()
 		next := prev
 		next.Tun = enable
-		var applyErr error
-		if status.Connected && status.Tun != enable {
-			node, ref, err := find(next.Subscriptions, status.NodeRef)
-			if err != nil {
-				return err
-			}
-			applyErr = c.external(func() error { return c.conn.Apply(ctx, node, ref, next.Settings, enable) })
+		if !status.Connected || status.Tun == enable {
+			return c.finishConnection(ctx, prev, next, status, nil)
 		}
-		return c.finishConnection(ctx, prev, next, status, applyErr)
+		node, ref, err := find(next.Subscriptions, status.NodeRef)
+		if err != nil {
+			return err
+		}
+		if err := c.drainProbes(ctx); err != nil {
+			return err
+		}
+		err = c.external(func() error { return c.conn.Apply(ctx, node, ref, next.Settings, enable) })
+		return c.finishConnection(ctx, prev, next, status, err)
 	})
 }
 
+func (c *Core) apply(ctx context.Context, node domain.Node, status ipc.Status, settings domain.Settings) error {
+	return c.external(func() error { return c.conn.Apply(ctx, node, status.NodeRef, settings, status.Tun) })
+}
+
 func (c *Core) finishConnection(ctx context.Context, prev, next store.State, status ipc.Status, err error) error {
-	if cancelErr := ctx.Err(); cancelErr != nil {
-		err = cancelErr
-	}
+	err = cmp.Or(ctx.Err(), err)
 	switch {
 	case err == nil:
 		if err = c.commit(next); err == nil {
@@ -180,11 +194,15 @@ func (c *Core) finishConnection(ctx context.Context, prev, next store.State, sta
 	default:
 		err = rollbackError(err, "roll back state", c.commit(prev))
 	}
-	if restoreErr := c.restore(ctx, prev, status); restoreErr != nil {
-		c.conn.SetError(restoreErr)
-		return fmt.Errorf("%w; cannot restore connection: %w", err, restoreErr)
+	return c.restoreError(err, c.restore(ctx, prev, status))
+}
+
+func (c *Core) restoreError(err, cause error) error {
+	if cause == nil {
+		return err
 	}
-	return err
+	c.conn.SetError(cause)
+	return fmt.Errorf("%w; cannot restore connection: %w", err, cause)
 }
 
 func (c *Core) restore(ctx context.Context, state store.State, prev ipc.Status) error {

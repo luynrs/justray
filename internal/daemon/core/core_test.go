@@ -27,12 +27,16 @@ type fakeEngine struct {
 	stopped  bool
 	spec     engine.Spec
 	applies  int
+	apply    func(engine.Spec) error
 	probe    func(context.Context, []domain.Node, domain.Settings, func(int, engine.Result)) error
 }
 
 func (f *fakeEngine) Apply(_ context.Context, spec engine.Spec) error {
 	f.spec = spec
 	f.applies++
+	if f.apply != nil {
+		return f.apply(spec)
+	}
 	return nil
 }
 

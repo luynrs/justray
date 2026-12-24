@@ -74,16 +74,14 @@ func wireguard(uri string) (domain.Node, error) {
 		return domain.Node{}, err
 	}
 	w := outbound.WireGuard{
-		AmneziaWGOptions: amnezia,
-		PrivateKey:       cmp.Or(u.User.Username(), query(raw, "privatekey", "private_key", "private-key", "privkey")),
-		PeerPublicKey:    query(raw, "publickey", "public_key", "public-key", "peer_public_key", "pubkey", "pbk"),
-		PreSharedKey:     query(raw, "presharedkey", "preshared_key", "pre-shared-key", "psk"),
-		Address:          addresses(query(raw, "address", "addresses", "ip"), raw.Get("ipv6")),
-		Reserved:         reserved,
-		MTU:              uint32(mtu),
-	}
-	if value := query(raw, "persistent_keepalive_interval", "persistent-keepalive", "keepalive"); value != "" {
-		w.PersistentKeepaliveInterval = new(option.AWGRange(value))
+		AmneziaWGOptions:            amnezia,
+		PrivateKey:                  cmp.Or(u.User.Username(), query(raw, "privatekey", "private_key", "private-key", "privkey")),
+		PeerPublicKey:               query(raw, "publickey", "public_key", "public-key", "peer_public_key", "pubkey", "pbk"),
+		PreSharedKey:                query(raw, "presharedkey", "preshared_key", "pre-shared-key", "psk"),
+		Address:                     addresses(query(raw, "address", "addresses", "ip"), raw.Get("ipv6")),
+		Reserved:                    reserved,
+		MTU:                         uint32(mtu),
+		PersistentKeepaliveInterval: option.AWGRange(query(raw, "persistent_keepalive_interval", "persistent-keepalive", "keepalive")),
 	}
 	return w.Node(domain.Node{Name: cmp.Or(u.Fragment, host), Server: host, Port: port})
 }

@@ -13,7 +13,7 @@ import (
 )
 
 func (c *Core) SetSettings(ctx context.Context, prev, next domain.Settings) error {
-	return c.serialize(ctx, func(ctx context.Context) error {
+	return c.change(ctx, func(ctx context.Context) error {
 		next, err := next.Normalize()
 		if err != nil {
 			return err
@@ -43,35 +43,29 @@ func (c *Core) SetSettings(ctx context.Context, prev, next domain.Settings) erro
 
 func (c *Core) applySettings(ctx context.Context, state store.State, next domain.Settings) (domain.Settings, error) {
 	prev := state.Settings
-	display := prev
-	display.Emoji, display.ForceTTY, display.Details = next.Emoji, next.ForceTTY, next.Details
-	if display.Equal(next) {
+	local := prev
+	local.Emoji, local.ForceTTY, local.Details = next.Emoji, next.ForceTTY, next.Details
+	local.RefreshEvery, local.Autostart = next.RefreshEvery, next.Autostart
+	if local.Equal(next) {
 		return c.saveSettings(ctx, prev, next)
 	}
 
-	status := c.conn.Status()
-	var node domain.Node
-	var err error
-	if status.Connected {
-		if node, _, err = find(state.Subscriptions, status.NodeRef); err != nil {
-			return prev, err
-		}
-	}
 	if err := c.drainProbes(ctx); err != nil {
 		return prev, err
 	}
+	status := c.conn.Status()
 	if !status.Connected {
 		return c.saveSettings(ctx, prev, next)
 	}
-
-	apply := func(ctx context.Context, settings domain.Settings) error {
-		return c.external(func() error { return c.conn.Apply(ctx, node, status.NodeRef, settings, status.Tun) })
+	node, _, err := find(state.Subscriptions, status.NodeRef)
+	if err != nil {
+		return prev, err
 	}
-	if err = apply(ctx, next); err == nil {
+	if err = c.apply(ctx, node, status, next); err == nil {
 		state.Settings, err = c.saveSettings(ctx, prev, next)
 	}
 	if err != nil {
-		err = rollbackError(err, "restore settings", apply(context.WithoutCancel(ctx), state.Settings))
+		err = rollbackError(err, "restore settings", c.apply(context.WithoutCancel(ctx), node, status, state.Settings))
 	}
 	return state.Settings, err
 }

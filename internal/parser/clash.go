@@ -55,8 +55,8 @@ type clashProxy struct {
 	MTU          uint32   `yaml:"mtu"`
 	Reserved     reserved `yaml:"reserved"`
 
-	AmneziaWG                   map[string]any   `yaml:"amnezia-wg-option"`
-	PersistentKeepaliveInterval *option.AWGRange `yaml:"persistent-keepalive"`
+	AmneziaWG                   map[string]any  `yaml:"amnezia-wg-option"`
+	PersistentKeepaliveInterval option.AWGRange `yaml:"persistent-keepalive"`
 
 	Plugin        string              `yaml:"plugin"`
 	PluginOpts    *clashShadowTLSOpts `yaml:"plugin-opts"`

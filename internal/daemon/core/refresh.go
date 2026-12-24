@@ -5,13 +5,11 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"slices"
 	"sync"
 
 	"github.com/sagernet/sing-box/log"
 
 	"github.com/luynrs/justray/internal/daemon/store"
-	"github.com/luynrs/justray/internal/domain"
 	"github.com/luynrs/justray/internal/ipc"
 )
 
@@ -50,24 +48,22 @@ func (c *Core) RefreshSubscriptions(ctx context.Context, ids ...string) error {
 		}
 	}
 	errs := make([]error, len(selected))
-	jobs := make(chan int)
+	jobs := make(chan int, len(selected))
+	for i := range selected {
+		jobs <- i
+	}
+	close(jobs)
 	var wg sync.WaitGroup
 	for range min(8, len(selected)) {
 		wg.Go(func() {
 			for i := range jobs {
+				if ctx.Err() != nil {
+					return
+				}
 				errs[i] = c.refresh(ctx, selected[i])
 			}
 		})
 	}
-dispatch:
-	for i := range selected {
-		select {
-		case jobs <- i:
-		case <-ctx.Done():
-			break dispatch
-		}
-	}
-	close(jobs)
 	wg.Wait()
 
 	for i, err := range errs {
@@ -80,22 +76,6 @@ dispatch:
 		return errors.Join(refreshErr, err)
 	}
 	return refreshErr
-}
-
-func (c *Core) sanitizeRefs(state *store.State, updated store.Subscription) bool {
-	missing := func(ref domain.NodeRef) bool {
-		return ref.SubscriptionID == updated.ID && !slices.ContainsFunc(updated.Nodes, func(n domain.Node) bool { return n.ID == ref.NodeID })
-	}
-	status := c.conn.Status()
-	for _, ref := range []*domain.NodeRef{&state.Active, &state.Last} {
-		if ref.NodeID != "" && missing(*ref) {
-			*ref = domain.NodeRef{}
-		}
-	}
-	if state.Pending != nil && missing(state.Pending.Ref) {
-		state.Pending = nil
-	}
-	return status.Connected && missing(status.NodeRef)
 }
 
 func (c *Core) refresh(ctx context.Context, id string) error {
@@ -168,38 +148,14 @@ func (c *Core) runRefresh(call *refreshCall, sub store.Subscription) {
 		return
 	}
 	change, err := c.begin(call.ctx, true, func(ctx context.Context) error {
-		if err := c.drainProbes(ctx); err != nil {
-			return err
-		}
 		state := c.current()
 		i, err := subIndex(state.Subscriptions, next.ID)
 		if err != nil {
 			return err
 		}
-		prev := state.Subscriptions[i]
-		changed := assign(prev.Nodes, next.Nodes)
+		stale := assign(state.Subscriptions[i].Nodes, next.Nodes, next.ID)
 		state.Subscriptions[i] = next
-		dropConn := c.sanitizeRefs(&state, next)
-		if err := c.commit(state); err != nil {
-			return err
-		}
-		c.stMu.Lock()
-		for _, id := range changed {
-			delete(c.probes, domain.NodeRef{SubscriptionID: next.ID, NodeID: id})
-		}
-		c.stMu.Unlock()
-		ctx = context.WithoutCancel(ctx)
-		if dropConn {
-			return c.external(func() error { return c.conn.Disconnect(ctx) })
-		}
-		if status := c.conn.Status(); status.Connected && status.NodeRef.SubscriptionID == next.ID {
-			node, ref, err := find(state.Subscriptions, status.NodeRef)
-			if err != nil {
-				return err
-			}
-			return c.external(func() error { return c.conn.Apply(ctx, node, ref, state.Settings, status.Tun) })
-		}
-		return nil
+		return c.updateSubscription(ctx, state, next, stale...)
 	})
 	if err == nil {
 		<-change.done

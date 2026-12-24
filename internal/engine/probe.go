@@ -24,14 +24,7 @@ import (
 	"github.com/luynrs/justray/internal/ipc"
 )
 
-func (e *box) Probe(ctx context.Context, nodes []domain.Node, settings domain.Settings, onResult func(int, Result)) error {
-	if err := ctx.Err(); err != nil || len(nodes) == 0 {
-		return err
-	}
-	settings, err := settings.Normalize()
-	if err != nil {
-		return err
-	}
+func groupProbes(nodes []domain.Node, active string) (map[string][][]int, []int) {
 	servers := make(map[string][][]int)
 	add := func(indices []int) {
 		node := nodes[indices[0]]
@@ -50,7 +43,18 @@ func (e *box) Probe(ctx context.Context, nodes []domain.Node, settings domain.Se
 	for _, indices := range wg {
 		add(indices)
 	}
-	active := wg[e.node]
+	return servers, wg[active]
+}
+
+func (e *box) Probe(ctx context.Context, nodes []domain.Node, settings domain.Settings, onResult func(int, Result)) error {
+	if err := ctx.Err(); err != nil || len(nodes) == 0 {
+		return err
+	}
+	settings, err := settings.Normalize()
+	if err != nil {
+		return err
+	}
+	servers, active := groupProbes(nodes, e.node)
 	var current adapter.Outbound
 	if len(active) > 0 && e.inst != nil {
 		current = e.proxy().Selected(tagProxy)
@@ -71,6 +75,17 @@ func (e *box) Probe(ctx context.Context, nodes []domain.Node, settings domain.Se
 			return context.DeadlineExceeded
 		}
 	}
+	check := func(i int) Result {
+		var dialer adapter.Outbound
+		if len(active) > 0 && i == active[0] {
+			dialer = current
+		}
+		return probe(ctx, nodes[i], inst, "p"+strconv.Itoa(i), settings.ProbeURL, dialer)
+	}
+	return e.runProbes(ctx, servers, check, onResult)
+}
+
+func (e *box) runProbes(ctx context.Context, servers map[string][][]int, check func(int) Result, onResult func(int, Result)) error {
 	var workers sync.WaitGroup
 	for _, targets := range servers {
 		jobs := make(chan []int, len(targets))
@@ -78,29 +93,25 @@ func (e *box) Probe(ctx context.Context, nodes []domain.Node, settings domain.Se
 			jobs <- target
 		}
 		close(jobs)
-		for range min(2, len(targets)) {
-			workers.Go(func() {
-				for indices := range jobs {
-					select {
-					case e.probeSlots <- struct{}{}:
-					case <-ctx.Done():
+		worker := func() {
+			for indices := range jobs {
+				select {
+				case e.probeSlots <- struct{}{}:
+				case <-ctx.Done():
+					return
+				}
+				result := check(indices[0])
+				<-e.probeSlots
+				for _, index := range indices {
+					if ctx.Err() != nil {
 						return
 					}
-					i := indices[0]
-					var dialer adapter.Outbound
-					if len(active) > 0 && i == active[0] {
-						dialer = current
-					}
-					result := probe(ctx, nodes[i], inst, "p"+strconv.Itoa(i), settings.ProbeURL, dialer)
-					<-e.probeSlots
-					for _, index := range indices {
-						if ctx.Err() != nil {
-							return
-						}
-						onResult(index, result)
-					}
+					onResult(index, result)
 				}
-			})
+			}
+		}
+		for range min(2, len(targets)) {
+			workers.Go(worker)
 		}
 	}
 	workers.Wait()

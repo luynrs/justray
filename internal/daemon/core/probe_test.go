@@ -118,7 +118,12 @@ func TestSettingsDuringProbe(t *testing.T) {
 		t.Fatal("invalid port accepted")
 	}
 	must(t, app.SetSettings(ctx, prev, prev))
+	must(t, app.SetTun(ctx, false))
+	if !app.Snapshot().Nodes[0].Probing {
+		t.Fatal("selecting the current mode interrupted the probe")
+	}
 	next = prev
+	next.RefreshEvery++
 	next.Emoji, next.ForceTTY, next.Details.Transport = "on", "on", "on"
 	must(t, app.SetSettings(ctx, prev, next))
 	stale := prev
@@ -232,10 +237,17 @@ func TestProbeOverlap(t *testing.T) {
 			t.Fatal("node 1 did not finish while node 0 was running")
 		}
 	}
-	_, err := app.AddSubscription(ctx, "socks://127.0.0.1:1080#extra")
+	extra, err := app.AddSubscription(ctx, "socks://127.0.0.1:1080#extra")
 	must(t, err)
 	if s := app.Snapshot(); len(s.Nodes) != 3 || !s.Nodes[0].Probing || !s.Nodes[1].Probed {
 		t.Fatalf("adding a node interrupted the probe: %+v", s.Nodes)
+	}
+	must(t, app.RemoveSubscription(ctx, extra.SubscriptionID))
+	if err := app.Connect(ctx, "missing", "s", nil); err == nil {
+		t.Fatal("connected to a missing node")
+	}
+	if s := app.Snapshot(); len(s.Nodes) != 2 || !s.Nodes[0].Probing || !s.Nodes[1].Probed {
+		t.Fatalf("unrelated changes interrupted the probe: %+v", s.Nodes)
 	}
 	close(release["0"])
 	for _, done := range []chan error{first, batch} {

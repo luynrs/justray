@@ -49,7 +49,7 @@ func (m *Model) probe() tea.Cmd {
 	}
 	var nodeID string
 	if row.Node != nil {
-		if m.live && row.Node.Probing {
+		if m.offline == nil && row.Node.Probing {
 			return nil
 		}
 		m.err = ""
