@@ -4,10 +4,15 @@ on:
   push:
     branches: [main]
     paths: [go.mod, go.sum]
+  pull_request:
+    paths: [go.mod, go.sum, flake.nix, flake.lock, .github/workflows/nix.yml]
   workflow_dispatch:
 
 permissions: { contents: read }
-concurrency: nix
+
+concurrency:
+  group: nix-${{ github.ref }}
+  cancel-in-progress: false
 
 jobs:
   hash:
@@ -15,16 +20,24 @@ jobs:
     steps:
       - uses: actions/checkout@v7
         with:
-          ref: main
-          token: ${{ secrets.NIX_TOKEN }}
+          fetch-depth: 0
+          persist-credentials: false
       - uses: DeterminateSystems/nix-installer-action@v23
-      - name: Update hash
+      - name: Update
         run: |
-          if nix build .#justray.goModules --no-link 2>nix.log; then exit 0; fi
+          if nix build .#justray --no-link 2>nix.log; then exit 0; fi
           cat nix.log
           hash=$(awk '/got:[[:space:]]+sha256-/ { print $2; exit }' nix.log)
           test -n "$hash"
           sed -i "s|vendorHash ? \"sha256-[^\"]*|vendorHash ? \"$hash|" flake.nix
-          nix build .#justray.goModules --no-link
+          nix build .#justray --no-link
+      - name: Push
+        if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+        env:
+          GH_TOKEN: ${{ secrets.NIX_TOKEN }}
+        run: |
+          if git diff --quiet -- flake.nix; then exit 0; fi
           git -c user.name="github-actions[bot]" -c user.email="41898282+github-actions[bot]@users.noreply.github.com" commit -am "chore(nix): update hash"
+          gh auth setup-git
+          git pull --rebase origin main
           git push origin HEAD:main
