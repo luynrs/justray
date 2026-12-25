@@ -36,7 +36,7 @@
           buildGo127Module,
           installShellFiles,
           stdenv,
-          vendorHash ? "sha256-BQsiZCy5yH8YnHn/AQR3IcBm6nAR4iZRkuzuVumG8eY=",
+          vendorHash ? "sha256-5th/kLbZZLjqb/5WXEHdOMMbIUA0ZOixJfCR1vt00FU=",
           proxyVendor ? true,
           overrideModAttrs ? (_: { }),
         }:
