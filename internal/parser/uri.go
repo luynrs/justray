@@ -18,7 +18,7 @@ func link(uri string, protocol domain.Proto) (domain.Node, error) {
 	}
 	var host string
 	var port int
-	https := strings.EqualFold(parsedURL.Scheme, "https")
+	https := parsedURL.Scheme == "https"
 	if protocol == domain.HTTP {
 		host, port = parsedURL.Hostname(), 80
 		if https {
@@ -46,8 +46,8 @@ func link(uri string, protocol domain.Proto) (domain.Node, error) {
 		node.Auth.UUID = parsedURL.User.Username()
 		node.Auth.Flow = query.Get("flow")
 		node.Transport = transport(query)
-		node.PacketEncoding = cmp.Or(query.Get("packetEncoding"), query.Get("packet_encoding"), query.Get("packet-encoding"))
-		publicKey := cmp.Or(query.Get("pbk"), query.Get("publicKey"), query.Get("public_key"), query.Get("pubkey"))
+		node.PacketEncoding = param(query, "packetEncoding", "packet_encoding", "packet-encoding")
+		publicKey := param(query, "pbk", "publicKey", "public_key", "pubkey")
 		security := strings.ToLower(query.Get("security"))
 		if security == "" && publicKey != "" {
 			security = "reality"
@@ -56,7 +56,7 @@ func link(uri string, protocol domain.Proto) (domain.Node, error) {
 		}
 		switch security {
 		case "reality":
-			node.Reality = &domain.Reality{PublicKey: publicKey, ShortID: cmp.Or(query.Get("sid"), query.Get("shortId"), query.Get("short_id"))}
+			node.Reality = &domain.Reality{PublicKey: publicKey, ShortID: param(query, "sid", "shortId", "short_id")}
 			fallthrough
 		case "tls", "xtls":
 			node.TLS = tls(query, host)
@@ -65,7 +65,7 @@ func link(uri string, protocol domain.Proto) (domain.Node, error) {
 			return domain.Node{}, fmt.Errorf("%s: unsupported security", protocol)
 		}
 	case domain.Trojan, domain.AnyTLS:
-		node.Auth.Password = cmp.Or(password(parsedURL), query.Get("password"), query.Get("auth"))
+		node.Auth.Password = cmp.Or(password(parsedURL), param(query, "password", "auth"))
 		if protocol == domain.Trojan {
 			node.Transport = transport(query)
 		}
@@ -73,9 +73,9 @@ func link(uri string, protocol domain.Proto) (domain.Node, error) {
 			node.TLS = tls(query, host)
 		}
 	case domain.HY1:
-		node.Auth.Password = cmp.Or(password(parsedURL), query.Get("auth"), query.Get("auth_str"), query.Get("password"))
+		node.Auth.Password = cmp.Or(password(parsedURL), param(query, "auth", "auth_str", "password"))
 		node.TLS = tls(query, host)
-		node.ObfsPassword = hysteriaObfs(query.Get("obfs"), cmp.Or(query.Get("obfsParam"), query.Get("obfs_param"), query.Get("obfs-param")))
+		node.ObfsPassword = hysteriaObfs(query.Get("obfs"), param(query, "obfsParam", "obfs_param", "obfs-param"))
 		for _, bandwidth := range []struct {
 			field string
 			value *int
@@ -90,9 +90,9 @@ func link(uri string, protocol domain.Proto) (domain.Node, error) {
 		}
 	case domain.HY2:
 		auth, _ := url.PathUnescape(strings.TrimPrefix(parsedURL.User.String(), ":"))
-		node.Auth.Password = cmp.Or(auth, query.Get("auth"), query.Get("password"))
+		node.Auth.Password = cmp.Or(auth, param(query, "auth", "password"))
 		node.TLS = tls(query, host)
-		password := cmp.Or(query.Get("obfs-password"), query.Get("obfs_password"), query.Get("obfs-param"), query.Get("obfsparam"))
+		password := param(query, "obfs-password", "obfs_password", "obfs-param", "obfsparam")
 		node.Obfs, node.ObfsPassword = hysteria2Obfs(query.Get("obfs"), password)
 	case domain.HTTP, domain.SOCKS:
 		node.Auth.Username = parsedURL.User.Username()
@@ -112,8 +112,8 @@ func link(uri string, protocol domain.Proto) (domain.Node, error) {
 		if len(node.TLS.ALPN) == 0 {
 			node.TLS.ALPN = []string{"h3"}
 		}
-		node.Congestion = cmp.Or(query.Get("congestion_control"), query.Get("congestion-control"), query.Get("congestion"), "bbr")
-		node.UDPRelayMode = cmp.Or(query.Get("udp_relay_mode"), query.Get("udp-relay-mode"), "native")
+		node.Congestion = cmp.Or(param(query, "congestion_control", "congestion-control", "congestion"), "bbr")
+		node.UDPRelayMode = cmp.Or(param(query, "udp_relay_mode", "udp-relay-mode"), "native")
 	case domain.Shadow:
 		// shadowtls://password@host:port?version=3&sni=example.com#remark
 		var version int
@@ -126,7 +126,7 @@ func link(uri string, protocol domain.Proto) (domain.Node, error) {
 		node.TLS = tls(query, cmp.Or(query.Get("host"), host))
 		node.ShadowTLS = &domain.ShadowTLS{
 			Version:  cmp.Or(version, 3),
-			Password: cmp.Or(password(parsedURL), query.Get("password"), query.Get("auth")),
+			Password: cmp.Or(password(parsedURL), param(query, "password", "auth")),
 			SNI:      node.TLS.SNI,
 		}
 	}

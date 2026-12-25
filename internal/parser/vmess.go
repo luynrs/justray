@@ -52,7 +52,8 @@ func vmess(uri string) (domain.Node, error) {
 	if net == "h2" {
 		net = "http"
 	}
-	host0 := strings.TrimSpace(strings.SplitN(vm.Host, ",", 2)[0])
+	host, _, _ := strings.Cut(vm.Host, ",")
+	host = strings.TrimSpace(host)
 	n := domain.Node{
 		Name:     cmp.Or(vm.PS, frag, vm.Add),
 		Protocol: domain.VMess,
@@ -66,7 +67,7 @@ func vmess(uri string) (domain.Node, error) {
 		Transport: domain.Transport{
 			Network: net,
 			Path:    vm.Path,
-			Host:    cmp.Or(host0, vm.SNI),
+			Host:    cmp.Or(host, vm.SNI),
 			Mode:    vm.Type,
 		},
 	}
@@ -77,7 +78,7 @@ func vmess(uri string) (domain.Node, error) {
 		n.Transport.Path = upgradePath(n.Transport.Path)
 	}
 	if net == "xhttp" || net == "splithttp" {
-		n.Transport.Network, n.Transport.Host, n.Transport.Mode = "xhttp", host0, vm.Mode
+		n.Transport.Network, n.Transport.Host, n.Transport.Mode = "xhttp", host, vm.Mode
 		if n.Transport.Mode == "" && vm.Type != "none" {
 			n.Transport.Mode = vm.Type
 		}
@@ -91,7 +92,7 @@ func vmess(uri string) (domain.Node, error) {
 	if tlsStr == "tls" || tlsStr == "reality" || tlsStr == "xtls" || truthy(tlsStr) {
 		fp, insecure := fingerprint(vm.FP, truthy(string(vm.Insecure)) || truthy(string(vm.AllowInsecure)))
 		n.TLS = &domain.TLS{
-			SNI:         cmp.Or(vm.SNI, host0, vm.Add),
+			SNI:         cmp.Or(vm.SNI, host, vm.Add),
 			ALPN:        split(string(vm.ALPN)),
 			Fingerprint: fp,
 			Insecure:    insecure,

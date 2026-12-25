@@ -162,7 +162,7 @@ func (p *proxyOutbound) Network() []string {
 
 func (p *proxyOutbound) All() []string {
 	if r := p.current.Load(); r != nil {
-		return []string{r.Tag()}
+		return r.All()
 	}
 	return nil
 }

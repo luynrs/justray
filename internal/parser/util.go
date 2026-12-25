@@ -58,52 +58,56 @@ func password(parsedURL *url.URL) string {
 	return parsedURL.User.Username()
 }
 
-func normalize(list []string) []string {
-	var out []string
-	for _, a := range list {
-		if a == "" {
+func param(q url.Values, keys ...string) string {
+	for _, key := range keys {
+		if value := q.Get(key); value != "" {
+			return value
+		}
+	}
+	return ""
+}
+
+func addresses(v4, v6 string) []string {
+	list := append(split(v4), split(v6)...)
+	for i, addr := range list {
+		if strings.Contains(addr, "/") {
 			continue
 		}
-		if !strings.Contains(a, "/") {
-			if strings.Contains(a, ":") {
-				a += "/128"
-			} else {
-				a += "/32"
-			}
+		if strings.Contains(addr, ":") {
+			list[i] += "/128"
+		} else {
+			list[i] += "/32"
 		}
-		out = append(out, a)
 	}
-	return out
+	return list
 }
 
 func transport(q url.Values) domain.Transport {
-	network := strings.ToLower(cmp.Or(q.Get("type"), q.Get("net"), q.Get("network"), "tcp"))
-	if network == "h2" {
-		network = "http"
-	}
-	svc := cmp.Or(q.Get("serviceName"), q.Get("service_name"))
-	if network == "grpc" && svc == "" {
-		svc = strings.TrimPrefix(q.Get("path"), "/")
-	}
 	t := domain.Transport{
-		Network:     network,
+		Network:     strings.ToLower(cmp.Or(param(q, "type", "net", "network"), "tcp")),
 		Path:        q.Get("path"),
-		Host:        cmp.Or(q.Get("host"), q.Get("sni")),
-		ServiceName: svc,
-		Mode:        cmp.Or(q.Get("mode"), q.Get("headerType")),
+		Host:        q.Get("host"),
+		ServiceName: param(q, "serviceName", "service_name"),
+		Mode:        q.Get("mode"),
 	}
-	if network == "httpupgrade" {
+	headerType := q.Get("headerType")
+	switch t.Network {
+	case "h2":
+		t.Network = "http"
+	case "grpc":
+		t.ServiceName = cmp.Or(t.ServiceName, strings.TrimPrefix(t.Path, "/"))
+	case "httpupgrade":
 		t.Path = upgradePath(t.Path)
-	}
-	if network == "xhttp" || network == "splithttp" {
-		t.Network, t.Host, t.Mode, t.Extra = "xhttp", q.Get("host"), q.Get("mode"), q.Get("extra")
-		if t.Mode == "" {
-			switch headerType := q.Get("headerType"); headerType {
-			case "auto", "packet-up", "stream-up", "stream-one":
-				t.Mode = headerType
-			}
+	case "xhttp", "splithttp":
+		t.Network, t.Extra = "xhttp", q.Get("extra")
+		switch headerType {
+		case "auto", "packet-up", "stream-up", "stream-one":
+			t.Mode = cmp.Or(t.Mode, headerType)
 		}
+		return t
 	}
+	t.Host = cmp.Or(t.Host, q.Get("sni"))
+	t.Mode = cmp.Or(t.Mode, headerType)
 	return t
 }
 
@@ -154,17 +158,14 @@ func split(s string) []string {
 
 // flags like insecure=1 and allowInsecure=true
 func truthy(s string) bool {
-	v, _ := strconv.ParseBool(strings.TrimSpace(s))
-	return v || strings.EqualFold(strings.TrimSpace(s), "yes")
+	s = strings.TrimSpace(s)
+	v, _ := strconv.ParseBool(s)
+	return v || strings.EqualFold(s, "yes")
 }
 
 func insecureTLS(q url.Values) bool {
 	return truthy(q.Get("allowInsecure")) || truthy(q.Get("insecure")) || truthy(q.Get("allow_insecure")) ||
 		truthy(q.Get("skip-cert-verify")) || truthy(q.Get("skip_cert_verify")) || truthy(q.Get("skipCertVerify"))
-}
-
-func addresses(v4, v6 string) []string {
-	return normalize(append(split(v4), split(v6)...))
 }
 
 func fingerprint(fp string, insecure bool) (string, bool) {
@@ -175,11 +176,12 @@ func fingerprint(fp string, insecure bool) (string, bool) {
 }
 
 func tls(q url.Values, host string) *domain.TLS {
-	fp, insecure := fingerprint(cmp.Or(q.Get("fp"), q.Get("fingerprint")), insecureTLS(q) || cmp.Or(q.Get("pinSHA256"), q.Get("pinsha256")) != "")
+	pin := param(q, "pinSHA256", "pinsha256")
+	fp, insecure := fingerprint(param(q, "fp", "fingerprint"), insecureTLS(q) || pin != "")
 	return &domain.TLS{
-		SNI:         cmp.Or(q.Get("sni"), q.Get("peer"), q.Get("server_name"), q.Get("serverName"), host),
+		SNI:         cmp.Or(param(q, "sni", "peer", "server_name", "serverName"), host),
 		ALPN:        split(q.Get("alpn")),
-		Fingerprint: cmp.Or(q.Get("client-fingerprint"), q.Get("clientFingerprint"), fp),
+		Fingerprint: cmp.Or(param(q, "client-fingerprint", "clientFingerprint"), fp),
 		Insecure:    insecure,
 	}
 }

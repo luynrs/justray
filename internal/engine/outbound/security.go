@@ -36,7 +36,6 @@ func tlsOptions(n domain.Node) *option.OutboundTLSOptions {
 	}
 	if n.TLS != nil {
 		tls.ServerName = cmp.Or(n.TLS.SNI, n.Server)
-		tls.Insecure = n.TLS.Insecure
 		tls.ALPN = n.TLS.ALPN
 		if n.TLS.Fingerprint != "" {
 			tls.UTLS = &option.OutboundUTLSOptions{Enabled: true, Fingerprint: n.TLS.Fingerprint}

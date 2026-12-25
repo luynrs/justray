@@ -2,7 +2,7 @@ name: Release
 
 on:
   push:
-    tags: ["v*"]
+    tags: ["[0-9]*"]
 
 permissions: { contents: read }
 
@@ -25,7 +25,7 @@ jobs:
       - name: Verify
         run: |
           version=$(awk -F '"' '/^var Version = / { print $2 }' internal/version/version.go)
-          test -n "$version" && test "$GITHUB_REF_NAME" = "v$version"
+          test -n "$version" && test "$GITHUB_REF_NAME" = "$version"
       - name: Test
         env:
           GOFLAGS: -trimpath -tags=with_quic,with_utls,with_gvisor,with_xhttp,with_awg,badlinkname -race

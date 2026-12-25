@@ -176,7 +176,9 @@ var amneziaFields = map[string]string{
 }
 
 func amneziaField(name string) string {
-	name = strings.ToLower(strings.ReplaceAll(strings.ReplaceAll(name, "_", ""), "-", ""))
+	name = strings.ReplaceAll(name, "_", "")
+	name = strings.ReplaceAll(name, "-", "")
+	name = strings.ToLower(name)
 	return amneziaFields[strings.TrimPrefix(name, "awg")]
 }
 
@@ -211,11 +213,18 @@ func amneziaWG(values map[string]any) (option.AmneziaWGOptions, error) {
 				}
 				value = parsed
 			case "random_trailers", "disable_cookies":
-				parsed, err := strconv.ParseBool(cmp.Or(map[string]string{"on": "true", "off": "false"}[strings.ToLower(text)], text))
-				if err != nil {
-					return option.AmneziaWGOptions{}, fmt.Errorf("amneziawg: invalid %s", field)
+				switch strings.ToLower(text) {
+				case "on":
+					value = true
+				case "off":
+					value = false
+				default:
+					parsed, err := strconv.ParseBool(text)
+					if err != nil {
+						return option.AmneziaWGOptions{}, fmt.Errorf("amneziawg: invalid %s", field)
+					}
+					value = parsed
 				}
-				value = parsed
 			}
 		}
 		fields[field] = value

@@ -35,7 +35,7 @@ var (
 )
 
 func Title() string {
-	return Blue.Bold(true).Render("JustRay") + " " + Gray.Render(version.String())
+	return Blue.Bold(true).Render("JustRay") + " " + Gray.Render("v"+version.Version)
 }
 
 func ResizeInput(input *textinput.Model, width int) {

@@ -125,7 +125,8 @@ func (r *parseResult) xray(outbound xrayOutbound, remarks string, count int) {
 			node := domain.Node{Name: cmp.Or(name, next.Address), Server: next.Address, Port: next.Port}
 			switch protocol {
 			case "vmess":
-				node.Protocol, node.Auth = domain.VMess, domain.Auth{UUID: user.ID, AlterID: user.AlterID, Method: strings.ToLower(cmp.Or(user.Security, "auto"))}
+				method := strings.ToLower(cmp.Or(user.Security, "auto"))
+				node.Protocol, node.Auth = domain.VMess, domain.Auth{UUID: user.ID, AlterID: user.AlterID, Method: method}
 			case "vless":
 				node.Protocol, node.Auth = domain.VLESS, domain.Auth{UUID: user.ID, Flow: user.Flow}
 			case "trojan":
@@ -144,13 +145,15 @@ func xray(node domain.Node, stream xrayStreamSettings) (domain.Node, error) {
 	}
 	switch security := strings.ToLower(stream.Security); security {
 	case "reality":
-		node.TLS = &domain.TLS{SNI: stream.RealitySettings.ServerName, Fingerprint: stream.RealitySettings.Fingerprint}
+		settings := stream.RealitySettings
+		node.TLS = &domain.TLS{SNI: settings.ServerName, Fingerprint: settings.Fingerprint}
 		if node.Protocol != domain.VMess {
-			node.Reality = &domain.Reality{PublicKey: stream.RealitySettings.PublicKey, ShortID: stream.RealitySettings.ShortID}
+			node.Reality = &domain.Reality{PublicKey: settings.PublicKey, ShortID: settings.ShortID}
 		}
 	case "tls":
-		fingerprint, insecure := fingerprint(stream.TLSSettings.Fingerprint, stream.TLSSettings.AllowInsecure)
-		node.TLS = &domain.TLS{SNI: stream.TLSSettings.ServerName, Insecure: insecure, ALPN: stream.TLSSettings.ALPN, Fingerprint: fingerprint}
+		settings := stream.TLSSettings
+		fp, insecure := fingerprint(settings.Fingerprint, settings.AllowInsecure)
+		node.TLS = &domain.TLS{SNI: settings.ServerName, ALPN: settings.ALPN, Fingerprint: fp, Insecure: insecure}
 	case "":
 		if node.Protocol == domain.Trojan {
 			node.TLS = &domain.TLS{SNI: node.Server}

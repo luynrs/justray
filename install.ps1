@@ -79,8 +79,7 @@ try {
 		throw "Expected exactly one release for windows/$arch"
 	}
 	$hash, $archive, $version = $releases[0].Matches[0].Groups[1..3].Value
-	$base = "$repo/releases/download/v$version"
-	Write-Host "Found v$version for windows/$arch"
+	Write-Host "Found $version for windows/$arch"
 
 	Write-Host "Downloading..."
 

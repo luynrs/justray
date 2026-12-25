@@ -17,7 +17,11 @@ import (
 
 // wireguard://private-key@host:port?publickey=...&address=10.0.0.2/32#remark
 func wireguard(uri string) (domain.Node, error) {
-	u, err := url.Parse(encodeSlash(uri))
+	scheme, rest, _ := strings.Cut(uri, "://")
+	if key, endpoint, ok := strings.Cut(rest, "@"); ok && !strings.ContainsAny(key, "?#") {
+		uri = scheme + "://" + strings.ReplaceAll(key, "/", "%2F") + "@" + endpoint
+	}
+	u, err := url.Parse(uri)
 	if err != nil {
 		return domain.Node{}, err
 	}
@@ -35,7 +39,7 @@ func wireguard(uri string) (domain.Node, error) {
 		return domain.Node{}, errors.New("wireguard: invalid query")
 	}
 	var reserved []byte
-	if value := query(raw, "reserved", "reserved_bytes", "reserved-bytes"); value != "" {
+	if value := param(raw, "reserved", "reserved_bytes", "reserved-bytes"); value != "" {
 		reserved = parseReserved(value)
 		if reserved == nil {
 			return domain.Node{}, errors.New("wireguard: invalid reserved bytes")
@@ -64,9 +68,10 @@ func wireguard(uri string) (domain.Node, error) {
 		if _, exists := fields[field]; exists || len(values) != 1 {
 			return domain.Node{}, fmt.Errorf("amneziawg: duplicate parameter: %s", field)
 		}
-		fields[field] = values[0]
 		if field == "header_protection_key" {
 			fields[field] = raw.Get(name)
+		} else {
+			fields[field] = values[0]
 		}
 	}
 	amnezia, err := amneziaWG(fields)
@@ -75,24 +80,15 @@ func wireguard(uri string) (domain.Node, error) {
 	}
 	w := outbound.WireGuard{
 		AmneziaWGOptions:            amnezia,
-		PrivateKey:                  cmp.Or(u.User.Username(), query(raw, "privatekey", "private_key", "private-key", "privkey")),
-		PeerPublicKey:               query(raw, "publickey", "public_key", "public-key", "peer_public_key", "pubkey", "pbk"),
-		PreSharedKey:                query(raw, "presharedkey", "preshared_key", "pre-shared-key", "psk"),
-		Address:                     addresses(query(raw, "address", "addresses", "ip"), raw.Get("ipv6")),
+		PrivateKey:                  cmp.Or(u.User.Username(), param(raw, "privatekey", "private_key", "private-key", "privkey")),
+		PeerPublicKey:               param(raw, "publickey", "public_key", "public-key", "peer_public_key", "pubkey", "pbk"),
+		PreSharedKey:                param(raw, "presharedkey", "preshared_key", "pre-shared-key", "psk"),
+		Address:                     addresses(param(raw, "address", "addresses", "ip"), raw.Get("ipv6")),
 		Reserved:                    reserved,
 		MTU:                         uint32(mtu),
-		PersistentKeepaliveInterval: option.AWGRange(query(raw, "persistent_keepalive_interval", "persistent-keepalive", "keepalive")),
+		PersistentKeepaliveInterval: option.AWGRange(param(raw, "persistent_keepalive_interval", "persistent-keepalive", "keepalive")),
 	}
 	return w.Node(domain.Node{Name: cmp.Or(u.Fragment, host), Server: host, Port: port})
-}
-
-func query(q url.Values, keys ...string) string {
-	for _, key := range keys {
-		if value := q.Get(key); value != "" {
-			return value
-		}
-	}
-	return ""
 }
 
 func parseReserved(s string) []uint8 {
@@ -112,21 +108,4 @@ func parseReserved(s string) []uint8 {
 		return b
 	}
 	return nil
-}
-
-func encodeSlash(uri string) string {
-	start := strings.Index(uri, "://")
-	if start < 0 {
-		return uri
-	}
-	start += 3
-	end := strings.IndexByte(uri[start:], '@')
-	if end < 0 {
-		return uri
-	}
-	end += start
-	if strings.ContainsAny(uri[start:end], "?#") {
-		return uri
-	}
-	return uri[:start] + strings.ReplaceAll(uri[start:end], "/", "%2F") + uri[end:]
 }

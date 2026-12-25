@@ -92,7 +92,7 @@ func (m *Model) tree() string {
 		cursor := m.list.Position(m.cursor)
 		for i, r := range rows[m.scroll:min(m.scroll+h, len(rows))] {
 			pos := m.scroll + i
-			selected := pos == cursor || (r.Kind == tree.Meta && cursor >= 0 && pos == cursor+1 && rows[cursor].Kind == tree.Header)
+			selected := pos == cursor || r.Kind == tree.Meta && pos == cursor+1
 			lines = append(lines, style.Clip(data.Render(r, selected, m.w), m.w))
 		}
 	case m.filter.Value() != "":
@@ -135,7 +135,7 @@ func (m *Model) footer() string {
 	hintWidth := lipgloss.Width(hint)
 	width := max(m.w-hintWidth-2, 0)
 	status = ansi.Truncate(status, width, strings.Repeat(".", min(3, width)))
-	return style.Pad(status, max(m.w-hintWidth, 0)) + hint
+	return style.Pad(status, m.w-hintWidth) + hint
 }
 
 func (m *Model) footerHint() (hint string, help bool) {

@@ -3,7 +3,6 @@ package cli
 import (
 	"runtime"
 	"runtime/debug"
-	"strings"
 
 	"github.com/spf13/cobra"
 
@@ -16,12 +15,12 @@ var versionCmd = &cobra.Command{
 	Hidden: true,
 	Args:   cobra.NoArgs,
 	Run: func(*cobra.Command, []string) {
-		out(strings.TrimRight(versionBlock(), "\n"))
+		out(versionBlock())
 	},
 }
 
 func versionBlock() string {
-	ver := strings.TrimPrefix(version.String(), "v")
+	ver := version.Version
 	if date := commitDate(); date != "" {
 		ver += " (" + date + ")"
 	}
@@ -29,7 +28,7 @@ func versionBlock() string {
 		fieldsText(
 			[2]string{"Version", ver},
 			[2]string{"Platform", runtime.GOOS + "/" + runtime.GOARCH},
-		) + "\n"
+		)
 }
 
 func commitDate() string {

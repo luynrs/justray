@@ -3,7 +3,6 @@ package main
 import (
 	"context"
 	"errors"
-	"fmt"
 	"net"
 	"os"
 	"os/signal"
@@ -27,11 +26,6 @@ import (
 )
 
 func main() {
-	if len(os.Args) > 1 && (os.Args[1] == "-v" || os.Args[1] == "--version") {
-		fmt.Printf("justrayd %s\n", version.String())
-		return
-	}
-
 	dir, err := ipc.Dir()
 	if err != nil {
 		log.Fatal("cannot find config directory: ", err)
@@ -152,7 +146,7 @@ func waitElevated(socket string, reservation *os.File) {
 }
 
 func serve(listener net.Listener, srv *server.Server, app *core.Core) (bool, error) {
-	log.Info("listening on ", listener.Addr(), " (version ", version.String(), ")")
+	log.Info("listening on ", listener.Addr(), " (version ", version.Version, ")")
 	sig := make(chan os.Signal, 1)
 	signal.Notify(sig, syscall.SIGINT, syscall.SIGTERM)
 	defer signal.Stop(sig)

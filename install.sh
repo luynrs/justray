@@ -92,8 +92,7 @@ archive="$2"
 
 version=${archive#justray-}
 version=${version%-"$os-$arch.tar.gz"}
-base="$repo/releases/download/v$version"
-log "Found v$version for ${os}/${arch}"
+log "Found $version for ${os}/${arch}"
 
 log "Downloading..."
 curl -fsSL --retry 3 "$base/$archive" -o "$tmp/$archive" || fail "Failed to download $archive"

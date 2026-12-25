@@ -35,7 +35,7 @@ type app struct {
 var rootCmd = &cobra.Command{
 	Use:     filepath.Base(os.Args[0]) + " [command]",
 	Long:    "Run JustRay without a command to open the interactive VPN client.",
-	Version: version.String(),
+	Version: version.Version,
 
 	SilenceErrors: true,
 	SilenceUsage:  true,
@@ -59,7 +59,7 @@ func init() {
 	cobra.AddTemplateFunc("bold", style.Bold.Render)
 	cobra.AddTemplateFunc("versionBlock", versionBlock)
 	rootCmd.SetUsageTemplate(usageTemplate)
-	rootCmd.SetVersionTemplate("{{versionBlock}}")
+	rootCmd.SetVersionTemplate("{{versionBlock}}\n")
 	rootCmd.AddCommand(upCmd, downCmd, stopCmd, probeCmd, statusCmd, subCmd, logsCmd, versionCmd)
 }
 
