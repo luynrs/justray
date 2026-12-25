@@ -3,7 +3,7 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/luynrs/justray/commits/main"><img alt="Последний коммит" src="https://img.shields.io/github/last-commit/luynrs/justray?style=for-the-badge&logo=github&logoColor=white&labelColor=1e1e2e&color=cba6f7"></a>
+  <a href="https://github.com/luynrs/justray/releases"><img alt="Загрузки" src="https://img.shields.io/github/downloads/luynrs/justray/total?style=for-the-badge&logo=github&logoColor=white&labelColor=1e1e2e&color=cba6f7"></a>
   <img alt="Платформы" src="https://img.shields.io/badge/platform-linux%20%7C%20macOS%20%7C%20windows-cba6f7?style=for-the-badge&logo=linux&logoColor=white&labelColor=1e1e2e">
   <a href="https://github.com/luynrs/justray/releases"><img alt="Версия" src="https://img.shields.io/github/v/release/luynrs/justray?style=for-the-badge&logo=git&logoColor=white&labelColor=1e1e2e&color=cba6f7"></a>
 </p>
