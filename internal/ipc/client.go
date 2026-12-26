@@ -17,7 +17,7 @@ import (
 
 type Client struct {
 	socket       string
-	QuickTimeout time.Duration // dial, Ping and Snapshot
+	QuickTimeout time.Duration // dial, ping and current status
 }
 
 func New(socket string) *Client { return &Client{socket: socket, QuickTimeout: Check} }
@@ -50,30 +50,29 @@ func (c *Client) open(ctx context.Context, req Request) (net.Conn, func(), error
 }
 
 func receive[T any](decoder *json.Decoder) (T, error) {
-	var out T
-	var resp Response
-	if err := decoder.Decode(&resp); err != nil {
-		return out, err
+	var zero T
+	var resp Response[T]
+	err := decoder.Decode(&resp)
+	// another client version may use a different result type
+	if _, mismatch := err.(*json.UnmarshalTypeError); resp.Version != version.Version && (err == nil || mismatch) {
+		return zero, fmt.Errorf("%w (client %s, daemon %s)", ErrVersion, version.Version, cmp.Or(resp.Version, "unversioned"))
 	}
-	if resp.Version != version.Version {
-		return out, fmt.Errorf("%w (client %s, daemon %s)", ErrVersion, version.Version, cmp.Or(resp.Version, "unversioned"))
+	if err != nil {
+		return zero, err
 	}
 	if !resp.Success {
 		if resp.Error == nil || resp.Error.Message == "" {
-			return out, errors.New("daemon returned an empty error")
+			return zero, errors.New("daemon returned an empty error")
 		}
-		return out, resp.Error
+		return zero, resp.Error
 	}
-	if resp.Result != nil {
-		return out, json.Unmarshal(resp.Result, &out)
-	}
-	return out, nil
+	return resp.Result, nil
 }
 
 func call[T any](ctx context.Context, c *Client, method string, args Arguments) (T, error) {
 	var out T
 	timeout := Timeout
-	if method == "Ping" || method == "Snapshot" {
+	if method == "Ping" || method == "Current" {
 		timeout = c.QuickTimeout
 	}
 	ctx, cancel := context.WithTimeout(ctx, timeout)
@@ -100,34 +99,35 @@ func (c *Client) Snapshot(ctx context.Context) (Snapshot, error) {
 	return call[Snapshot](ctx, c, "Snapshot", Arguments{})
 }
 
-func (c *Client) AwaitConnection(ctx context.Context, ref domain.NodeRef, mode *bool) (Snapshot, error) {
+func (c *Client) Current(ctx context.Context) (Snapshot, error) {
+	return call[Snapshot](ctx, c, "Current", Arguments{})
+}
+
+func (c *Client) AwaitTun(ctx context.Context, ref domain.NodeRef) (Snapshot, error) {
 	ctx, cancel := context.WithTimeout(ctx, Timeout)
 	defer cancel()
-	pending := false
+	sawNoDaemon := false
 	for {
-		snapshot, err := c.Snapshot(ctx)
+		snapshot, err := c.Current(ctx)
 		status := snapshot.Status
 		switch {
 		case errors.Is(err, ErrVersion):
 			return snapshot, err
 		case err != nil:
-			pending = pending || errors.Is(err, ErrNoDaemon)
+			sawNoDaemon = sawNoDaemon || errors.Is(err, ErrNoDaemon)
 		case status.Error != "":
 			return snapshot, errors.New(status.Error)
-		case status.Connected && status.NodeRef == ref && (mode == nil || status.Tun == *mode):
+		case status.Connected && status.Tun && status.NodeRef == ref:
 			return snapshot, nil
-		case pending:
+		case sawNoDaemon:
 			return snapshot, errors.New("daemon restarted without requested connection")
 		}
 		select {
 		case <-ctx.Done():
-			if errors.Is(ctx.Err(), context.DeadlineExceeded) {
-				if err != nil && !errors.Is(err, context.DeadlineExceeded) {
-					return Snapshot{}, fmt.Errorf("waiting for connection: %w (%v)", ctx.Err(), err)
-				}
-				return Snapshot{}, fmt.Errorf("waiting for connection: %w", ctx.Err())
+			if err != nil && !errors.Is(err, ctx.Err()) {
+				return Snapshot{}, fmt.Errorf("waiting for connection: %w (%v)", ctx.Err(), err)
 			}
-			return Snapshot{}, ctx.Err()
+			return Snapshot{}, fmt.Errorf("waiting for connection: %w", ctx.Err())
 		case <-time.After(Poll):
 		}
 	}
@@ -153,12 +153,12 @@ func (c *Client) RefreshSubscriptions(ctx context.Context, id string) error {
 	return c.command(ctx, "RefreshSubscriptions", Arguments{SubscriptionID: id})
 }
 
-func (c *Client) Connect(ctx context.Context, ref domain.NodeRef, mode *bool) error {
-	return c.command(ctx, "Connect", Arguments{NodeID: ref.NodeID, SubscriptionID: ref.SubscriptionID, Tun: mode})
+func (c *Client) Connect(ctx context.Context, ref domain.NodeRef, tun *bool) error {
+	return c.command(ctx, "Connect", Arguments{NodeID: ref.NodeID, SubscriptionID: ref.SubscriptionID, Tun: tun})
 }
 
-func (c *Client) Disconnect(ctx context.Context) error {
-	return c.command(ctx, "Disconnect", Arguments{})
+func (c *Client) Disconnect(ctx context.Context) (bool, error) {
+	return call[bool](ctx, c, "Disconnect", Arguments{})
 }
 
 func (c *Client) Probe(ctx context.Context, subID, nodeID string) error {
@@ -169,8 +169,12 @@ func (c *Client) SetTun(ctx context.Context, enable bool) error {
 	return c.command(ctx, "SetTun", Arguments{Tun: new(enable)})
 }
 
-func (c *Client) SetSettings(ctx context.Context, prev, next domain.Settings) error {
-	return c.command(ctx, "SetSettings", Arguments{PreviousSettings: prev, Settings: next})
+func (c *Client) SetSettings(ctx context.Context, current, next domain.Settings) error {
+	ifMatch, err := current.Hash()
+	if err != nil {
+		return err
+	}
+	return c.command(ctx, "SetSettings", Arguments{Settings: &next, IfMatch: ifMatch})
 }
 
 func (c *Client) SetCollapsed(ctx context.Context, id string, collapsed *bool) error {
