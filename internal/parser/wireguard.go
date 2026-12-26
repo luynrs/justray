@@ -30,30 +30,30 @@ func wireguard(uri string) (domain.Node, error) {
 		return domain.Node{}, fmt.Errorf("wireguard: %w", err)
 	}
 	u.RawQuery = strings.ReplaceAll(u.RawQuery, ";", "%3B")
-	q, err := url.ParseQuery(u.RawQuery)
-	raw := q
+	query, err := url.ParseQuery(u.RawQuery)
+	literal := query
 	if err == nil && strings.Contains(u.RawQuery, "+") {
-		raw, err = url.ParseQuery(strings.ReplaceAll(u.RawQuery, "+", "%2B"))
+		literal, err = url.ParseQuery(strings.ReplaceAll(u.RawQuery, "+", "%2B"))
 	}
 	if err != nil {
 		return domain.Node{}, errors.New("wireguard: invalid query")
 	}
 	var reserved []byte
-	if value := param(raw, "reserved", "reserved_bytes", "reserved-bytes"); value != "" {
+	if value := param(literal, "reserved", "reserved_bytes", "reserved-bytes"); value != "" {
 		reserved = parseReserved(value)
 		if reserved == nil {
 			return domain.Node{}, errors.New("wireguard: invalid reserved bytes")
 		}
 	}
 	var mtu uint64
-	if value := q.Get("mtu"); value != "" {
+	if value := query.Get("mtu"); value != "" {
 		mtu, err = strconv.ParseUint(value, 10, 32)
 		if err != nil {
 			return domain.Node{}, errors.New("wireguard: invalid mtu")
 		}
 	}
 	fields := make(map[string]any)
-	for name, values := range q {
+	for name, values := range query {
 		if strings.EqualFold(name, "ip") {
 			continue
 		}
@@ -69,24 +69,24 @@ func wireguard(uri string) (domain.Node, error) {
 			return domain.Node{}, fmt.Errorf("amneziawg: duplicate parameter: %s", field)
 		}
 		if field == "header_protection_key" {
-			fields[field] = raw.Get(name)
+			fields[field] = literal.Get(name)
 		} else {
 			fields[field] = values[0]
 		}
 	}
-	amnezia, err := amneziaWG(fields)
+	awgOptions, err := amneziaWG(fields)
 	if err != nil {
 		return domain.Node{}, err
 	}
 	w := outbound.WireGuard{
-		AmneziaWGOptions:            amnezia,
-		PrivateKey:                  cmp.Or(u.User.Username(), param(raw, "privatekey", "private_key", "private-key", "privkey")),
-		PeerPublicKey:               param(raw, "publickey", "public_key", "public-key", "peer_public_key", "pubkey", "pbk"),
-		PreSharedKey:                param(raw, "presharedkey", "preshared_key", "pre-shared-key", "psk"),
-		Address:                     addresses(param(raw, "address", "addresses", "ip"), raw.Get("ipv6")),
+		AmneziaWGOptions:            awgOptions,
+		PrivateKey:                  cmp.Or(u.User.Username(), param(literal, "privatekey", "private_key", "private-key", "privkey")),
+		PeerPublicKey:               param(literal, "publickey", "public_key", "public-key", "peer_public_key", "pubkey", "pbk"),
+		PreSharedKey:                param(literal, "presharedkey", "preshared_key", "pre-shared-key", "psk"),
+		Address:                     addresses(param(literal, "address", "addresses", "ip"), literal.Get("ipv6")),
 		Reserved:                    reserved,
 		MTU:                         uint32(mtu),
-		PersistentKeepaliveInterval: option.AWGRange(param(raw, "persistent_keepalive_interval", "persistent-keepalive", "keepalive")),
+		PersistentKeepaliveInterval: option.AWGRange(param(literal, "persistent_keepalive_interval", "persistent-keepalive", "keepalive")),
 	}
 	return w.Node(domain.Node{Name: cmp.Or(u.Fragment, host), Server: host, Port: port})
 }

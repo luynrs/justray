@@ -18,26 +18,13 @@ var uriProtocols = map[string]domain.Proto{
 	"http": domain.HTTP, "https": domain.HTTP,
 }
 
-func IsLink(uri string) bool {
-	uri = strings.TrimSpace(uri)
-	scheme, _, found := strings.Cut(uri, "://")
-	protocol, supported := uriProtocols[strings.ToLower(scheme)]
-	if !found || !supported {
-		return false
-	}
-	if protocol == domain.HTTP {
-		u, err := url.Parse(uri)
-		return err == nil && u.Host != "" && (u.Path == "" || u.Path == "/") &&
-			(u.User != nil || u.Port() != "" && u.Fragment != "")
-	}
-	return true
-}
+var (
+	ErrNotLink     = errors.New("not a share link")
+	errUnsupported = errors.New("unsupported protocol")
+)
 
 func ParseURI(uri string) (domain.Node, error) {
-	if !IsLink(uri) {
-		return domain.Node{}, errors.New("unknown URI scheme")
-	}
-	node, err := parse(uri)
+	node, err := parse(strings.TrimSpace(uri))
 	if err == nil {
 		err = prepare(&node)
 	}
@@ -48,9 +35,14 @@ func ParseURI(uri string) (domain.Node, error) {
 }
 
 func parse(uri string) (domain.Node, error) {
-	uri = strings.TrimSpace(uri)
-	scheme, _, _ := strings.Cut(uri, "://")
-	protocol := uriProtocols[strings.ToLower(scheme)]
+	scheme, _, found := strings.Cut(uri, "://")
+	if !found {
+		return domain.Node{}, ErrNotLink
+	}
+	protocol, ok := uriProtocols[strings.ToLower(scheme)]
+	if !ok {
+		return domain.Node{}, errUnsupported
+	}
 	var node domain.Node
 	var err error
 	switch protocol {

@@ -82,8 +82,8 @@ func shadowsocks(uri string) (domain.Node, error) {
 
 func plugin(query string) string {
 	qv, err := url.ParseQuery(query)
-	if err == nil && qv.Get("plugin") != "" {
-		return qv.Get("plugin")
+	if value := qv.Get("plugin"); err == nil && value != "" {
+		return value
 	}
 	for pair := range strings.SplitSeq(query, "&") {
 		if k, v, ok := strings.Cut(pair, "="); ok && k == "plugin" {

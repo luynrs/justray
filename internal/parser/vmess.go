@@ -48,9 +48,9 @@ func vmess(uri string) (domain.Node, error) {
 	if err := json.Unmarshal(data, &vm); err != nil {
 		return domain.Node{}, errors.New("vmess: invalid JSON")
 	}
-	net := strings.ToLower(cmp.Or(vm.Net, "tcp"))
-	if net == "h2" {
-		net = "http"
+	network := strings.ToLower(cmp.Or(vm.Net, "tcp"))
+	if network == "h2" {
+		network = "http"
 	}
 	host, _, _ := strings.Cut(vm.Host, ",")
 	host = strings.TrimSpace(host)
@@ -65,19 +65,19 @@ func vmess(uri string) (domain.Node, error) {
 			Method:  strings.ToLower(cmp.Or(vm.SCY, "auto")),
 		},
 		Transport: domain.Transport{
-			Network: net,
+			Network: network,
 			Path:    vm.Path,
 			Host:    cmp.Or(host, vm.SNI),
 			Mode:    vm.Type,
 		},
 	}
-	if net == "grpc" {
+	if network == "grpc" {
 		n.Transport.ServiceName = vm.Path // grpc exports reuse "path" as name
 	}
-	if net == "httpupgrade" {
+	if network == "httpupgrade" {
 		n.Transport.Path = upgradePath(n.Transport.Path)
 	}
-	if net == "xhttp" || net == "splithttp" {
+	if network == "xhttp" || network == "splithttp" {
 		n.Transport.Network, n.Transport.Host, n.Transport.Mode = "xhttp", host, vm.Mode
 		if n.Transport.Mode == "" && vm.Type != "none" {
 			n.Transport.Mode = vm.Type

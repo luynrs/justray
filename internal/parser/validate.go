@@ -13,18 +13,16 @@ import (
 )
 
 func prepare(node *domain.Node) error {
-	auth := node.Auth
-	var shadowPassword string
-	if node.ShadowTLS != nil {
-		shadowPassword = node.ShadowTLS.Password
-	}
 	for _, value := range []string{
-		auth.UUID, auth.Username, auth.Password, auth.Method, auth.Flow,
-		node.PacketEncoding, node.Obfs, node.ObfsPassword, shadowPassword,
+		node.Auth.UUID, node.Auth.Username, node.Auth.Password, node.Auth.Method, node.Auth.Flow,
+		node.PacketEncoding, node.Obfs, node.ObfsPassword,
 	} {
 		if !utf8.ValidString(value) {
 			return errors.New("non-UTF8 credentials are not supported")
 		}
+	}
+	if node.ShadowTLS != nil && !utf8.ValidString(node.ShadowTLS.Password) {
+		return errors.New("non-UTF8 credentials are not supported")
 	}
 	plain := node.Protocol == domain.SOCKS || node.Protocol == domain.SS && node.ShadowTLS == nil
 	if plain && (node.TLS != nil || node.Reality != nil) {
