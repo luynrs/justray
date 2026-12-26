@@ -120,17 +120,15 @@ If you install JustRay via a package manager (except winget) or a script, you ca
 
 ### Keybinds
 
-| **Key**      | **Action**              | **Key**       | **Action**             |
-| ------------ | ----------------------- | ------------- | ----------------------- |
-| `↑/↓`, `k/j`   | Navigate                    | `Shift+↑/↓`   | Reorder subscriptions  |
-| `←/→`, `h/l`   | Fold / expand               | `Enter`       | Toggle / connect       |
-| `Home` / `End` | Jump to top / bottom        | `/`           | Filter nodes           |
-| `t` / `T`      | Ping selected / all         | `r` / `R`     | Refresh selected / all |
-| `m`            | Switch mode (PROXY / TUN)   | `?`           | Show help              |
-| `a`            | Add subscription / node     | `d`           | Delete subscription    |
-| `o`            | Open settings               | `Tab`         | Switch settings tabs   |
-| `Esc`          | Save settings / cancel edit | `q` in settings | Cancel changes       |
-| `q` in the node list | Exit TUI              | `Ctrl+C`      | Exit TUI from any screen |
+| Key          | What it does               | Key          | What it does                       |
+| ------------ | -------------------------- | ------------ | ---------------------------------- |
+| `↑/↓`, `k/j` | Move up or down            | `←/→`, `h/l` | Collapse / expand a group          |
+| `/`          | Find a node                | `t` / `T`    | Ping a node or group / all nodes   |
+| `Enter`      | Connect or disconnect      | `m`          | Switch between Proxy and TUN       |
+| `a`          | Add a subscription or node | `d`          | Delete a group or a node you added |
+| `Shift+↑/↓`  | Reorder groups             | `r` / `R`    | Refresh one / all subscriptions    |
+| `o`          | Open settings              | `Esc` / `q`  | In settings: save / cancel         |
+| `?`          | Show the cheat sheet       | `q`          | Close the TUI                      |
 
 ### Screenshots
 
