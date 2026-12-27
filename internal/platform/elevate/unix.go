@@ -54,9 +54,9 @@ func Needed(err error) bool {
 	return true
 }
 
-func Restart(reservation *os.File) error {
+func Restart(reservation *os.File, args ...string) error {
 	if runtime.GOOS == "darwin" {
-		self, err := os.Executable()
+		exe, err := os.Executable()
 		if err != nil {
 			return err
 		}
@@ -65,16 +65,16 @@ func Restart(reservation *os.File) error {
 			return err
 		}
 		command := "HOME=" + quote(home) + " JUSTRAY_UID=" + strconv.Itoa(os.Getuid()) + " JUSTRAY_GID=" + strconv.Itoa(os.Getgid()) +
-			" JUSTRAY_DAEMON_PATH=" + quote(self) + " " + quote(darwinHelper)
-		for _, arg := range os.Args[1:] {
+			" JUSTRAY_DAEMON_PATH=" + quote(exe) + " " + quote(darwinHelper)
+		for _, arg := range args {
 			command += " " + quote(arg)
 		}
 		command += " </dev/null >/dev/null 2>&1 &"
-		if cached := open(self, darwinHelper, 0, 0o755); cached != nil {
+		if cached := open(exe, darwinHelper, 0, 0o755); cached != nil {
 			lock.Close(cached)
 		} else {
 			command = "/usr/bin/install -d -o root -g wheel -m 0755 /Library/PrivilegedHelperTools && " +
-				"/usr/bin/install -o root -g wheel -m 0755 " + quote(self) + " " + darwinHelper +
+				"/usr/bin/install -o root -g wheel -m 0755 " + quote(exe) + " " + darwinHelper +
 				" && { " + command + " }"
 		}
 		script := `do shell script "` + strings.NewReplacer(`\`, `\\`, `"`, `\"`).Replace(command) + `" with administrator privileges`
@@ -141,7 +141,7 @@ mv -fT "$stage/justrayd" "$dir/justrayd-$uid"`, "justrayd", elevatedDir, user)
 			}
 			defer unix.CloseOnExec(int(fd))
 			env := append(os.Environ(), "JUSTRAY_ELEVATION_FD="+strconv.Itoa(int(fd)))
-			return syscall.Exec(executable, os.Args, env)
+			return syscall.Exec(executable, append([]string{os.Args[0]}, args...), env)
 		}
 		lock.Close(helper)
 	}

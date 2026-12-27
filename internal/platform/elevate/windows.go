@@ -14,7 +14,7 @@ func Needed(err error) bool {
 	return errors.Is(err, os.ErrPermission) && !windows.GetCurrentProcessToken().IsElevated()
 }
 
-func Restart(*os.File) error {
+func Restart(_ *os.File, args ...string) error {
 	self, err := os.Executable()
 	if err != nil {
 		return err
@@ -22,8 +22,11 @@ func Restart(*os.File) error {
 
 	verb, _ := windows.UTF16PtrFromString("runas")
 	file, _ := windows.UTF16PtrFromString(self)
-	args, _ := windows.UTF16PtrFromString(windows.ComposeCommandLine(os.Args[1:]))
-	if err := windows.ShellExecute(0, verb, file, args, nil, windows.SW_HIDE); err != nil {
+	params, err := windows.UTF16PtrFromString(windows.ComposeCommandLine(args))
+	if err != nil {
+		return err
+	}
+	if err := windows.ShellExecute(0, verb, file, params, nil, windows.SW_HIDE); err != nil {
 		return fmt.Errorf("cannot grant permissions: %w", err)
 	}
 	return nil
