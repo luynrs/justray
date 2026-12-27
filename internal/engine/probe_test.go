@@ -21,78 +21,42 @@ func TestProbeCanceled(t *testing.T) {
 	err := New(t.Context(), "").Probe(ctx, []domain.Node{{ID: "node"}}, settings, func(int, Result) {
 		t.Error("canceled probe published a result")
 	})
-	if !errors.Is(err, context.Canceled) {
-		t.Fatalf("probe error: %v", err)
-	}
+	verify(t, errors.Is(err, context.Canceled), "probe error: %v", err)
 }
 
 func TestProbeStartError(t *testing.T) {
 	settings, _ := (domain.Settings{}).Normalize()
-	settings.LogLevel = "invalid"
-	err := New(t.Context(), "").Probe(t.Context(), []domain.Node{{ID: "node", Protocol: domain.HTTP, Server: "127.0.0.1", Port: 80}}, settings, func(int, Result) {
+	settings.DNS = ""
+	err := New(t.Context(), "").Probe(t.Context(), []domain.Node{{
+		ID: "node", Protocol: domain.HTTP, Server: "127.0.0.1", Port: 80,
+	}}, settings, func(int, Result) {
 		t.Error("failed initialization published a result")
 	})
-	if err == nil {
-		t.Fatal("runtime initialization failure was lost")
-	}
-}
-
-func probeBadGateway(t *testing.T, ctx context.Context, onRequest func()) (Result, error) {
-	t.Helper()
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-		onRequest()
-		w.WriteHeader(http.StatusBadGateway)
-	}))
-	defer server.Close()
-	settings, _ := (domain.Settings{}).Normalize()
-	settings.ProbeURL = "http://example.test/"
-	var result Result
-	node := domain.Node{ID: "node", Protocol: domain.HTTP, Server: "127.0.0.1", Port: server.Listener.Addr().(*net.TCPAddr).Port}
-	err := New(t.Context(), "").Probe(ctx, []domain.Node{node}, settings, func(_ int, next Result) { result = next })
-	return result, err
-}
-
-func TestProbeCancel(t *testing.T) {
-	ctx, cancel := context.WithCancel(t.Context())
-	defer cancel()
-	result, err := probeBadGateway(t, ctx, cancel)
-	if !errors.Is(err, context.Canceled) || result != (Result{}) {
-		t.Fatalf("canceled probe: result=%+v, error=%v", result, err)
-	}
-}
-
-func TestProbeFailure(t *testing.T) {
-	result, err := probeBadGateway(t, t.Context(), func() { time.Sleep(10 * time.Millisecond) })
-	if err != nil || result.Alive || result.Duration != 0 || result.Failure == "" || result.Error == "" {
-		t.Fatalf("failed request: result=%+v, error=%v", result, err)
-	}
+	verify(t, err != nil, "runtime initialization failure was lost")
 }
 
 func TestProbeHTTPStatus(t *testing.T) {
 	settings, _ := (domain.Settings{}).Normalize()
 	instance := startTestBox(t, withRegistry(t.Context()), base(settings, ""))
 	dialer, _ := instance.Outbound().Outbound("direct")
-
-	for _, status := range []int{http.StatusNoContent, http.StatusFound, http.StatusBadRequest, http.StatusBadGateway} {
-		t.Run(http.StatusText(status), func(t *testing.T) {
-			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-				if r.Method != http.MethodHead {
-					t.Errorf("probe method: %s", r.Method)
-				}
-				w.Header().Set("Location", "/redirect")
-				w.WriteHeader(status)
-			}))
-			defer server.Close()
-			result := probe(t.Context(), domain.Node{}, nil, "direct", server.URL, dialer)
-			if status < http.StatusBadRequest {
-				if !result.Alive || result.Failure != "" || result.Error != "" {
-					t.Fatalf("HTTP %d: %+v", status, result)
-				}
-			} else if result.Alive || result.Duration != 0 || result.Failure == "" || result.Error == "" {
-				t.Fatalf("HTTP %d: %+v", status, result)
+	check := func(status int) {
+		t.Helper()
+		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if r.Method != http.MethodHead {
+				t.Errorf("probe method: %s", r.Method)
 			}
-		})
+			w.Header().Set("Location", "/redirect")
+			w.WriteHeader(status)
+		}))
+		defer server.Close()
+		result := probe(t.Context(), domain.Node{}, nil, "direct", server.URL, dialer)
+		alive := status < http.StatusBadRequest
+		verify(t, result.Alive == alive && (result.Failure == "") == alive && (result.Error == "") == alive && (alive || result.Duration == 0), "HTTP %d: %+v", status, result)
 	}
+	check(http.StatusNoContent)
+	check(http.StatusFound)
+	check(http.StatusBadRequest)
+	check(http.StatusBadGateway)
 }
 
 func TestProbeConcurrencyAndCancellation(t *testing.T) {
@@ -123,8 +87,9 @@ func TestProbeConcurrencyAndCancellation(t *testing.T) {
 		t.Cleanup(server.Close)
 		for range 4 {
 			nodes = append(nodes, domain.Node{
-				Protocol: domain.HTTP, Server: "127.0.0.1",
-				Port: server.Listener.Addr().(*net.TCPAddr).Port,
+				Protocol: domain.HTTP,
+				Server:   "127.0.0.1",
+				Port:     server.Listener.Addr().(*net.TCPAddr).Port,
 			})
 		}
 	}
@@ -132,7 +97,9 @@ func TestProbeConcurrencyAndCancellation(t *testing.T) {
 	var published atomic.Int32
 	finished := make(chan error, 1)
 	go func() {
-		finished <- New(t.Context(), "").Probe(ctx, nodes, settings, func(int, Result) { published.Add(1) })
+		finished <- New(t.Context(), "").Probe(ctx, nodes, settings, func(int, Result) {
+			published.Add(1)
+		})
 		close(finished)
 	}()
 	defer func() {
@@ -151,20 +118,13 @@ func TestProbeConcurrencyAndCancellation(t *testing.T) {
 		}
 	}
 	cancel()
-	if err := <-finished; !errors.Is(err, context.Canceled) {
-		t.Fatalf("canceled batch: %v", err)
-	}
+	err := <-finished
+	verify(t, errors.Is(err, context.Canceled), "canceled batch: %v", err)
 	mutex.Lock()
 	defer mutex.Unlock()
-	if peak != 8 {
-		t.Errorf("peak concurrent probes: %d, want 8", peak)
-	}
+	verify(t, peak == 8, "peak concurrent probes: %d, want 8", peak)
 	for serverIndex, count := range perServerPeak {
-		if count > 2 {
-			t.Errorf("server %d reached %d concurrent probes, want at most 2", serverIndex, count)
-		}
+		verify(t, count <= 2, "server %d reached %d concurrent probes, want at most 2", serverIndex, count)
 	}
-	if published.Load() != 0 {
-		t.Errorf("canceled probes published %d completed results", published.Load())
-	}
+	verify(t, published.Load() == 0, "canceled probes published %d completed results", published.Load())
 }

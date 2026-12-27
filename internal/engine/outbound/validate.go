@@ -22,10 +22,12 @@ var errInsecureTLS = errors.New("insecure TLS is not supported")
 const maxDatagramSize = 65507
 
 func validateResolver(options any) error {
-	if wrapper, ok := options.(option.DialerOptionsWrapper); ok {
-		if resolver := wrapper.TakeDialerOptions().DomainResolver; resolver != nil && resolver.Server != "" {
-			return errors.New("unsupported native domain_resolver reference")
-		}
+	wrapper, ok := options.(option.DialerOptionsWrapper)
+	if !ok {
+		return nil
+	}
+	if resolver := wrapper.TakeDialerOptions().DomainResolver; resolver != nil && resolver.Server != "" {
+		return errors.New("unsupported native domain_resolver reference")
 	}
 	return nil
 }

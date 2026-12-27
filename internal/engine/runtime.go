@@ -34,24 +34,26 @@ func newRuntime(ctx context.Context, router adapter.Router, logger log.ContextLo
 		return nil, err
 	}
 	ctx, cancel := context.WithCancel(ctx)
-	runtime := &nodeRuntime{
+	scope := adapter.NewScope(context.WithoutCancel(ctx), logger)
+	endpoints := boxendpoint.NewManager(logger, endpointReg)
+	r := &nodeRuntime{
 		ctx:       ctx,
-		scope:     adapter.NewScope(context.WithoutCancel(ctx), logger),
-		endpoints: boxendpoint.NewManager(logger, endpointReg),
+		scope:     scope,
+		endpoints: endpoints,
+		outbounds: boxoutbound.NewManager(outboundReg, endpoints, tag),
 	}
-	runtime.outbounds = boxoutbound.NewManager(outboundReg, runtime.endpoints, tag)
-	if err := runtime.init(service.ExtendContext(ctx), router, logger, config); err != nil {
+	if err := r.init(service.ExtendContext(ctx), router, logger, config); err != nil {
 		cancel()
-		_ = runtime.scope.Close()
+		_ = r.scope.Close()
 		return nil, err
 	}
-	runtime.refs.Store(1)
-	runtime.scope.Add(func() error {
-		runtime.interrupt.Interrupt(true)
+	r.refs.Store(1)
+	r.scope.Add(func() error {
+		r.interrupt.Interrupt(true)
 		cancel()
 		return nil
 	})
-	return runtime, nil
+	return r, nil
 }
 
 func (r *nodeRuntime) init(ctx context.Context, router adapter.Router, logger log.ContextLogger, config outbound.Config) error {
@@ -71,10 +73,10 @@ func (r *nodeRuntime) init(ctx context.Context, router adapter.Router, logger lo
 		return err
 	}
 	r.Outbound = r.outbounds.Default()
-	return r.start(adapter.StartStateInitialize)
+	return r.startStages(adapter.StartStateInitialize)
 }
 
-func (r *nodeRuntime) start(stages ...adapter.StartStage) error {
+func (r *nodeRuntime) startStages(stages ...adapter.StartStage) error {
 	for _, stage := range stages {
 		if err := r.ctx.Err(); err != nil {
 			return err
@@ -89,16 +91,16 @@ func (r *nodeRuntime) start(stages ...adapter.StartStage) error {
 	return r.ctx.Err()
 }
 
-func start(ctx context.Context, router adapter.Router, logger log.ContextLogger, tag string, config outbound.Config) (*nodeRuntime, error) {
-	runtime, err := newRuntime(ctx, router, logger, tag, config)
+func startRuntime(ctx context.Context, router adapter.Router, logger log.ContextLogger, tag string, config outbound.Config) (*nodeRuntime, error) {
+	r, err := newRuntime(ctx, router, logger, tag, config)
 	if err != nil {
 		return nil, err
 	}
-	if err = runtime.start(adapter.ListStartStages[1:]...); err != nil {
-		_ = runtime.close()
+	if err = r.startStages(adapter.ListStartStages[1:]...); err != nil {
+		_ = r.close()
 		return nil, err
 	}
-	return runtime, nil
+	return r, nil
 }
 
 func (r *nodeRuntime) close() error {
@@ -212,7 +214,7 @@ func (p *proxyOutbound) replace(next *nodeRuntime, keep bool) error {
 func (p *proxyOutbound) swap(ctx, lifetime context.Context, config outbound.Config, keep bool) error {
 	lifetime, cancel := context.WithCancel(lifetime)
 	stop := context.AfterFunc(ctx, cancel)
-	next, err := start(lifetime, p.router, p.logger, outbound.Tag, config)
+	next, err := startRuntime(lifetime, p.router, p.logger, outbound.Tag, config)
 	if !stop() || err != nil {
 		cancel()
 		_ = next.close()
@@ -226,20 +228,20 @@ func (p *proxyOutbound) swap(ctx, lifetime context.Context, config outbound.Conf
 func (p *proxyOutbound) Start(stage adapter.StartStage, scope *adapter.Scope) error {
 	switch stage {
 	case adapter.StartStateInitialize:
-		runtime, err := newRuntime(scope.Context(), p.router, p.logger, outbound.Tag, p.config)
+		r, err := newRuntime(scope.Context(), p.router, p.logger, outbound.Tag, p.config)
 		if err != nil {
 			return err
 		}
 		p.config = outbound.Config{}
-		p.current.Store(runtime)
+		p.current.Store(r)
 		scope.Add(func() error { return p.replace(nil, false) })
 		return nil
 	case adapter.StartStateStart:
-		runtime := p.current.Load()
-		if runtime == nil {
+		r := p.current.Load()
+		if r == nil {
 			return net.ErrClosed
 		}
-		return runtime.start(adapter.ListStartStages[1:]...)
+		return r.startStages(adapter.ListStartStages[1:]...)
 	default:
 		return nil
 	}

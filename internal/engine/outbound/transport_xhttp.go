@@ -14,6 +14,27 @@ import (
 	"github.com/luynrs/justray/internal/domain"
 )
 
+var xhttpAliases = map[string]string{
+	"noGRPCHeader": "no_grpc_header", "noSSEHeader": "no_sse_header",
+	"sessionPlacement": "session_placement", "sessionIDPlacement": "session_placement",
+	"sessionKey": "session_key", "sessionIDKey": "session_key",
+	"sessionTable": "session_table", "sessionIDTable": "session_table",
+	"sessionLength": "session_length", "sessionIDLength": "session_length",
+	"seqPlacement": "seq_placement", "seqKey": "seq_key",
+	"uplinkDataPlacement": "uplink_data_placement", "uplinkDataKey": "uplink_data_key",
+	"uplinkChunkSize": "uplink_chunk_size", "uplinkHTTPMethod": "uplink_http_method",
+	"xPaddingBytes": "x_padding_bytes", "xPaddingObfsMode": "x_padding_obfs_mode",
+	"xPaddingKey": "x_padding_key", "xPaddingHeader": "x_padding_header",
+	"xPaddingPlacement": "x_padding_placement", "xPaddingMethod": "x_padding_method",
+	"scMaxEachPostBytes": "sc_max_each_post_bytes", "scMinPostsIntervalMs": "sc_min_posts_interval_ms",
+	"scMaxConcurrentPosts": "sc_max_concurrent_posts", "scMaxBufferedPosts": "sc_max_buffered_posts",
+	"scStreamUpServerSecs": "sc_stream_up_server_secs", "serverMaxHeaderBytes": "server_max_header_bytes",
+	"downloadSettings": "download_settings", "reuse-settings": "xmux",
+	"maxConcurrency": "max_concurrency", "maxConnections": "max_connections",
+	"cMaxReuseTimes": "c_max_reuse_times", "hMaxRequestTimes": "h_max_request_times",
+	"hMaxReusableSecs": "h_max_reusable_secs", "hKeepAlivePeriod": "h_keep_alive_period",
+}
+
 func xhttp(transport domain.Transport) (option.V2RayXHTTPOptions, error) {
 	fields := make(map[string]json.RawMessage)
 	if transport.Extra != "" {
@@ -88,28 +109,8 @@ func xhttp(transport domain.Transport) (option.V2RayXHTTPOptions, error) {
 }
 
 func xhttpNames(fields map[string]json.RawMessage) error {
-	aliases := map[string]string{
-		"noGRPCHeader": "no_grpc_header", "noSSEHeader": "no_sse_header",
-		"sessionPlacement": "session_placement", "sessionIDPlacement": "session_placement",
-		"sessionKey": "session_key", "sessionIDKey": "session_key",
-		"sessionTable": "session_table", "sessionIDTable": "session_table",
-		"sessionLength": "session_length", "sessionIDLength": "session_length",
-		"seqPlacement": "seq_placement", "seqKey": "seq_key",
-		"uplinkDataPlacement": "uplink_data_placement", "uplinkDataKey": "uplink_data_key",
-		"uplinkChunkSize": "uplink_chunk_size", "uplinkHTTPMethod": "uplink_http_method",
-		"xPaddingBytes": "x_padding_bytes", "xPaddingObfsMode": "x_padding_obfs_mode",
-		"xPaddingKey": "x_padding_key", "xPaddingHeader": "x_padding_header",
-		"xPaddingPlacement": "x_padding_placement", "xPaddingMethod": "x_padding_method",
-		"scMaxEachPostBytes": "sc_max_each_post_bytes", "scMinPostsIntervalMs": "sc_min_posts_interval_ms",
-		"scMaxConcurrentPosts": "sc_max_concurrent_posts", "scMaxBufferedPosts": "sc_max_buffered_posts",
-		"scStreamUpServerSecs": "sc_stream_up_server_secs", "serverMaxHeaderBytes": "server_max_header_bytes",
-		"downloadSettings": "download_settings", "reuse-settings": "xmux",
-		"maxConcurrency": "max_concurrency", "maxConnections": "max_connections",
-		"cMaxReuseTimes": "c_max_reuse_times", "hMaxRequestTimes": "h_max_request_times",
-		"hMaxReusableSecs": "h_max_reusable_secs", "hKeepAlivePeriod": "h_keep_alive_period",
-	}
 	for name, value := range fields {
-		canonical := cmp.Or(aliases[name], strings.ReplaceAll(name, "-", "_"))
+		canonical := cmp.Or(xhttpAliases[name], strings.ReplaceAll(name, "-", "_"))
 		if canonical == name {
 			continue
 		}
