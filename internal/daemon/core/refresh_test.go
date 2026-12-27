@@ -6,57 +6,50 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
-	"os"
-	"path/filepath"
 	"strings"
 	"sync/atomic"
 	"testing"
 	"testing/synctest"
 	"time"
 
+	berrors "github.com/sagernet/bbolt/errors"
+
 	"github.com/luynrs/justray/internal/daemon/store"
 	"github.com/luynrs/justray/internal/domain"
 	"github.com/luynrs/justray/internal/engine"
+	"github.com/luynrs/justray/internal/ipc"
 )
 
 func TestRefreshReality(t *testing.T) {
 	const link = "vless://11111111-1111-1111-1111-111111111111@example.com:443?security=reality&pbk=pub&sid="
 	var body atomic.Value
-	set := func(nodes ...string) { body.Store(link + strings.Join(nodes, "\n"+link)) }
+	set := func(nodes ...string) {
+		body.Store(link + strings.Join(nodes, "\n"+link))
+	}
 	set("1234#node", "abcd#node", "1111#split", "2222#merge", "3333#merge", "1111#both", "2222#both")
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		_, _ = io.WriteString(w, body.Load().(string))
 	}))
 	defer server.Close()
-	fake := &fakeEngine{}
+	fake := &fakeEngine{probe: successfulProbe}
 	app := testCore(t, fake, store.State{})
 	sub, err := app.AddSubscription(t.Context(), server.URL)
 	must(t, err)
 	prev := app.Snapshot()
 	must(t, app.Connect(t.Context(), prev.Nodes[0].NodeID, sub.SubscriptionID, nil))
-	prevIDs := make(map[string]bool)
-	app.stMu.Lock()
-	for _, n := range prev.Nodes {
-		prevIDs[n.NodeID] = true
-		app.probes[n.Ref()] = engine.Result{Alive: true}
+	must(t, app.Probe(t.Context(), sub.SubscriptionID, ""))
+	prevIDs := make(map[string]bool, len(prev.Nodes))
+	for _, node := range prev.Nodes {
+		prevIDs[node.NodeID] = true
 	}
-	app.stMu.Unlock()
 	set("5678#node", "abcd#renamed", "4444#split", "5555#split", "6666#merge", "4444#both", "5555#both")
 	must(t, app.RefreshSubscriptions(t.Context()))
 	next := app.Snapshot()
-	if !next.Status.Connected || next.Status.NodeRef != prev.Nodes[0].Ref() {
-		t.Fatalf("refresh lost connection: %+v", next.Status)
-	}
-	if fake.spec.Node.Reality == nil || fake.spec.Node.Reality.ShortID != "5678" {
-		t.Fatalf("refresh kept stale Reality options: %+v", fake.spec.Node.Reality)
-	}
-	if next.Nodes[0].Probed || !next.Nodes[1].Probed || next.Nodes[1].Ref() != prev.Nodes[1].Ref() {
-		t.Fatal("only the renamed node should retain its probe")
-	}
-	for _, n := range next.Nodes[2:] {
-		if n.NodeID == "" || prevIDs[n.NodeID] {
-			t.Fatalf("ambiguous profile inherited an ID: %q", n.NodeID)
-		}
+	verify(t, next.Status.Connected && next.Status.NodeRef == prev.Nodes[0].Ref(), "refresh lost connection: %+v", next.Status)
+	verify(t, fake.spec.Node.Reality != nil && fake.spec.Node.Reality.ShortID == "5678", "refresh kept stale Reality options: %+v", fake.spec.Node.Reality)
+	verify(t, !next.Nodes[0].Probed && next.Nodes[1].Probed && next.Nodes[1].Ref() == prev.Nodes[1].Ref(), "only the renamed node should retain its probe")
+	for _, node := range next.Nodes[2:] {
+		verify(t, node.NodeID != "" && !prevIDs[node.NodeID], "ambiguous profile inherited an ID: %q", node.NodeID)
 	}
 }
 
@@ -74,9 +67,9 @@ func TestRefreshRollback(t *testing.T) {
 	sub := socksSubscription(t, "s", "socks://user:next@example.com:1080#node")
 	fake := &fakeEngine{}
 	app := testCore(t, fake, store.State{Subscriptions: []store.Subscription{sub}})
-	must(t, app.Connect(t.Context(), "n", "s", nil))
+	must(t, app.Connect(t.Context(), "n", "s", new(true)))
 	status := app.Snapshot().Status
-	disk := app.store
+	db := app.store
 	applyErr := errors.New("rejected node")
 	var restoreErr error
 	fake.apply = func(spec engine.Spec) error {
@@ -87,25 +80,51 @@ func TestRefreshRollback(t *testing.T) {
 	}
 	check := func(want error) {
 		t.Helper()
-		if err := app.RefreshSubscriptions(t.Context()); !errors.Is(err, want) {
-			t.Fatalf("refresh error: %v, want %v", err, want)
-		}
-		saved, err := disk.Load()
+		err := app.RefreshSubscriptions(t.Context())
+		verify(t, errors.Is(err, want), "refresh error: %v, want %v", err, want)
+		saved, err := db.Load()
 		must(t, err)
-		if s := app.Snapshot(); s.Status != status || !s.Subscriptions[0].UpdatedAt.IsZero() ||
-			saved.Subscriptions[0].Nodes[0].Auth != sub.Nodes[0].Auth || fake.spec.Node.Auth != sub.Nodes[0].Auth {
-			t.Fatalf("failed refresh changed the active node: %+v", s)
-		}
+		s := app.Snapshot()
+		verify(t, s.Status == status && s.Subscriptions[0].UpdatedAt.IsZero() &&
+			saved.Subscriptions[0].Nodes[0].Auth == sub.Nodes[0].Auth && fake.spec.Node.Auth == sub.Nodes[0].Auth, "failed refresh changed the active node: %+v", s)
 	}
 	check(applyErr)
+	applyErr = ipc.ErrElevate
+	check(applyErr)
 	applyErr = nil
-	app.store.Dir = filepath.Join(disk.Dir, "missing")
-	check(os.ErrNotExist)
+	closed, err := store.Open(t.TempDir())
+	must(t, err)
+	must(t, closed.Close())
+	app.store = closed
+	check(berrors.ErrDatabaseNotOpen)
 	restoreErr = errors.New("restore failed")
-	err := app.RefreshSubscriptions(t.Context())
-	if !errors.Is(err, os.ErrNotExist) || !errors.Is(err, restoreErr) || app.Snapshot().Status.Error != restoreErr.Error() {
-		t.Fatalf("lost write or rollback error: %v", err)
+	err = app.RefreshSubscriptions(t.Context())
+	verify(t, errors.Is(err, berrors.ErrDatabaseNotOpen) && errors.Is(err, restoreErr) && app.Snapshot().Status.Error == restoreErr.Error(), "lost write or rollback error: %v", err)
+	verify(t, !app.Snapshot().Status.Connected && fake.stopped, "unsaved connection still active after rollback failed")
+}
+
+func TestRemoveDuringRefresh(t *testing.T) {
+	started := make(chan struct{})
+	server := httptest.NewServer(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
+		close(started)
+		<-r.Context().Done()
+	}))
+	defer server.Close()
+	app := testCore(t, &fakeEngine{}, store.State{
+		Subscriptions: []store.Subscription{{ID: "feed", URL: server.URL}},
+	})
+	ctx, cancel := context.WithTimeout(t.Context(), 3*time.Second)
+	defer cancel()
+	done := make(chan error, 1)
+	go func() { done <- app.RefreshSubscriptions(ctx) }()
+	select {
+	case <-started:
+	case err := <-done:
+		t.Fatalf("refresh never started: %v", err)
 	}
+	must(t, app.RemoveSubscription(ctx, "feed"))
+	err := <-done
+	verify(t, errors.Is(err, context.Canceled), "refresh of removed subscription: %v", err)
 }
 
 func TestRefreshDuringProbe(t *testing.T) {
@@ -141,17 +160,13 @@ func TestRefreshDuringProbe(t *testing.T) {
 	}
 	must(t, app.RefreshSubscriptions(ctx))
 	s := app.Snapshot()
-	if s.Status.NodeName != "renamed" || fake.applies != 1 || !s.Nodes[0].Probing || s.Nodes[1].Probing || s.Nodes[1].Probed {
-		t.Fatalf("refresh interrupted a rename or kept a stale probe: %+v", s)
-	}
+	verify(t, s.Status.NodeName == "renamed" && fake.applies == 1 && s.Nodes[0].Probing && !s.Nodes[1].Probing && !s.Nodes[1].Probed, "refresh interrupted a rename or kept a stale probe: %+v", s)
 	must(t, app.Probe(ctx, "b", "n"))
 	close(release)
-	if err := <-done; !errors.Is(err, context.Canceled) {
-		t.Fatalf("changed node probe: %v", err)
-	}
-	if nodes := app.Snapshot().Nodes; !nodes[0].Alive || nodes[1].Duration != 12 {
-		t.Fatalf("lost an unrelated result or overwrote the new one: %+v", nodes)
-	}
+	err := <-done
+	verify(t, errors.Is(err, context.Canceled), "changed node probe: %v", err)
+	nodes := app.Snapshot().Nodes
+	verify(t, nodes[0].Alive && nodes[1].Duration == 12, "lost an unrelated result or overwrote the new one: %+v", nodes)
 }
 
 func TestRefreshSelected(t *testing.T) {
@@ -184,28 +199,36 @@ func TestRefreshSelected(t *testing.T) {
 		{ID: "unselected", URL: server.URL + "/unselected"},
 	}})
 	must(t, app.Connect(t.Context(), "old", "good", nil))
-	refreshErr := app.RefreshSubscriptions(t.Context(), "good", "bad", "missing")
-	if refreshErr == nil {
-		t.Fatalf("expected a refresh error, got %v", refreshErr)
-	}
+	err := app.RefreshSubscriptions(t.Context(), "good", "bad", "missing")
+	verify(t, err != nil, "expected a refresh error")
 	state, err := app.store.Load()
 	must(t, err)
-	if len(state.Subscriptions[0].Nodes) != 1 || state.Subscriptions[0].UpdatedAt.IsZero() {
-		t.Fatalf("successful refresh was not saved: %+v", state.Subscriptions[0])
-	}
-	if state.Subscriptions[1].Name != "original" || !state.Subscriptions[1].UpdatedAt.IsZero() || fetched.Load() {
-		t.Fatalf("failed or unselected subscription changed: %+v", state.Subscriptions)
-	}
-	if state.Active != (domain.NodeRef{}) || app.Snapshot().Status.Connected {
-		t.Fatalf("removed node remained connected: %+v", state.Active)
-	}
+	verify(t, len(state.Subscriptions[0].Nodes) == 1 && !state.Subscriptions[0].UpdatedAt.IsZero(), "successful refresh was not saved: %+v", state.Subscriptions[0])
+	verify(t, state.Subscriptions[1].Name == "original" && state.Subscriptions[1].UpdatedAt.IsZero() && !fetched.Load(), "failed or unselected subscription changed: %+v", state.Subscriptions)
+	verify(t, state.Selected == (domain.NodeRef{}) && !state.Connected && !app.Snapshot().Status.Connected, "removed node remained connected: %+v", state.Selected)
 }
 
-func TestShutdownWaitsForRefreshWithoutOperationLock(t *testing.T) {
-	app := testCore(t, &fakeEngine{}, store.State{})
+type refreshTransport func(*http.Request) (*http.Response, error)
+
+func (f refreshTransport) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
+
+func TestShutdownWaitsForRefresh(t *testing.T) {
+	app := testCore(t, &fakeEngine{}, store.State{
+		Subscriptions: []store.Subscription{{ID: "sub", URL: "https://example.org/feed"}},
+	})
 	synctest.Test(t, func(t *testing.T) {
-		refresh := make(chan struct{})
-		app.refreshes["sub"] = &refreshCall{done: refresh}
+		started, release := make(chan struct{}), make(chan struct{})
+		prev := http.DefaultTransport
+		defer func() { http.DefaultTransport = prev }()
+		http.DefaultTransport = refreshTransport(func(r *http.Request) (*http.Response, error) {
+			close(started)
+			<-r.Context().Done()
+			<-release
+			return nil, r.Context().Err()
+		})
+		refresh := make(chan error, 1)
+		go func() { refresh <- app.RefreshSubscriptions(t.Context()) }()
+		<-started
 		done := make(chan struct{})
 		go func() {
 			app.Shutdown()
@@ -217,13 +240,10 @@ func TestShutdownWaitsForRefreshWithoutOperationLock(t *testing.T) {
 			t.Error("shutdown did not wait for the refresh")
 		default:
 		}
-		if app.opMu.TryLock() {
-			app.opMu.Unlock()
-		} else {
-			t.Error("refresh cannot finish while shutdown holds the operation lock")
-		}
-		close(refresh)
+		close(release)
 		<-done
+		err := <-refresh
+		verify(t, errors.Is(err, context.Canceled), "refresh on shutdown: %v", err)
 	})
 }
 
@@ -239,7 +259,8 @@ func TestRefreshCanceled(t *testing.T) {
 	}))
 	defer server.Close()
 	app := testCore(t, &fakeEngine{}, store.State{Subscriptions: []store.Subscription{
-		{ID: "fast", URL: server.URL + "/fast"}, {ID: "slow", URL: server.URL + "/slow"},
+		{ID: "fast", URL: server.URL + "/fast"},
+		{ID: "slow", URL: server.URL + "/slow"},
 	}})
 	_, updates, cancelWatch := app.Watch()
 	defer cancelWatch()
@@ -262,25 +283,21 @@ func TestRefreshCanceled(t *testing.T) {
 	cancel()
 	select {
 	case err := <-done:
-		if !errors.Is(err, context.Canceled) {
-			t.Fatalf("refresh error: %v", err)
-		}
+		verify(t, errors.Is(err, context.Canceled), "refresh error: %v", err)
 	case <-time.After(5 * time.Second):
 		t.Fatal("refresh did not stop")
 	}
-	finished := time.NewTimer(time.Second)
-	defer finished.Stop()
+	finished := time.After(time.Second)
 	for app.Snapshot().Subscriptions[1].Refreshing {
 		select {
 		case <-updates:
-		case <-finished.C:
+		case <-finished:
 			t.Fatal("refresh did not finish cancellation")
 		}
 	}
-	if state, err := app.store.Load(); err != nil || state.Subscriptions[0].UpdatedAt.IsZero() ||
-		!state.Subscriptions[1].UpdatedAt.IsZero() || app.Snapshot().Subscriptions[1].Refreshing {
-		t.Fatalf("cancellation lost completed work or saved unfinished work: %+v, %v", state.Subscriptions, err)
-	}
+	state, err := app.store.Load()
+	must(t, err)
+	verify(t, !state.Subscriptions[0].UpdatedAt.IsZero() && state.Subscriptions[1].UpdatedAt.IsZero(), "cancellation lost completed work or saved unfinished work: %+v", state.Subscriptions)
 }
 
 func TestRefreshOrdering(t *testing.T) {
@@ -307,7 +324,8 @@ func TestRefreshOrdering(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
 	defer cancel()
 	app := testCore(t, &fakeEngine{}, store.State{Subscriptions: []store.Subscription{
-		{ID: "a", URL: server.URL + "/a"}, {ID: "b", URL: server.URL + "/b"},
+		{ID: "a", URL: server.URL + "/a"},
+		{ID: "b", URL: server.URL + "/b"},
 	}})
 	_, updates, cancelWatch := app.Watch()
 	defer cancelWatch()
@@ -318,24 +336,15 @@ func TestRefreshOrdering(t *testing.T) {
 	case <-ctx.Done():
 		t.Fatal("refresh did not start")
 	}
-	mutated := make(chan error, 1)
-	go func() { mutated <- app.SetCollapsed(t.Context(), "b", new(true)) }()
-	select {
-	case err := <-mutated:
-		must(t, err)
-	case <-time.After(time.Second):
-		t.Fatal("mutation blocked on refresh I/O")
-	}
-	for app.Snapshot().Subscriptions[0].UpdatedAt.IsZero() || app.Snapshot().Subscriptions[0].Refreshing {
+	must(t, app.SetCollapsed(ctx, "b", new(true)))
+	for app.Snapshot().Subscriptions[0].Refreshing {
 		select {
 		case <-updates:
 		case <-ctx.Done():
 			t.Fatal("a waited for b before finishing")
 		}
 	}
-	if !app.Snapshot().Subscriptions[1].Refreshing {
-		t.Fatal("b finished early")
-	}
+	verify(t, app.Snapshot().Subscriptions[1].Refreshing, "b finished early")
 	must(t, app.RefreshSubscriptions(ctx, "a"))
 	close(release)
 	select {
@@ -346,10 +355,8 @@ func TestRefreshOrdering(t *testing.T) {
 	}
 	state, err := app.store.Load()
 	must(t, err)
-	if len(state.Subscriptions[0].Nodes) == 0 || len(state.Subscriptions[1].Nodes) == 0 || state.Subscriptions[0].Nodes[0].Name != "A2" || state.Subscriptions[1].Nodes[0].Name != "B" || calls.Load() != 2 {
-		t.Fatalf("stale refresh overwrote newer result: %+v", state.Subscriptions)
-	}
-	if len(state.Collapsed) != 1 || state.Collapsed[0] != "b" || app.Snapshot().Subscriptions[0].Refreshing || app.Snapshot().Subscriptions[1].Refreshing {
-		t.Fatal("refresh lost concurrent mutation or remained active")
-	}
+	verify(t, len(state.Subscriptions[0].Nodes) != 0 && len(state.Subscriptions[1].Nodes) != 0 &&
+		state.Subscriptions[0].Nodes[0].Name == "A2" && state.Subscriptions[1].Nodes[0].Name == "B" && calls.Load() == 2, "stale refresh overwrote newer result: %+v", state.Subscriptions)
+	subs := app.Snapshot().Subscriptions
+	verify(t, !state.Subscriptions[0].Collapsed && state.Subscriptions[1].Collapsed && !subs[0].Refreshing && !subs[1].Refreshing, "refresh lost concurrent mutation or remained active")
 }

@@ -3,7 +3,6 @@ package core
 import (
 	"context"
 	"fmt"
-	"maps"
 	"slices"
 	"sync"
 	"sync/atomic"
@@ -19,12 +18,12 @@ import (
 )
 
 type Core struct {
-	// op always before st, no i/o under st mutex
-	opMu    sync.Mutex
+	// no i/o under stMu
 	stMu    sync.Mutex
+	work    sync.WaitGroup
 	ctx     context.Context
 	cancel  context.CancelFunc
-	store   store.Disk
+	store   *store.DB
 	state   store.State
 	probes  map[domain.NodeRef]engine.Result
 	probing map[domain.NodeRef]*probeNode
@@ -33,20 +32,15 @@ type Core struct {
 
 	refreshes map[string]*refreshCall
 	changing  *changeCall
-	restart   chan struct{}
 
 	snapshot atomic.Pointer[ipc.Snapshot]
 	watchers map[chan ipc.Snapshot]struct{}
 }
 
-func New(ctx context.Context, st store.Disk, conn *connection.Service, subs *subscription.Service) (*Core, error) {
+func New(ctx context.Context, st *store.DB, conn *connection.Service, subs *subscription.Service) (*Core, error) {
 	state, err := st.Load()
 	if err != nil {
 		return nil, fmt.Errorf("load state: %w", err)
-	}
-	state.Settings, err = state.Settings.Normalize()
-	if err != nil {
-		return nil, fmt.Errorf("normalize settings: %w", err)
 	}
 	ctx, cancel := context.WithCancel(ctx)
 	c := &Core{
@@ -56,11 +50,8 @@ func New(ctx context.Context, st store.Disk, conn *connection.Service, subs *sub
 		probing:   map[domain.NodeRef]*probeNode{},
 		refreshes: map[string]*refreshCall{},
 		watchers:  map[chan ipc.Snapshot]struct{}{},
-		restart:   make(chan struct{}, 1),
 	}
-	c.opMu.Lock()
-	c.state.Settings.Autostart, err = c.autostart(ctx, "")
-	c.opMu.Unlock()
+	c.state.Settings.Autostart, err = systemAutostart(ctx, "")
 	if err != nil {
 		log.Warn("cannot read autostart status: ", err)
 	}
@@ -69,45 +60,30 @@ func New(ctx context.Context, st store.Disk, conn *connection.Service, subs *sub
 }
 
 func (c *Core) Shutdown() {
-	c.cancel()
+	// work registration and cancellation share stMu
 	c.stMu.Lock()
-	probes := c.cancelProbes()
-	refreshes := slices.Collect(maps.Values(c.refreshes))
+	c.cancel()
 	c.stMu.Unlock()
-	for probe := range probes {
-		<-probe.done
-	}
-	for _, r := range refreshes {
-		<-r.done
-	}
-
-	c.opMu.Lock()
-	defer c.opMu.Unlock()
-	if c.changing != nil {
-		finished := c.changing.done
-		c.opMu.Unlock()
-		<-finished
-		c.opMu.Lock()
-	}
+	c.work.Wait()
 	c.conn.Shutdown()
 	c.publish()
 }
 
-func (c *Core) current() store.State {
-	c.stMu.Lock()
-	defer c.stMu.Unlock()
+func (c *Core) editableState() store.State {
 	state := c.state
 	state.Subscriptions = slices.Clone(state.Subscriptions)
-	state.Collapsed = slices.Clone(state.Collapsed)
-	state.Settings = state.Settings.Clone()
 	return state
 }
 
-func (c *Core) commit(state store.State, stale ...domain.NodeRef) error {
-	if err := c.store.SaveState(state); err != nil {
+func (c *Core) commitSubscription(state store.State, id string, stale []domain.NodeRef) error {
+	if err := c.store.SaveSubscriptions(state, id); err != nil {
 		return err
 	}
 	c.stMu.Lock()
+	if call := c.refreshes[id]; call != nil && len(state.Subscriptions) < len(c.state.Subscriptions) {
+		call.cancel()
+		delete(c.refreshes, id)
+	}
 	c.state = state
 	for _, ref := range stale {
 		delete(c.probes, ref)
@@ -116,9 +92,6 @@ func (c *Core) commit(state store.State, stale ...domain.NodeRef) error {
 			node.err = context.Canceled
 			close(node.done)
 		}
-	}
-	if c.changing == nil {
-		c.publishLocked()
 	}
 	c.stMu.Unlock()
 	return nil

@@ -1,7 +1,6 @@
 package connection
 
 import (
-	"context"
 	"errors"
 	"os"
 	"testing"
@@ -13,67 +12,48 @@ import (
 	"github.com/luynrs/justray/internal/platform/elevate"
 )
 
-func TestConnectRequiresElevation(t *testing.T) {
+func TestApplyRequiresElevation(t *testing.T) {
 	permission := errors.Join(os.ErrPermission, errors.New("operation not permitted"))
 	if !elevate.Needed(permission) {
 		t.Skip("requires a process without TUN privileges")
 	}
-	fake := &fakeEngine{tunErr: permission}
-	service := New(t.Context(), t.TempDir(), func(context.Context, string) engine.Engine { return fake })
-	settings, _ := (domain.Settings{}).Normalize()
-	reference := domain.NodeRef{NodeID: "node"}
-	if err := service.Connect(t.Context(), domain.Node{ID: "node"}, reference, settings, true); !errors.Is(err, ipc.ErrElevate) {
+	fake := &fakeEngine{startErr: permission}
+	service := testService(t, fake)
+	ref := domain.NodeRef{NodeID: "node"}
+	spec := engine.Spec{Node: domain.Node{ID: ref.NodeID}, Tun: true}
+	if err := service.Apply(t.Context(), ref, spec, time.Time{}); !errors.Is(err, ipc.ErrElevate) {
 		t.Fatalf("expected elevation requirement, got %v", err)
 	}
-	status := service.Status()
-	if status.Connected {
+	if status := service.Status(); status.Connected {
 		t.Fatalf("expected disconnected when TUN needs elevation, got status=%+v", status)
 	}
 }
 
 func TestStatusOperations(t *testing.T) {
-	fake := &fakeEngine{stopped: true}
+	fake := &fakeEngine{}
 	service := testService(t, fake)
-	settings, _ := (domain.Settings{}).Normalize()
-	reference := domain.NodeRef{NodeID: "node"}
-
-	for _, operation := range []string{"connect", "apply", "disconnect"} {
-		t.Run(operation, func(t *testing.T) {
-			entered, release := make(chan struct{}), make(chan struct{})
-			block := func() { close(entered); <-release }
-			prev := service.Status()
-			var run func() error
-			switch operation {
-			case "connect":
-				fake.applying = block
-				run = func() error { return service.Connect(t.Context(), domain.Node{ID: "node"}, reference, settings, false) }
-			case "apply":
-				fake.applying = block
-				settings.Port++
-				run = func() error { return service.Apply(t.Context(), domain.Node{ID: "node"}, reference, settings, false) }
-			case "disconnect":
-				fake.stopping = block
-				run = func() error { return service.Disconnect(t.Context()) }
-				prev = ipc.Status{}
+	var want ipc.Status
+	check := func() {
+		read := make(chan ipc.Status, 1)
+		go func() { read <- service.Status() }()
+		select {
+		case got := <-read:
+			if got != want {
+				t.Fatalf("in-flight status: want %+v, got %+v", want, got)
 			}
-			done := make(chan error, 1)
-			go func() { done <- run() }()
-			<-entered
-			read := make(chan ipc.Status, 1)
-			go func() { read <- service.Status() }()
-			select {
-			case next := <-read:
-				if prev != next {
-					t.Errorf("in-flight status: want %+v, got %+v", prev, next)
-				}
-			case <-time.After(time.Second):
-				t.Error("status read blocked on the engine")
-			}
-			close(release)
-			if err := <-done; err != nil {
-				t.Fatal(err)
-			}
-			fake.applying, fake.stopping = nil, nil
-		})
+		case <-time.After(time.Second):
+			t.Fatal("status read blocked on the engine")
+		}
 	}
+	fake.inspect = check
+
+	ref := domain.NodeRef{NodeID: "node"}
+	spec := engine.Spec{Node: domain.Node{ID: ref.NodeID}, Settings: domain.Settings{Port: 1080}}
+	want = service.Status()
+	must(t, service.Apply(t.Context(), ref, spec, want.StartedAt))
+	spec.Settings.Port = 1081
+	want = service.Status()
+	must(t, service.Apply(t.Context(), ref, spec, want.StartedAt))
+	want = ipc.Status{}
+	must(t, service.Disconnect())
 }
