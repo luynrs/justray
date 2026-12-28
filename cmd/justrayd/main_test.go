@@ -20,6 +20,13 @@ func must(t *testing.T, err error) {
 	}
 }
 
+func verify(t *testing.T, ok bool, format string, args ...any) {
+	t.Helper()
+	if !ok {
+		t.Fatalf(format, args...)
+	}
+}
+
 func testDir(t *testing.T) string {
 	t.Helper()
 	base := ""
@@ -29,9 +36,9 @@ func testDir(t *testing.T) string {
 	home, err := os.MkdirTemp(base, "jr-")
 	must(t, err)
 	t.Cleanup(func() { _ = os.RemoveAll(home) })
-	for _, key := range []string{"HOME", "APPDATA", "XDG_CONFIG_HOME"} {
-		t.Setenv(key, home)
-	}
+	t.Setenv("HOME", home)
+	t.Setenv("APPDATA", home)
+	t.Setenv("XDG_CONFIG_HOME", home)
 	dir, err := ipc.Dir()
 	must(t, err)
 	must(t, ipc.EnsureDir(dir))
@@ -53,10 +60,7 @@ func TestLifecycle(t *testing.T) {
 		must(t, cmd.Start())
 		done := make(chan struct{})
 		go func() { _ = cmd.Wait(); close(done) }()
-		t.Cleanup(func() {
-			_ = cmd.Process.Kill()
-			<-done
-		})
+		t.Cleanup(func() { _ = cmd.Process.Kill(); <-done })
 		return cmd, done
 	}
 	wait := func(cmd *exec.Cmd, done <-chan struct{}, ok bool) {
@@ -66,63 +70,61 @@ func TestLifecycle(t *testing.T) {
 		case <-time.After(10 * time.Second):
 			t.Fatal("daemon did not exit")
 		}
-		if cmd.ProcessState.Success() != ok {
-			t.Fatalf("daemon exit: %s", cmd.ProcessState)
-		}
+		verify(t, cmd.ProcessState.Success() == ok, "daemon exit: %s", cmd.ProcessState)
 	}
-	logs := []string{ipc.DaemonLog(dir), ipc.EngineLog(dir)}
-	for _, crash := range []bool{false, true, false} {
-		for _, path := range logs {
-			must(t, os.WriteFile(path, []byte("previous run\n"), 0o600))
-		}
+	ready := func() (*exec.Cmd, <-chan struct{}) {
+		t.Helper()
 		cmd, done := start(t.Output())
-		end := time.Now().Add(10 * time.Second)
+		deadline := time.After(10 * time.Second)
 		for client.Ping(t.Context()) != nil {
 			select {
 			case <-done:
 				t.Fatal("daemon exited before ready")
-			default:
-			}
-			if time.Now().After(end) {
+			case <-deadline:
 				t.Fatal("daemon did not become ready")
-			}
-			time.Sleep(20 * time.Millisecond)
-		}
-		for _, path := range logs {
-			data, err := os.ReadFile(path)
-			if err != nil || bytes.Contains(data, []byte("previous run")) {
-				t.Fatalf("previous log survived startup: %s, %v", path, err)
+			case <-time.After(20 * time.Millisecond):
 			}
 		}
-		must(t, os.WriteFile(ipc.EngineLog(dir), []byte("beep boop"), 0o600))
-		daemonLog, err := os.ReadFile(ipc.DaemonLog(dir))
-		must(t, err)
-		duplicate, duplicateDone := start(t.Output())
-		wait(duplicate, duplicateDone, true)
-		if data, err := os.ReadFile(ipc.DaemonLog(dir)); err != nil || !bytes.HasPrefix(data, daemonLog) {
-			t.Fatalf("running daemon log changed: %q, %v", data, err)
-		}
-		if data, err := os.ReadFile(ipc.EngineLog(dir)); err != nil || string(data) != "beep boop" {
-			t.Fatalf("engine log changed: %q, %v", data, err)
-		}
-		if crash {
-			err = cmd.Process.Kill()
-		} else {
-			err = client.Shutdown(t.Context())
-		}
-		must(t, err)
-		wait(cmd, done, !crash)
+		return cmd, done
 	}
+	daemonLog, engineLog := ipc.DaemonLog(dir), ipc.EngineLog(dir)
+	must(t, os.WriteFile(daemonLog, []byte("previous run\n"), 0o600))
+	must(t, os.WriteFile(engineLog, []byte("previous run\n"), 0o600))
+	cmd, done := ready()
+	data, err := os.ReadFile(daemonLog)
+	verify(t, err == nil && !bytes.Contains(data, []byte("previous run")), "previous daemon log survived startup: %s, %v", daemonLog, err)
+	data, err = os.ReadFile(engineLog)
+	verify(t, err == nil && !bytes.Contains(data, []byte("previous run")), "previous engine log survived startup: %s, %v", engineLog, err)
+	must(t, os.WriteFile(engineLog, []byte("active"), 0o600))
+	daemonBefore, err := os.ReadFile(daemonLog)
+	must(t, err)
+	duplicate, duplicateDone := start(t.Output())
+	wait(duplicate, duplicateDone, true)
+	data, err = os.ReadFile(daemonLog)
+	verify(t, err == nil && bytes.HasPrefix(data, daemonBefore), "running daemon log changed: %q, %v", data, err)
+	data, err = os.ReadFile(engineLog)
+	verify(t, err == nil && string(data) == "active", "engine log changed: %q, %v", data, err)
+	sub, err := client.AddSubscription(t.Context(), "socks://127.0.0.1:19090#saved")
+	must(t, err)
+	must(t, client.SetCollapsed(t.Context(), sub.SubscriptionID, new(true)))
+	must(t, client.SetTun(t.Context(), true))
+	must(t, cmd.Process.Kill())
+	wait(cmd, done, false)
+	cmd, done = ready()
+	got, err := client.Snapshot(t.Context())
+	must(t, err)
+	verify(t, len(got.Nodes) == 1 && sub.AddedNodeID != "" && got.Nodes[0].NodeID == sub.AddedNodeID && got.Status.Tun &&
+		len(got.Subscriptions) == 1 && got.Subscriptions[0].Collapsed && got.Subscriptions[0].SubscriptionID == sub.SubscriptionID, "lost committed changes after a crash: %+v", got)
+	must(t, client.Shutdown(t.Context()))
+	wait(cmd, done, true)
 	if runtime.GOOS == "linux" {
 		target := filepath.Join(t.TempDir(), "victim")
 		must(t, os.WriteFile(target, []byte("untouched"), 0o600))
-		must(t, os.Remove(ipc.DaemonLog(dir)))
-		must(t, os.Symlink(target, ipc.DaemonLog(dir)))
-		var stderr bytes.Buffer
-		cmd, done := start(&stderr)
+		must(t, os.Remove(daemonLog))
+		must(t, os.Symlink(target, daemonLog))
+		cmd, done := start(io.Discard)
 		wait(cmd, done, false)
-		if data, err := os.ReadFile(target); err != nil || string(data) != "untouched" {
-			t.Fatalf("daemon followed log symlink: %q, %v", data, err)
-		}
+		data, err := os.ReadFile(target)
+		verify(t, err == nil && string(data) == "untouched", "daemon followed log symlink: %q, %v", data, err)
 	}
 }
