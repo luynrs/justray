@@ -34,9 +34,9 @@ func build(config outbound.Config, s domain.Settings, logPath string, tun bool) 
 	options.DNS.ReverseMapping = true
 	options.Route.Final = final(s)
 	options.Route.Rules = rules(s)
-	detour := options.Route.Final
-	if detour == tagDirect {
-		detour = ""
+	finalTag := options.Route.Final
+	if finalTag == tagDirect {
+		finalTag = ""
 	}
 	seen := make(map[string]bool)
 	for i := range options.Route.Rules {
@@ -50,7 +50,7 @@ func build(config outbound.Config, s domain.Settings, logPath string, tun bool) 
 				Type: C.RuleSetTypeRemote, Tag: []string{tag}, Format: C.RuleSetFormatBinary,
 				RemoteOptions: option.RemoteRuleSet{
 					URL:        "https://raw.githubusercontent.com/SagerNet/sing-" + kind + "/rule-set/" + tag + ".srs",
-					HTTPClient: &option.HTTPClientOptions{Detour: detour},
+					HTTPClient: &option.HTTPClientOptions{Detour: finalTag},
 				},
 			})
 		}
@@ -66,11 +66,11 @@ func build(config outbound.Config, s domain.Settings, logPath string, tun bool) 
 	return options
 }
 
-func base(s domain.Settings, detour string) option.Options {
+func base(s domain.Settings, detourTag string) option.Options {
 	strategy := dnsStrategy[s.IPVersion]
-	servers := dnsServers(s.DNS, detour, "remote")
+	servers := dnsServers(s.DNS, detourTag, "remote")
 	resolver := "remote"
-	if detour != "" {
+	if detourTag != "" {
 		resolver = "node"
 		servers = append(servers, dnsServers(s.DNS, "", resolver)...)
 	}

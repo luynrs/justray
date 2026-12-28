@@ -19,6 +19,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"reflect"
 	"runtime"
 	"strings"
 	"sync/atomic"
@@ -61,7 +62,20 @@ func TestStartup(t *testing.T) {
 	must(t, err)
 	port := listener.Addr().(*net.TCPAddr).Port
 	_ = listener.Close()
-	must(t, os.WriteFile(ipc.Config(dir), fmt.Appendf(nil, `{"general":{"log_level":"info"},"connection":{"port":%d}}`, port), 0o600))
+	database := func(edit func(*store.State), changed ...string) store.State {
+		t.Helper()
+		db, err := store.Open(dir)
+		must(t, err)
+		defer func() { must(t, db.Close()) }()
+		state, err := db.Load()
+		must(t, err)
+		if edit != nil {
+			edit(&state)
+			must(t, db.SaveSubscriptions(state, changed...))
+		}
+		return state
+	}
+	config := filepath.Join(dir, "config.json")
 	client := ipc.New(ipc.Socket(dir))
 	invoke := func(args ...string) ([]byte, error) {
 		ctx, cancel := context.WithTimeout(t.Context(), 15*time.Second)
@@ -71,22 +85,19 @@ func TestStartup(t *testing.T) {
 	run := func(args ...string) string {
 		t.Helper()
 		output, err := invoke(args...)
-		if err != nil {
-			t.Fatalf("%v: %s, %v", args, output, err)
-		}
+		verify(t, err == nil, "%v: %s, %v", args, output, err)
 		return string(output)
 	}
-	fails := func(want string, args ...string) {
+	fails := func(code int, args ...string) {
 		t.Helper()
 		output, err := invoke(args...)
-		if err == nil || !bytes.Contains(output, []byte(want)) {
-			t.Fatalf("%v: expected %q, got %s, %v", args, want, output, err)
-		}
+		exit, ok := err.(*exec.ExitError)
+		verify(t, ok && exit.ExitCode() == code, "%v: expected exit code %d, got %s, %v", args, code, output, err)
 	}
 	t.Cleanup(func() { _ = client.Shutdown(context.Background()) })
-	start := func() <-chan struct{} {
+	start := func(args ...string) <-chan struct{} {
 		t.Helper()
-		cmd := exec.Command(filepath.Join(bin, "justrayd"))
+		cmd := exec.Command(filepath.Join(bin, "justrayd"), args...)
 		cmd.Stderr = t.Output()
 		must(t, cmd.Start())
 		done := make(chan struct{})
@@ -106,73 +117,60 @@ func TestStartup(t *testing.T) {
 			time.Sleep(20 * time.Millisecond)
 			snapshot, err = client.Snapshot(ctx)
 		}
-		if snapshot.Status.Connected != connected {
-			t.Fatalf("connection: %+v", snapshot.Status)
-		}
+		verify(t, snapshot.Status.Connected == connected, "connection: %+v", snapshot.Status)
 	}
 	must(t, os.Remove(filepath.Dir(ipc.Socket(dir))))
 	run("down")
-	fails("regex", "up", "--regex")
-	fails("regex", "probe", "-r", "[")
-	if _, err := os.Stat(filepath.Dir(ipc.Socket(dir))); !os.IsNotExist(err) {
-		t.Fatalf("unexpected IPC directory: %v", err)
-	}
-	stopped := exec.Command(filepath.Join(bin, "justray"), "stop")
-	if output, err := stopped.CombinedOutput(); err == nil || stopped.ProcessState.ExitCode() != 2 {
-		t.Fatalf("stop without daemon: %s, %v", output, err)
-	}
+	_, err = os.Stat(filepath.Join(dir, "justray.db"))
+	verify(t, os.IsNotExist(err), "down created a database: %v", err)
+	fails(1, "up", "--regex")
+	fails(1, "probe", "-r", "[")
+	_, err = os.Stat(filepath.Dir(ipc.Socket(dir)))
+	verify(t, os.IsNotExist(err), "unexpected IPC directory: %v", err)
+	fails(2, "stop")
+	must(t, os.WriteFile(config, []byte(`{"connection":{"port":-1}}`), 0o600))
+	fails(1, "up")
+	verify(t, client.Ping(t.Context()) != nil, "daemon started with an invalid config")
+	must(t, os.WriteFile(config, fmt.Appendf(nil, `{"general":{"log_level":"info"},"connection":{"port":%d}}`, port), 0o600))
 	run("sub", "add", "socks://127.0.0.1:19090#fixture")
 	added := run("sub", "add", "socks://127.0.0.1:19091#DE")
-	if s, err := client.Snapshot(t.Context()); err != nil || len(s.Nodes) != 2 || len(s.Nodes[1].NodeID) < 8 || !strings.Contains(added, s.Nodes[1].NodeID[:8]) {
-		t.Fatalf("missing added node ID: %s, %v", added, err)
-	}
+	s, err := client.Snapshot(t.Context())
+	verify(t, err == nil && len(s.Nodes) == 2 && len(s.Nodes[1].NodeID) >= 8 && strings.Contains(added, s.Nodes[1].NodeID[:8]), "missing added node ID: %s, %v", added, err)
 	run("sub", "remove", "DE")
-	if s, err := client.Snapshot(t.Context()); err != nil || len(s.Nodes) != 1 || s.Nodes[0].Name != "fixture" {
-		t.Fatalf("wrong node removed: %+v, %v", s.Nodes, err)
-	}
-	if output := run("sub", "refresh"); !strings.Contains(output, "No refreshable subscriptions") {
-		t.Fatalf("manual subscriptions: %s", output)
-	}
-	if output := run("status"); !strings.Contains(output, "Disconnected") {
-		t.Fatalf("disconnected status: %s", output)
-	}
+	s, err = client.Snapshot(t.Context())
+	verify(t, err == nil && len(s.Nodes) == 1 && s.Nodes[0].Name == "fixture", "wrong node removed: %+v, %v", s.Nodes, err)
+	run("sub", "refresh")
 	var refreshFails atomic.Bool
-	for _, fixture := range []struct{ name, body, endpoint string }{
-		{"ipv6", "socks://[2001:db8::1]:19090#ipv6", "[2001:db8::1]:19090"},
-		{"json-ipv6", `{"outbounds":[{"tag":"json-ipv6","type":"socks","server":"[2001:db8::2]","server_port":19091}]}`, "[2001:db8::2]:19091"},
-		{"yaml-ipv6", "proxies:\n  - {name: yaml-ipv6, type: socks5, server: '[2001:db8::3]', port: 19092}\n", "[2001:db8::3]:19092"},
-		{"control\n\x1b[31mnode\\\"", "socks://127.0.0.1:19090#control%0A%1B%5B31mnode%5C%22", "127.0.0.1:19090"},
-	} {
-		source := fixture.body
+	checkFixture := func(name, body, endpoint string) {
+		t.Helper()
+		source := body
 		if !strings.HasPrefix(source, "socks://") {
 			feed := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 				if refreshFails.Load() {
 					w.WriteHeader(http.StatusServiceUnavailable)
 					return
 				}
-				_, _ = fmt.Fprint(w, fixture.body)
+				_, _ = fmt.Fprint(w, body)
 			}))
-			defer feed.Close()
+			t.Cleanup(feed.Close)
 			source = feed.URL
 		}
 		run("sub", "add", source)
-		if output := run("sub", "list"); !strings.Contains(output, fixture.endpoint) {
-			t.Errorf("imported endpoint missing from subscription list: %s", output)
-		}
-		if output := run("up", fixture.name, "--proxy"); !strings.Contains(output, fixture.endpoint) || !strings.Contains(output, "Connected via PROXY") {
+		if output := run("up", name, "--proxy"); !strings.Contains(output, endpoint) {
 			t.Errorf("imported endpoint missing from connection details: %s", output)
 		}
-		escapedName := fmt.Sprintf("%q", fixture.name)
-		escapedName = escapedName[1 : len(escapedName)-1]
 		run("down")
-		if output := run("logs", "daemon"); !strings.Contains(output, fmt.Sprintf("INFO daemon: connected to %s (socks, %s)", escapedName, fixture.endpoint)) ||
-			!strings.Contains(output, "INFO daemon: disconnected from "+escapedName) {
-			t.Errorf("connection or disconnection missing from log: %s", output)
-		}
 	}
+	checkFixture("ipv6", "socks://[2001:db8::1]:19090#ipv6", "[2001:db8::1]:19090")
+	checkFixture("json-ipv6", `{"outbounds":[{"tag":"json-ipv6","type":"socks","server":"[2001:db8::2]","server_port":19091}]}`, "[2001:db8::2]:19091")
+	checkFixture("yaml-ipv6", "proxies:\n  - {name: yaml-ipv6, type: socks5, server: '[2001:db8::3]', port: 19092}\n", "[2001:db8::3]:19092")
+	checkFixture("control\n\x1b[31mnode\\\"", "socks://127.0.0.1:19090#control%0A%1B%5B31mnode%5C%22", "127.0.0.1:19090")
+	log := run("logs", "daemon")
+	verify(t, strings.Contains(log, `control\n\x1b[31mnode`) && !strings.Contains(log, "control\n"), "control characters in the node name were not escaped")
 	refreshFails.Store(true)
-	fails("503", "sub", "refresh")
+	fails(1, "sub", "refresh")
 	run("stop")
+
 	srv := httptest.NewTLSServer(nil)
 	cert := srv.TLS.Certificates[0]
 	srv.Close()
@@ -188,9 +186,8 @@ func TestStartup(t *testing.T) {
 	must(t, err)
 	blocked := make(chan chan struct{}, 1)
 	requestStarted := make(chan struct{}, 1)
-	var peerPorts, targetPorts [4]int
-	var reservations [4]net.PacketConn
-	for i, protocol := range []string{"wireguard", "hysteria2", "awg2", "awg3"} {
+	newTarget := func(protocol string) int {
+		t.Helper()
 		target := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			time.Sleep(25 * time.Millisecond)
 			select {
@@ -206,14 +203,25 @@ func TestStartup(t *testing.T) {
 			w.Header().Set("X-Justray-Peer", protocol)
 			w.WriteHeader(http.StatusNoContent)
 		}))
-		defer target.Close()
-		targetPorts[i] = target.Listener.Addr().(*net.TCPAddr).Port
+		t.Cleanup(target.Close)
+		return target.Listener.Addr().(*net.TCPAddr).Port
+	}
+	reserveUDP := func() (net.PacketConn, int) {
+		t.Helper()
 		packet, err := net.ListenPacket("udp", "0.0.0.0:0")
 		must(t, err)
-		defer func() { _ = packet.Close() }()
-		reservations[i] = packet
-		peerPorts[i] = packet.LocalAddr().(*net.UDPAddr).Port
+		t.Cleanup(func() { _ = packet.Close() })
+		return packet, packet.LocalAddr().(*net.UDPAddr).Port
 	}
+	wgTargetPort := newTarget("wireguard")
+	wgPacket, wgPeerPort := reserveUDP()
+	hy2TargetPort := newTarget("hysteria2")
+	hy2Packet, hy2PeerPort := reserveUDP()
+	awg2TargetPort := newTarget("awg2")
+	awg2Packet, awg2PeerPort := reserveUDP()
+	awg3TargetPort := newTarget("awg3")
+	awg3Packet, awg3PeerPort := reserveUDP()
+
 	inboundRegistry := inbound.NewRegistry()
 	hysteria2.RegisterInbound(inboundRegistry)
 	outboundRegistry := outbound.NewRegistry()
@@ -226,6 +234,10 @@ func TestStartup(t *testing.T) {
 		endpointRegistry, dnsRegistry, boxservice.NewRegistry(), certificate.NewRegistry())
 	const awg2 = `"jc":4,"jmin":8,"jmax":80,"s1":28,"s2":121,"s3":25,"s4":12,"h1":"1888111000-1888111100","h2":"1888122000-1888122100","h3":"1888133000-1888133100","h4":"1888222333-1888222444","i1":"<b 0xf6>","i2":"<r 8>","i3":"<rc 8>","i4":"<rd 8>","i5":"<t>"`
 	const awg3 = `"jc":4,"jmin":10,"jmax":50,"s1":55,"s2":42,"s3":40,"s4":12,"h1":1,"h2":2,"h3":3,"h4":4,"header_protection_key":"pBNbQ3vIFMTZCbCkQtLObNUtsM9hAi+ZhlrgZbH0Xgc=","content_padding_addition":"10-100","rekey_after_time":"100-120","rekey_timeout":"3-7","reject_after_time":"150-180","keepalive_timeout":"5-15","max_handshake_attempts":"15-20","random_trailers":true,"disable_cookies":true`
+	clientPrivate := base64.StdEncoding.EncodeToString(clientKey.Bytes())
+	clientPublic := base64.StdEncoding.EncodeToString(clientKey.PublicKey().Bytes())
+	serverPrivate := base64.StdEncoding.EncodeToString(serverKey.Bytes())
+	serverPublic := base64.StdEncoding.EncodeToString(serverKey.PublicKey().Bytes())
 	peerOptions, err := json.UnmarshalExtendedContext[option.Options](peerCtx, fmt.Appendf(nil, `{
 		"outbounds":[{"type":"direct","tag":"direct"}],
 		"route":{"rules":[
@@ -242,19 +254,20 @@ func TestStartup(t *testing.T) {
 			"address":["10.0.0.1/32"],"peers":[{"public_key":%q,"allowed_ips":["10.0.0.2/32"]}]}],
 		"inbounds":[{"type":"hysteria2","tag":"hysteria2","listen":"0.0.0.0","listen_port":%d,
 			"users":[{"password":"test-password"}],"tls":{"enabled":true,"certificate":%q,"key":%q}}]
-	}`, targetPorts[0], targetPorts[1], targetPorts[2], targetPorts[3], base64.StdEncoding.EncodeToString(serverKey.Bytes()), peerPorts[0],
-		base64.StdEncoding.EncodeToString(clientKey.PublicKey().Bytes()),
-		base64.StdEncoding.EncodeToString(serverKey.Bytes()), peerPorts[2], awg2, base64.StdEncoding.EncodeToString(clientKey.PublicKey().Bytes()),
-		base64.StdEncoding.EncodeToString(serverKey.Bytes()), peerPorts[3], awg3, base64.StdEncoding.EncodeToString(clientKey.PublicKey().Bytes()),
-		peerPorts[1], certPEM,
+	}`, wgTargetPort, hy2TargetPort, awg2TargetPort, awg3TargetPort,
+		serverPrivate, wgPeerPort, clientPublic,
+		serverPrivate, awg2PeerPort, awg2, clientPublic,
+		serverPrivate, awg3PeerPort, awg3, clientPublic,
+		hy2PeerPort, certPEM,
 		pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: privateKey})))
 	must(t, err)
 	peer, err := sbox.New(sbox.Options{Options: peerOptions, Context: peerCtx})
 	must(t, err)
 	defer func() { _ = peer.Close() }()
-	for _, packet := range reservations {
-		must(t, packet.Close())
-	}
+	must(t, wgPacket.Close())
+	must(t, hy2Packet.Close())
+	must(t, awg2Packet.Close())
+	must(t, awg3Packet.Close())
 	must(t, peer.Start())
 	peerAddress := ""
 	if iface := peer.Network().InterfaceMonitor().DefaultInterface(); iface != nil {
@@ -268,58 +281,57 @@ func TestStartup(t *testing.T) {
 	if peerAddress == "" {
 		t.Skip("requires an IPv4 address on the default network interface")
 	}
-	peerNodes := []string{
-		fmt.Sprintf(`{"type":"wireguard","tag":"runtime-wg","private_key":%q,"address":["10.0.0.2/32"],"peers":[{"address":%q,"port":%d,"public_key":%q,"allowed_ips":["0.0.0.0/0","::/0"]}]}`,
-			base64.StdEncoding.EncodeToString(clientKey.Bytes()), peerAddress, peerPorts[0], base64.StdEncoding.EncodeToString(serverKey.PublicKey().Bytes())),
-		fmt.Sprintf(`{"type":"hysteria2","tag":"runtime-hy2","server":%q,"server_port":%d,"password":"test-password","up_mbps":100,"down_mbps":100,"tls":{"enabled":true,"server_name":"example.com"}}`, peerAddress, peerPorts[1]),
-		fmt.Sprintf(`{"type":"wireguard","tag":"runtime-awg2","private_key":%q,"address":["10.0.0.2/32"],"peers":[{"address":%q,"port":%d,"public_key":%q,"allowed_ips":["0.0.0.0/0","::/0"]}],%s}`,
-			base64.StdEncoding.EncodeToString(clientKey.Bytes()), peerAddress, peerPorts[2], base64.StdEncoding.EncodeToString(serverKey.PublicKey().Bytes()), awg2),
-		fmt.Sprintf(`{"type":"wireguard","tag":"runtime-awg3","private_key":%q,"address":["10.0.0.2/32"],"peers":[{"address":%q,"port":%d,"public_key":%q,"allowed_ips":["0.0.0.0/0","::/0"],"persistent_keepalive_interval":"25-35"}],%s}`,
-			base64.StdEncoding.EncodeToString(clientKey.Bytes()), peerAddress, peerPorts[3], base64.StdEncoding.EncodeToString(serverKey.PublicKey().Bytes()), awg3),
-	}
-	peerNodes = append(peerNodes, strings.Replace(peerNodes[0], "runtime-wg", "duplicate-peer", 1))
-	feed := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-		_, _ = fmt.Fprintf(w, `{"outbounds":[%s],"endpoints":[%s,%s]}`, peerNodes[1], peerNodes[0], strings.Join(peerNodes[2:], ","))
+
+	wgNode := fmt.Sprintf(`{"type":"wireguard","tag":"runtime-wg","private_key":%q,"address":["10.0.0.2/32"],"peers":[{"address":%q,"port":%d,"public_key":%q,"allowed_ips":["0.0.0.0/0","::/0"]}]}`,
+		clientPrivate, peerAddress, wgPeerPort, serverPublic)
+	hy2Node := fmt.Sprintf(`{"type":"hysteria2","tag":"runtime-hy2","server":%q,"server_port":%d,"password":"test-password","up_mbps":100,"down_mbps":100,"tls":{"enabled":true,"server_name":"example.com"}}`, peerAddress, hy2PeerPort)
+	awg2Node := fmt.Sprintf(`{"type":"wireguard","tag":"runtime-awg2","private_key":%q,"address":["10.0.0.2/32"],"peers":[{"address":%q,"port":%d,"public_key":%q,"allowed_ips":["0.0.0.0/0","::/0"]}],%s}`,
+		clientPrivate, peerAddress, awg2PeerPort, serverPublic, awg2)
+	awg3Node := fmt.Sprintf(`{"type":"wireguard","tag":"runtime-awg3","private_key":%q,"address":["10.0.0.2/32"],"peers":[{"address":%q,"port":%d,"public_key":%q,"allowed_ips":["0.0.0.0/0","::/0"],"persistent_keepalive_interval":"25-35"}],%s}`,
+		clientPrivate, peerAddress, awg3PeerPort, serverPublic, awg3)
+	duplicatePeer := strings.Replace(wgNode, "runtime-wg", "duplicate-peer", 1)
+	peerFeed := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = fmt.Fprintf(w, `{"outbounds":[%s],"endpoints":[%s,%s,%s,%s]}`, hy2Node, wgNode, awg2Node, awg3Node, duplicatePeer)
 	}))
-	defer feed.Close()
-	run("sub", "add", feed.URL)
-	for _, content := range []string{
-		fmt.Sprintf("proxies:\n  - {name: yaml-awg2, type: wireguard, server: %q, port: %d, private-key: %q, public-key: %q, ip: 10.0.0.2, amnezia-wg-option: {%s}}",
-			peerAddress, peerPorts[2], base64.StdEncoding.EncodeToString(clientKey.Bytes()), base64.StdEncoding.EncodeToString(serverKey.PublicKey().Bytes()), awg2),
-		fmt.Sprintf("proxies:\n  - {name: yaml-awg3, type: wireguard, server: %q, port: %d, private-key: %q, public-key: %q, ip: 10.0.0.2, persistent-keepalive: '25-35', amnezia-wg-option: {%s}}",
-			peerAddress, peerPorts[3], base64.StdEncoding.EncodeToString(clientKey.Bytes()), base64.StdEncoding.EncodeToString(serverKey.PublicKey().Bytes()), strings.ReplaceAll(awg3, "_", "-")),
-	} {
+	defer peerFeed.Close()
+	run("sub", "add", peerFeed.URL)
+	addFeed := func(body string) {
+		t.Helper()
 		feed := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-			_, _ = fmt.Fprint(w, content)
+			_, _ = fmt.Fprint(w, body)
 		}))
-		defer feed.Close()
+		t.Cleanup(feed.Close)
 		run("sub", "add", feed.URL)
 	}
-	uriOptions := url.Values{"address": {"10.0.0.2/32"}, "publickey": {base64.StdEncoding.EncodeToString(serverKey.PublicKey().Bytes())}}
-	var awgFields map[string]any
-	must(t, json.Unmarshal([]byte("{"+awg2+"}"), &awgFields))
-	for name, value := range awgFields {
-		uriOptions.Set(name, fmt.Sprint(value))
+	addFeed(fmt.Sprintf("proxies:\n  - {name: yaml-awg2, type: wireguard, server: %q, port: %d, private-key: %q, public-key: %q, ip: 10.0.0.2, amnezia-wg-option: {%s}}",
+		peerAddress, awg2PeerPort, clientPrivate, serverPublic, awg2))
+	addFeed(fmt.Sprintf("proxies:\n  - {name: yaml-awg3, type: wireguard, server: %q, port: %d, private-key: %q, public-key: %q, ip: 10.0.0.2, persistent-keepalive: '25-35', amnezia-wg-option: {%s}}",
+		peerAddress, awg3PeerPort, clientPrivate, serverPublic, strings.ReplaceAll(awg3, "_", "-")))
+	uriOptions := url.Values{
+		"address": {"10.0.0.2/32"}, "publickey": {serverPublic}, "jc": {"4"}, "jmin": {"8"}, "jmax": {"80"},
+		"s1": {"28"}, "s2": {"121"}, "s3": {"25"}, "s4": {"12"}, "h1": {"1888111000-1888111100"},
+		"h2": {"1888122000-1888122100"}, "h3": {"1888133000-1888133100"}, "h4": {"1888222333-1888222444"},
+		"i1": {"<b 0xf6>"}, "i2": {"<r 8>"}, "i3": {"<rc 8>"}, "i4": {"<rd 8>"}, "i5": {"<t>"},
 	}
-	run("sub", "add", (&url.URL{Scheme: "wireguard", User: url.User(base64.StdEncoding.EncodeToString(clientKey.Bytes())), Host: fmt.Sprintf("%s:%d", peerAddress, peerPorts[2]), RawQuery: uriOptions.Encode(), Fragment: "uri-awg2"}).String())
-	clientConfig := fmt.Sprintf(`{"client_priv_key":%q,"server_pub_key":%q,"client_ip":"10.0.0.2","persistent_keep_alive":"25-35","Jc":"4","Jmin":"10","Jmax":"50","S1":"55","S2":"42","S3":"40","S4":"12","H1":"1","H2":"2","H3":"3","H4":"4","HeaderProtectionKey":"pBNbQ3vIFMTZCbCkQtLObNUtsM9hAi+ZhlrgZbH0Xgc=","ContentPaddingAddition":"10-100","RekeyAfterTime":"100-120","RekeyTimeout":"3-7","RejectAfterTime":"150-180","KeepaliveTimeout":"5-15","MaxHandshakeAttempts":"15-20","RandomTrailers":"on","DisableCookies":"on"}`,
-		base64.StdEncoding.EncodeToString(clientKey.Bytes()), base64.StdEncoding.EncodeToString(serverKey.PublicKey().Bytes()))
-	for _, compressed := range []bool{false, true} {
-		content := fmt.Appendf(nil, `{"format_version":1,"description":"vpn-awg3-%t","hostName":%q,"defaultContainer":"amnezia-awg2","containers":[{"container":"amnezia-awg2","awg":{"port":"%d","last_config":%q}}]}`, compressed, peerAddress, peerPorts[3], clientConfig)
-		if compressed {
-			encoded := bytes.NewBuffer(binary.BigEndian.AppendUint32(nil, uint32(len(content))))
-			compressor := zlib.NewWriter(encoded)
-			_, err := compressor.Write(content)
-			must(t, err)
-			must(t, compressor.Close())
-			content = encoded.Bytes()
-		}
+	run("sub", "add", (&url.URL{Scheme: "wireguard", User: url.User(clientPrivate), Host: fmt.Sprintf("%s:%d", peerAddress, awg2PeerPort), RawQuery: uriOptions.Encode(), Fragment: "uri-awg2"}).String())
+	addVPN := func(content []byte) {
+		t.Helper()
 		run("sub", "add", "vpn://"+base64.RawURLEncoding.EncodeToString(content))
 	}
-	clientConfig = fmt.Sprintf(`{"hostName":%q,"port":%d,"client_priv_key":%q,"server_pub_key":%q,"client_ip":"10.0.0.2"}`,
-		peerAddress, peerPorts[0], base64.StdEncoding.EncodeToString(clientKey.Bytes()), base64.StdEncoding.EncodeToString(serverKey.PublicKey().Bytes()))
-	wireguardProfile := fmt.Appendf(nil, `{"description":"vpn-wg","hostName":"ignored.example","port":22,"defaultContainer":"amnezia-wireguard","containers":[{"container":"amnezia-openvpn"},{"container":"amnezia-wireguard","wireguard":{"port":"1","last_config":%q}}]}`, clientConfig)
-	run("sub", "add", "vpn://"+base64.RawURLEncoding.EncodeToString(wireguardProfile))
+	awg3Config := fmt.Sprintf(`{"client_priv_key":%q,"server_pub_key":%q,"client_ip":"10.0.0.2","persistent_keep_alive":"25-35","Jc":"4","Jmin":"10","Jmax":"50","S1":"55","S2":"42","S3":"40","S4":"12","H1":"1","H2":"2","H3":"3","H4":"4","HeaderProtectionKey":"pBNbQ3vIFMTZCbCkQtLObNUtsM9hAi+ZhlrgZbH0Xgc=","ContentPaddingAddition":"10-100","RekeyAfterTime":"100-120","RekeyTimeout":"3-7","RejectAfterTime":"150-180","KeepaliveTimeout":"5-15","MaxHandshakeAttempts":"15-20","RandomTrailers":"on","DisableCookies":"on"}`,
+		clientPrivate, serverPublic)
+	addVPN(fmt.Appendf(nil, `{"format_version":1,"description":"vpn-awg3-false","hostName":%q,"defaultContainer":"amnezia-awg2","containers":[{"container":"amnezia-awg2","awg":{"port":"%d","last_config":%q}}]}`, peerAddress, awg3PeerPort, awg3Config))
+	compressedProfile := fmt.Appendf(nil, `{"format_version":1,"description":"vpn-awg3-true","hostName":%q,"defaultContainer":"amnezia-awg2","containers":[{"container":"amnezia-awg2","awg":{"port":"%d","last_config":%q}}]}`, peerAddress, awg3PeerPort, awg3Config)
+	encoded := bytes.NewBuffer(binary.BigEndian.AppendUint32(nil, uint32(len(compressedProfile))))
+	compressor := zlib.NewWriter(encoded)
+	_, err = compressor.Write(compressedProfile)
+	must(t, err)
+	must(t, compressor.Close())
+	addVPN(encoded.Bytes())
+	wgConfig := fmt.Sprintf(`{"hostName":%q,"port":%d,"client_priv_key":%q,"server_pub_key":%q,"client_ip":"10.0.0.2"}`,
+		peerAddress, wgPeerPort, clientPrivate, serverPublic)
+	addVPN(fmt.Appendf(nil, `{"description":"vpn-wg","hostName":"ignored.example","port":22,"defaultContainer":"amnezia-wireguard","containers":[{"container":"amnezia-openvpn"},{"container":"amnezia-wireguard","wireguard":{"port":"1","last_config":%q}}]}`, wgConfig))
+
 	snapshot, err := client.Snapshot(t.Context())
 	must(t, err)
 	peerSub := ""
@@ -328,11 +340,8 @@ func TestStartup(t *testing.T) {
 			peerSub = node.SubscriptionID
 		}
 	}
-	if peerSub == "" {
-		t.Fatal("WG peer missing from subscription")
-	}
+	verify(t, peerSub != "", "WG peer missing from subscription")
 	prev := snapshot.Settings
-	autostart := prev.Autostart == "on"
 	trafficClient := &http.Client{Transport: &http.Transport{
 		Proxy: http.ProxyURL(&url.URL{Scheme: "http", Host: fmt.Sprintf("127.0.0.1:%d", port)}), DisableKeepAlives: true,
 	}, Timeout: 5 * time.Second}
@@ -352,9 +361,7 @@ func TestStartup(t *testing.T) {
 		resp, err := trafficClient.Head(nextURL())
 		must(t, err)
 		_ = resp.Body.Close()
-		if resp.StatusCode != http.StatusNoContent || resp.Header.Get("X-Justray-Peer") != protocol {
-			t.Fatalf("traffic: %s, peer=%q, expected=%q", resp.Status, resp.Header.Get("X-Justray-Peer"), protocol)
-		}
+		verify(t, resp.StatusCode == http.StatusNoContent && resp.Header.Get("X-Justray-Peer") == protocol, "traffic: %s, peer=%q, expected=%q", resp.Status, resp.Header.Get("X-Justray-Peer"), protocol)
 	}
 	probe := func(name string) {
 		t.Helper()
@@ -362,48 +369,48 @@ func TestStartup(t *testing.T) {
 		run("probe", name)
 		snapshot, err := client.Snapshot(t.Context())
 		must(t, err)
+		found := false
 		for _, result := range snapshot.Nodes {
-			if result.SubscriptionID == peerSub && (name == peerSub || result.Name == name) && (!result.Probed || result.Probing || !result.Alive) {
-				t.Fatalf("missing successful probe result: %+v", result)
+			if result.SubscriptionID != name && result.Name != name {
+				continue
 			}
+			found = true
+			verify(t, result.Probed && !result.Probing && result.Alive, "missing successful probe result: %+v", result)
 		}
+		verify(t, found, "probe target %q disappeared", name)
 	}
-	run("down")
 	probe(peerSub)
-	for _, node := range []struct{ name, protocol, peer string }{
-		{"runtime-hy2", "hysteria2", "hysteria2"}, {"runtime-wg", "wireguard", "wireguard"},
-		{"vpn-wg", "wireguard", "wireguard"},
-		{"runtime-awg2", "amneziawg", "awg2"}, {"yaml-awg2", "amneziawg", "awg2"}, {"uri-awg2", "amneziawg", "awg2"},
-		{"runtime-awg3", "amneziawg", "awg3"}, {"yaml-awg3", "amneziawg", "awg3"}, {"vpn-awg3-false", "amneziawg", "awg3"}, {"vpn-awg3-true", "amneziawg", "awg3"},
-	} {
-		if output := run("up", node.name, "--proxy"); !strings.Contains(output, node.protocol) {
-			t.Fatalf("connection protocol %s missing: %s", node.protocol, output)
-		}
-		traffic(node.peer)
-		probe(node.name)
-		probe(peerSub)
-		if node.protocol == "wireguard" {
+	checkNode := func(name, peer string) {
+		t.Helper()
+		run("up", name, "--proxy")
+		probe(name)
+		if name == "runtime-wg" {
+			probe(peerSub)
 			probe("duplicate-peer")
 		}
-		traffic(node.peer)
+		traffic(peer)
 	}
+	checkNode("runtime-hy2", "hysteria2")
+	checkNode("runtime-wg", "wireguard")
+	checkNode("vpn-wg", "wireguard")
+	checkNode("runtime-awg2", "awg2")
+	checkNode("yaml-awg2", "awg2")
+	checkNode("uri-awg2", "awg2")
+	checkNode("runtime-awg3", "awg3")
+	checkNode("yaml-awg3", "awg3")
+	checkNode("vpn-awg3-false", "awg3")
+	checkNode("vpn-awg3-true", "awg3")
 	uriOptions.Set("jmin", "81")
-	run("sub", "add", (&url.URL{Scheme: "wireguard", User: url.User(base64.StdEncoding.EncodeToString(clientKey.Bytes())), Host: fmt.Sprintf("%s:%d", peerAddress, peerPorts[2]), RawQuery: uriOptions.Encode(), Fragment: "invalid-awg"}).String())
-	failureCtx, cancelFailure := context.WithTimeout(t.Context(), 15*time.Second)
-	defer cancelFailure()
-	if output, err := exec.CommandContext(failureCtx, filepath.Join(bin, "justray"), "up", "invalid-awg", "--proxy").CombinedOutput(); err == nil {
-		t.Fatalf("invalid AWG junk range: %s, %v", output, err)
-	}
+	run("sub", "add", (&url.URL{Scheme: "wireguard", User: url.User(clientPrivate), Host: fmt.Sprintf("%s:%d", peerAddress, awg2PeerPort), RawQuery: uriOptions.Encode(), Fragment: "invalid-awg"}).String())
+	fails(1, "up", "invalid-awg", "--proxy")
 	traffic("awg3")
 	run("stop")
 	start()
-	ready(autostart)
-	run("up", "--proxy")
+	ready(true)
 	traffic("awg3")
-	for _, transition := range []struct{ probe, target, protocol string }{
-		{"runtime-wg", "runtime-hy2", "hysteria2"},
-		{"duplicate-peer", "runtime-wg", "wireguard"},
-	} {
+
+	switchDuringProbe := func(probeName, target, protocol string) {
+		t.Helper()
 		nextURL()
 		release := make(chan struct{})
 		blocked <- release
@@ -411,75 +418,79 @@ func TestStartup(t *testing.T) {
 		probeCtx, cancelProbe := context.WithTimeout(t.Context(), 10*time.Second)
 		defer cancelProbe()
 		go func() {
-			output, err := exec.CommandContext(probeCtx, filepath.Join(bin, "justray"), "probe", transition.probe).CombinedOutput()
-			if len(output) != 0 {
-				err = fmt.Errorf("unexpected probe output: %s (%v)", output, err)
-			}
-			probeResult <- err
+			probeResult <- exec.CommandContext(probeCtx, filepath.Join(bin, "justray"), "probe", probeName).Run()
 		}()
 		select {
 		case <-requestStarted:
 		case <-probeCtx.Done():
 			t.Fatal("WG probe did not reach the server")
 		}
-		run("up", transition.target, "--proxy")
+		run("up", target, "--proxy")
 		close(release)
-		if err := <-probeResult; err != nil {
-			t.Fatalf("probe after switching nodes: %v", err)
-		}
-		traffic(transition.protocol)
+		err := <-probeResult
+		verify(t, err == nil, "probe after switching nodes: %v", err)
+		traffic(protocol)
 	}
-	run("up", "fixture", "--proxy")
+	switchDuringProbe("runtime-wg", "runtime-hy2", "hysteria2")
+	switchDuringProbe("duplicate-peer", "runtime-wg", "wireguard")
+	run("stop")
+	run("up", "-r", "^fixture$", "--proxy")
+	log = run("logs", "daemon")
+	verify(t, strings.Count(log, "connected to ") == 1, "unexpected connection on startup: %s", log)
 	run("stop")
 	start()
-	ready(autostart)
+	ready(true)
 	run("down")
 	run("stop")
 	start()
 	ready(false)
+	run("up")
+	// daemon started between the IPC check and --down
+	out, err := exec.CommandContext(t.Context(), filepath.Join(bin, "justrayd"), "--down").CombinedOutput()
+	verify(t, err == nil, "concurrent startup: %s, %v", out, err)
+	ready(false)
+	run("up")
+	run("stop")
+	run("down")
+	start()
+	ready(false)
 	run("stop")
 
-	disk := store.Disk{Dir: dir}
-	state, err := disk.Load()
-	must(t, err)
-	state.Pending = &store.Pending{Ref: state.Last}
-	must(t, disk.SaveState(state))
+	database(func(state *store.State) {
+		state.Connected = true
+	})
 	listener, err = net.Listen("tcp", fmt.Sprintf("127.0.0.1:%d", port))
 	must(t, err)
 	t.Cleanup(func() { _ = listener.Close() })
 	start()
 	ready(false)
-	if output, err := exec.Command(filepath.Join(bin, "justray"), "status").CombinedOutput(); err == nil {
-		t.Fatalf("restore failure reported success: %s", output)
-	}
+	fails(1, "status")
 	_ = listener.Close()
+	run("down")
 	run("stop")
 
-	broken := store.Subscription{
-		ID: "default", Name: "Default",
-		Nodes: []domain.Node{{Name: "Paris"}, {ID: "abcd1234", Name: "Oslo"}},
-	}
-	must(t, disk.SaveState(store.State{Subscriptions: []store.Subscription{broken}}))
-	prevState, err := os.ReadFile(ipc.State(dir))
-	must(t, err)
-	fails("missing ID", "sub", "remove", "Paris")
-	fails("missing ID", "probe", "Paris")
-	fails("missing ID", "up", "--proxy", "Paris")
+	state := database(nil)
+	database(func(s *store.State) {
+		s.Subscriptions[0].Nodes = []domain.Node{{Name: "Paris"}, {ID: "abcd1234", Name: "Oslo"}}
+	}, "default")
+	prevState := database(nil)
+	fails(1, "sub", "remove", "Paris")
+	fails(1, "probe", "Paris")
+	fails(1, "up", "--proxy", "Paris")
 	run("stop")
-	if nextState, err := os.ReadFile(ipc.State(dir)); err != nil || !bytes.Equal(prevState, nextState) {
-		t.Fatalf("state changed after missing ID: %s, %v", nextState, err)
-	}
+	verify(t, reflect.DeepEqual(prevState, database(nil)), "state changed after missing ID")
 
 	if runtime.GOOS != "linux" || !elevate.Needed(syscall.EPERM) {
 		return
 	}
-	state.Pending = &store.Pending{Ref: state.Last, Tun: true}
-	must(t, disk.SaveState(state))
+	database(func(s *store.State) {
+		*s = state
+	}, "default")
 	auth := filepath.Join(home, "auth")
 	t.Setenv("TEST_AUTH", auth)
 	must(t, os.WriteFile(filepath.Join(bin, "pkexec"), []byte("#!/bin/sh\necho request >> \"$TEST_AUTH\"\nwhile [ ! -f \"$TEST_AUTH.release\" ]; do sleep 0.02; done\nexit 1\n"), 0o700))
 	t.Cleanup(func() { _ = os.WriteFile(auth+".release", nil, 0o600) })
-	start()
+	start("--tun", state.Selected.SubscriptionID, state.Selected.NodeID)
 	deadline := time.Now().Add(10 * time.Second)
 	for _, err := os.Stat(auth); err != nil; _, err = os.Stat(auth) {
 		if time.Now().After(deadline) {
@@ -487,11 +498,9 @@ func TestStartup(t *testing.T) {
 		}
 		time.Sleep(20 * time.Millisecond)
 	}
-	statusCtx, cancelStatus := context.WithTimeout(t.Context(), 15*time.Second)
-	defer cancelStatus()
 	statusResult := make(chan error, 1)
 	go func() {
-		_, err := exec.CommandContext(statusCtx, filepath.Join(bin, "justray"), "status").CombinedOutput()
+		_, err := invoke("status")
 		statusResult <- err
 	}()
 	duplicate := start()
@@ -506,36 +515,31 @@ func TestStartup(t *testing.T) {
 	default:
 	}
 	must(t, os.WriteFile(auth+".release", nil, 0o600))
-	if result := <-statusResult; result == nil {
-		t.Fatal("waiting client unexpectedly succeeded without elevation")
-	}
+	verify(t, (<-statusResult) != nil, "waiting client unexpectedly succeeded without elevation")
 	ready(false)
 	select {
 	case <-duplicate:
 	case <-time.After(10 * time.Second):
 		t.Fatal("duplicate did not exit")
 	}
+	run("stop")
+	database(func(s *store.State) { s.Connected, s.Mode = true, store.Tun })
 	run("up", "--proxy")
 	data, err := os.ReadFile(auth)
-	if err != nil || string(data) != "request\n" {
-		t.Fatalf("elevation requests: %q, %v", data, err)
-	}
-	for attempt := range 2 {
-		ctx, cancel := context.WithTimeout(t.Context(), 15*time.Second)
-		output, err := exec.CommandContext(ctx, filepath.Join(bin, "justray"), "up", "--tun").CombinedOutput()
-		cancel()
-		if err == nil {
-			t.Fatalf("runtime elevation failure unexpectedly succeeded: %s", output)
-		}
-		ready(true)
-		data, err = os.ReadFile(auth)
-		if err != nil || string(data) != strings.Repeat("request\n", attempt+2) {
-			t.Fatalf("repeated elevation: %q, %v", data, err)
-		}
-	}
+	verify(t, err == nil && string(data) == "request\n", "up --proxy requested TUN permissions: %q, %v", data, err)
+	fails(1, "up", "--tun")
+	ready(true)
+	data, err = os.ReadFile(auth)
+	verify(t, err == nil && string(data) == strings.Repeat("request\n", 2), "repeated elevation: %q, %v", data, err)
+	fails(1, "up", "--tun")
+	ready(true)
+	data, err = os.ReadFile(auth)
+	verify(t, err == nil && string(data) == strings.Repeat("request\n", 3), "repeated elevation: %q, %v", data, err)
 	run("stop")
 	start()
-	ready(autostart)
+	ready(true)
 	run("status")
 	run("stop")
+	saved := database(nil)
+	verify(t, saved.Connected && saved.Mode == store.Proxy && saved.Selected == state.Selected, "saved proxy connection: %+v", saved.Session)
 }

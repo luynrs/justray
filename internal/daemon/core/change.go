@@ -3,8 +3,6 @@ package core
 import (
 	"cmp"
 	"context"
-	"errors"
-	"time"
 
 	"github.com/luynrs/justray/internal/daemon/store"
 	"github.com/luynrs/justray/internal/ipc"
@@ -14,27 +12,9 @@ type changeCall struct {
 	done       chan struct{}
 	prevState  store.State
 	prevStatus ipc.Status
-	err        error
 }
 
-var errChanging = errors.New("state change in progress")
-
-func (c *Core) change(ctx context.Context, action func(context.Context) error) error {
-	ctx, cancel := c.context(ctx)
-	defer cancel()
-	call, err := c.begin(ctx, false, action)
-	if err != nil {
-		return err
-	}
-	select {
-	case <-call.done:
-		return call.err
-	case <-ctx.Done():
-		return ctx.Err()
-	}
-}
-
-func (c *Core) context(ctx context.Context) (context.Context, context.CancelFunc) {
+func (c *Core) operationContext(ctx context.Context) (context.Context, context.CancelFunc) {
 	ctx, cancel := context.WithTimeout(ctx, ipc.Timeout)
 	stop := context.AfterFunc(c.ctx, cancel)
 	if c.ctx.Err() != nil {
@@ -46,86 +26,48 @@ func (c *Core) context(ctx context.Context) (context.Context, context.CancelFunc
 	}
 }
 
-func (c *Core) lockChange(ctx context.Context, wait bool) error {
-	for {
-		c.opMu.Lock()
-		if err := cmp.Or(c.ctx.Err(), ctx.Err()); err != nil {
-			c.opMu.Unlock()
-			return err
-		}
-		if c.changing == nil {
-			return nil
-		}
+func (c *Core) change(ctx context.Context, action func(context.Context) error) error {
+	ctx, cancel := c.operationContext(ctx)
+	defer cancel()
+	return c.update(ctx, action)
+}
+
+func (c *Core) update(ctx context.Context, action func(context.Context) error) error {
+	c.stMu.Lock()
+	defer c.stMu.Unlock()
+	if err := c.waitWriterLocked(ctx); err != nil {
+		return err
+	}
+	defer c.publishLocked()
+	return c.writeLocked(ctx, action)
+}
+
+func (c *Core) waitWriterLocked(ctx context.Context) error {
+	for c.changing != nil && ctx.Err() == nil {
 		done := c.changing.done
-		c.opMu.Unlock()
-		if !wait {
-			return errChanging
-		}
+		c.stMu.Unlock()
 		select {
 		case <-done:
 		case <-ctx.Done():
-			return ctx.Err()
 		}
+		c.stMu.Lock()
 	}
+	return cmp.Or(c.ctx.Err(), ctx.Err())
 }
 
-func (c *Core) begin(ctx context.Context, wait bool, action func(context.Context) error) (*changeCall, error) {
-	if err := c.lockChange(ctx, wait); err != nil {
-		return nil, err
-	}
-	c.stMu.Lock()
-	call := &changeCall{done: make(chan struct{}), prevState: c.state, prevStatus: c.conn.Status()}
-	c.changing = call
+// caller publishes the result under stMu
+func (c *Core) writeLocked(ctx context.Context, action func(context.Context) error) error {
+	snapshot := *c.snapshot.Load()
+	snapshot.Status.Busy = true
+	c.changing = &changeCall{done: make(chan struct{}), prevState: c.state, prevStatus: snapshot.Status}
+	c.work.Add(1)
+	c.notifyLocked(&snapshot)
 	c.stMu.Unlock()
-	timer := time.AfterFunc(ipc.Poll, func() {
+	defer func() {
 		c.stMu.Lock()
-		defer c.stMu.Unlock()
-		if c.changing == call {
-			c.publishLocked()
-		}
-	})
-	go func() {
-		call.err = cmp.Or(c.ctx.Err(), ctx.Err())
-		if call.err == nil {
-			call.err = action(ctx)
-		}
-		timer.Stop()
-		c.stMu.Lock()
+		close(c.changing.done)
 		c.changing = nil
-		c.publishLocked()
-		c.stMu.Unlock()
-		close(call.done)
-		c.opMu.Unlock()
+		c.work.Done()
 	}()
-	return call, nil
-}
-
-func (c *Core) drainProbes(ctx context.Context) error {
-	c.stMu.Lock()
-	if err := ctx.Err(); err != nil {
-		c.stMu.Unlock()
-		return err
-	}
-	probes := c.cancelProbes()
-	c.stMu.Unlock()
-	if len(probes) == 0 {
-		return nil
-	}
-	return c.external(func() error {
-		for probe := range probes {
-			select {
-			case <-probe.done:
-			case <-ctx.Done():
-				return ctx.Err()
-			}
-		}
-		return cmp.Or(c.ctx.Err(), ctx.Err())
-	})
-}
-
-func (c *Core) external(action func() error) error {
-	c.opMu.Unlock()
-	err := action()
-	c.opMu.Lock()
-	return err
+	return action(ctx)
 }

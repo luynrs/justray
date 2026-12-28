@@ -9,6 +9,7 @@ import (
 	"net"
 	"time"
 
+	"github.com/luynrs/justray/internal/daemon/core"
 	"github.com/luynrs/justray/internal/domain"
 	"github.com/luynrs/justray/internal/ipc"
 	"github.com/luynrs/justray/internal/version"
@@ -37,17 +38,18 @@ func (s *Server) handle(conn net.Conn) {
 		return
 	case "Shutdown":
 		_ = reply(conn, nil, nil)
-		select {
-		case s.stop <- struct{}{}:
-		default:
-		}
+		s.cancel(nil)
 		return
 	}
 	if req.Version != version.Version {
 		_ = reply(conn, nil, ipc.ErrVersion)
 		return
 	}
-	if req.Method == "Snapshot" {
+	switch req.Method {
+	case "Current":
+		_ = reply(conn, s.core.Current(), nil)
+		return
+	case "Snapshot":
 		_ = reply(conn, s.core.Snapshot(), nil)
 		return
 	}
@@ -63,12 +65,14 @@ func (s *Server) handle(conn net.Conn) {
 		}
 		return
 	}
-	ctx, cancel := context.WithTimeout(s.ctx, ipc.Timeout)
+	ctx, cancel := context.WithCancel(s.ctx)
 	defer cancel()
 	go drain(conn, cancel)
 	result, err := s.dispatch(ctx, req)
 	_ = reply(conn, result, err)
-	s.core.RequestRestart(err)
+	if _, ok := err.(*core.ElevationRequired); ok {
+		s.cancel(err)
+	}
 }
 
 func (s *Server) dispatch(ctx context.Context, req ipc.Request) (any, error) {
@@ -92,14 +96,17 @@ func (s *Server) dispatch(ctx context.Context, req ipc.Request) (any, error) {
 	case "Connect":
 		return nil, s.core.Connect(ctx, a.NodeID, a.SubscriptionID, a.Tun)
 	case "Disconnect":
-		return nil, s.core.Disconnect(ctx)
+		return s.core.Disconnect(ctx)
 	case "SetTun":
 		if a.Tun == nil {
 			return nil, errors.New("missing TUN mode")
 		}
 		return nil, s.core.SetTun(ctx, *a.Tun)
 	case "SetSettings":
-		return nil, s.core.SetSettings(ctx, a.PreviousSettings, a.Settings)
+		if a.Settings == nil {
+			return nil, errors.New("missing settings")
+		}
+		return nil, s.core.SetSettings(ctx, a.IfMatch, *a.Settings)
 	case "SetCollapsed":
 		return nil, s.core.SetCollapsed(ctx, a.SubscriptionID, a.Collapsed)
 	}
@@ -127,12 +134,10 @@ func (s *Server) watch(conn net.Conn) {
 }
 
 func reply(conn net.Conn, result any, err error) error {
-	resp := ipc.Response{Version: version.Version, Success: true}
+	resp := ipc.Response[any]{Version: version.Version, Success: err == nil}
 	if err == nil {
-		resp.Result, err = json.Marshal(result)
-	}
-	if err != nil {
-		resp.Success = false
+		resp.Result = result
+	} else {
 		resp.Error = &ipc.Error{Type: ipc.ErrorType(err), Message: err.Error()}
 	}
 	if err := conn.SetWriteDeadline(time.Now().Add(ipc.Timeout)); err != nil {

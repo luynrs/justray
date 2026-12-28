@@ -13,6 +13,11 @@ import (
 
 func link(uri string, protocol domain.Proto) (domain.Node, error) {
 	parsedURL, err := url.Parse(uri)
+	if protocol == domain.HTTP && (err != nil || parsedURL.Host == "" ||
+		parsedURL.Path != "" && parsedURL.Path != "/" ||
+		parsedURL.User == nil && (parsedURL.Port() == "" || parsedURL.Fragment == "")) {
+		return domain.Node{}, ErrNotLink
+	}
 	if err != nil {
 		return domain.Node{}, fmt.Errorf("%s: %w", protocol, err)
 	}
@@ -49,10 +54,13 @@ func link(uri string, protocol domain.Proto) (domain.Node, error) {
 		node.PacketEncoding = param(query, "packetEncoding", "packet_encoding", "packet-encoding")
 		publicKey := param(query, "pbk", "publicKey", "public_key", "pubkey")
 		security := strings.ToLower(query.Get("security"))
-		if security == "" && publicKey != "" {
-			security = "reality"
-		} else if security == "" && (truthy(query.Get("tls")) || query.Get("sni") != "") {
-			security = "tls"
+		if security == "" {
+			switch {
+			case publicKey != "":
+				security = "reality"
+			case truthy(query.Get("tls")) || query.Get("sni") != "":
+				security = "tls"
+			}
 		}
 		switch security {
 		case "reality":
@@ -92,8 +100,8 @@ func link(uri string, protocol domain.Proto) (domain.Node, error) {
 		auth, _ := url.PathUnescape(strings.TrimPrefix(parsedURL.User.String(), ":"))
 		node.Auth.Password = cmp.Or(auth, param(query, "auth", "password"))
 		node.TLS = tls(query, host)
-		password := param(query, "obfs-password", "obfs_password", "obfs-param", "obfsparam")
-		node.Obfs, node.ObfsPassword = hysteria2Obfs(query.Get("obfs"), password)
+		obfsPassword := param(query, "obfs-password", "obfs_password", "obfs-param", "obfsparam")
+		node.Obfs, node.ObfsPassword = hysteria2Obfs(query.Get("obfs"), obfsPassword)
 	case domain.HTTP, domain.SOCKS:
 		node.Auth.Username = parsedURL.User.Username()
 		node.Auth.Password, _ = parsedURL.User.Password()
@@ -106,8 +114,8 @@ func link(uri string, protocol domain.Proto) (domain.Node, error) {
 	case domain.TUIC:
 		// tuic v5
 		node.Auth.UUID = parsedURL.User.Username()
-		password, _ := parsedURL.User.Password()
-		node.Auth.Password = cmp.Or(password, query.Get("password"))
+		userPassword, _ := parsedURL.User.Password()
+		node.Auth.Password = cmp.Or(userPassword, query.Get("password"))
 		node.TLS = tls(query, host)
 		if len(node.TLS.ALPN) == 0 {
 			node.TLS.ALPN = []string{"h3"}

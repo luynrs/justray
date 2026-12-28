@@ -29,7 +29,7 @@ var subAddCmd = &cobra.Command{
 }
 
 func (a *app) add(cmd *cobra.Command, args []string) error {
-	if err := a.connect(cmd.Context(), true, cmd.ErrOrStderr()); err != nil {
+	if _, err := a.open(cmd); err != nil {
 		return err
 	}
 	stop := a.spin("Fetching subscription")
@@ -38,30 +38,12 @@ func (a *app) add(cmd *cobra.Command, args []string) error {
 	if err != nil {
 		return err
 	}
-	snapshot, err := a.snapshot(cmd.Context())
-	if err != nil {
-		a.warn(err.Error())
-	}
-	if sub.Refreshable {
+	if sub.AddedNodeID != "" {
+		a.done("Added node to " + a.clean(sub.Name))
+		fields([2]string{"Node ID", shortID(sub.AddedNodeID)}, [2]string{"Nodes", strconv.Itoa(sub.NodeCount)})
+	} else {
 		a.done("Added " + a.clean(sub.Name))
 		a.showSubscription(sub)
-		return nil
-	}
-	a.done("Added node to " + a.clean(sub.Name))
-	count := [2]string{"Nodes", strconv.Itoa(sub.NodeCount)}
-	// nodes follow subscription order, other clients may append more
-	i := sub.NodeCount - 1
-	for _, group := range snapshot.Subscriptions {
-		if group.SubscriptionID == sub.SubscriptionID {
-			break
-		}
-		i += group.NodeCount
-	}
-	nodes := snapshot.Nodes
-	if i >= 0 && i < len(nodes) && nodes[i].SubscriptionID == sub.SubscriptionID && nodes[i].NodeID != "" {
-		fields([2]string{"Node ID", shortID(nodes[i].NodeID)}, count)
-	} else {
-		fields(count)
 	}
 	return nil
 }

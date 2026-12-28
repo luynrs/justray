@@ -244,9 +244,9 @@ func (s *Model) navigate(motion navigation.Motion) {
 			s.reveal()
 		}
 	case navigation.Scroll:
-		s.scrollBy(motion.Distance(s.height, s.total()))
+		s.scrollBy(motion.Distance(s.height, s.contentHeight()))
 	default:
-		cursor, scroll := motion.Selection(s.cursor, s.count(), s.height, s.total(), func(i int) int {
+		cursor, scroll := motion.Selection(s.cursor, s.count(), s.height, s.contentHeight(), func(i int) int {
 			return s.bounds(i).start
 		})
 		if motion.Action != navigation.Move || cursor != s.cursor {

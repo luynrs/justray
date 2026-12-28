@@ -13,8 +13,6 @@ import (
 	"github.com/luynrs/justray/internal/domain"
 )
 
-var errUnsupported = errors.New("unsupported protocol")
-
 type parseResult struct {
 	nodes   []domain.Node
 	skipped map[string]int
@@ -95,14 +93,10 @@ func ParseSubscription(raw []byte) ([]domain.Node, string, error) {
 		if line == "" || line[0] == '#' || strings.HasPrefix(line, "//") {
 			continue
 		}
-		if !IsLink(line) {
-			scheme, _, found := strings.Cut(line, "://")
-			if found && !strings.EqualFold(scheme, "http") && !strings.EqualFold(scheme, "https") {
-				r.add(domain.Node{}, errUnsupported)
-			}
-			continue
+		node, err := parse(line)
+		if err != ErrNotLink {
+			r.add(node, err)
 		}
-		r.add(parse(line))
 	}
 	return r.finish()
 }

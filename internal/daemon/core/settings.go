@@ -4,131 +4,93 @@ import (
 	"cmp"
 	"context"
 	"errors"
-	"slices"
 	"time"
 
-	"github.com/luynrs/justray/internal/daemon/store"
 	"github.com/luynrs/justray/internal/domain"
 	"github.com/luynrs/justray/internal/platform/autostart"
 )
 
-func (c *Core) SetSettings(ctx context.Context, prev, next domain.Settings) error {
+func (c *Core) SetSettings(ctx context.Context, ifMatch string, next domain.Settings) error {
+	next, err := next.Normalize()
+	if err != nil {
+		return err
+	}
 	return c.change(ctx, func(ctx context.Context) error {
-		next, err := next.Normalize()
-		if err != nil {
+		if status, err := systemAutostart(ctx, ""); err == nil {
+			c.setAutostartStatus(status)
+		} else if next.Autostart != "" && next.Autostart != c.state.Settings.Autostart {
 			return err
+		}
+		prev := c.state.Settings
+		if hash, err := prev.Hash(); err != nil {
+			return err
+		} else if hash != ifMatch {
+			return errors.New("settings conflict")
+		}
+		next.Autostart = cmp.Or(next.Autostart, prev.Autostart)
+		if prev.Equal(next) {
+			return nil
 		}
 
-		state := c.current()
-		if value, err := c.autostart(ctx, ""); err == nil {
-			state.Settings.Autostart = value
-		} else if next.Autostart != "" && next.Autostart != state.Settings.Autostart {
-			return err
+		networkChanged := prev.LogLevel != next.LogLevel ||
+			prev.Connection != next.Connection || !prev.Routing.Equal(next.Routing)
+		save := func() error { return c.saveSettings(ctx, prev, next) }
+		if networkChanged && c.conn.Status().Connected {
+			state := c.state
+			state.Settings = next
+			return c.applyConnection(ctx, &state, false, save)
 		}
-		next.Autostart = cmp.Or(next.Autostart, state.Settings.Autostart)
-		switch {
-		case !prev.Equal(state.Settings):
-			err = errors.New("settings conflict")
-		case prev.Equal(next):
-			return nil
-		default:
-			state.Settings, err = c.applySettings(ctx, state, next)
+		if networkChanged || prev.ProbeURL != next.ProbeURL {
+			c.cancelProbes()
 		}
-		c.stMu.Lock()
-		c.state.Settings = state.Settings
-		c.stMu.Unlock()
-		return err
+		return save()
 	})
 }
 
-func (c *Core) applySettings(ctx context.Context, state store.State, next domain.Settings) (domain.Settings, error) {
-	prev := state.Settings
-	local := prev
-	local.Emoji, local.ForceTTY, local.Details = next.Emoji, next.ForceTTY, next.Details
-	local.RefreshEvery, local.Autostart = next.RefreshEvery, next.Autostart
-	if local.Equal(next) {
-		return c.saveSettings(ctx, prev, next)
-	}
-
-	if err := c.drainProbes(ctx); err != nil {
-		return prev, err
-	}
-	status := c.conn.Status()
-	if !status.Connected {
-		return c.saveSettings(ctx, prev, next)
-	}
-	node, _, err := find(state.Subscriptions, status.NodeRef)
-	if err != nil {
-		return prev, err
-	}
-	if err = c.apply(ctx, node, status, next); err == nil {
-		state.Settings, err = c.saveSettings(ctx, prev, next)
-	}
-	if err != nil {
-		err = rollbackError(err, "restore settings", c.apply(context.WithoutCancel(ctx), node, status, state.Settings))
-	}
-	return state.Settings, err
-}
-
-func (c *Core) saveSettings(ctx context.Context, prev, next domain.Settings) (domain.Settings, error) {
-	changed := prev.Autostart != next.Autostart
+func (c *Core) saveSettings(ctx context.Context, prev, next domain.Settings) error {
+	autostartChanged := prev.Autostart != next.Autostart
 	var err error
-	if changed {
-		_, err = c.autostart(ctx, next.Autostart)
+	if autostartChanged {
+		_, err = systemAutostart(ctx, next.Autostart)
 	}
 	if err = cmp.Or(err, ctx.Err()); err == nil {
-		err = c.store.SaveConfig(next)
+		config := prev
+		config.Autostart = next.Autostart // ignore os-managed autostart when comparing configs
+		if !config.Equal(next) {
+			err = c.store.SaveConfig(next)
+		}
 	}
 	if err == nil {
-		return next, nil
-	}
-
-	if changed {
+		c.stMu.Lock()
+		c.state.Settings = next
+		c.stMu.Unlock()
+	} else if autostartChanged {
 		ctx = context.WithoutCancel(ctx)
-		if _, restoreErr := c.autostart(ctx, prev.Autostart); restoreErr != nil {
+		if _, restoreErr := systemAutostart(ctx, prev.Autostart); restoreErr != nil {
 			err = rollbackError(err, "restore autostart", restoreErr)
-			var readErr error
-			prev.Autostart, readErr = c.autostart(ctx, "")
+			status, readErr := systemAutostart(ctx, "")
+			c.setAutostartStatus(status)
 			err = rollbackError(err, "read autostart status", readErr)
 		}
 	}
-	return prev, err
+	return err
 }
 
-func (c *Core) autostart(ctx context.Context, value string) (string, error) {
+func (c *Core) setAutostartStatus(status string) {
+	c.stMu.Lock()
+	c.state.Settings.Autostart = status
+	c.stMu.Unlock()
+}
+
+// an empty value reads the current state without changing it
+func systemAutostart(ctx context.Context, value string) (string, error) {
 	if err := ctx.Err(); err != nil {
 		return "", err
 	}
 	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
-	err := c.external(func() error {
-		if value != "" {
-			return autostart.Set(ctx, value == "on")
-		}
-		var err error
-		value, err = autostart.Current(ctx)
-		return err
-	})
-	return value, err
-}
-
-func (c *Core) SetCollapsed(ctx context.Context, id string, collapsed *bool) error {
-	if err := c.lockChange(ctx, true); err != nil {
-		return err
+	if value == "" {
+		return autostart.Current(ctx)
 	}
-	defer c.opMu.Unlock()
-	next := c.current()
-	if _, err := subIndex(next.Subscriptions, id); err != nil {
-		return err
-	}
-	i := slices.Index(next.Collapsed, id)
-	if collapsed != nil && (i >= 0) == *collapsed {
-		return nil
-	}
-	if i < 0 {
-		next.Collapsed = append(next.Collapsed, id)
-	} else {
-		next.Collapsed = slices.Delete(next.Collapsed, i, i+1)
-	}
-	return c.commit(next)
+	return value, autostart.Set(ctx, value == "on")
 }

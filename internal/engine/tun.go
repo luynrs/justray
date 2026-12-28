@@ -39,9 +39,9 @@ func (t *managedTun) init(ctx context.Context) error {
 	defer t.mu.Unlock()
 
 	if managed, loaded := service.FromContext[adapter.OutboundManager](ctx).Outbound(tagProxy); loaded {
-		if runtime := managed.(*proxyOutbound).current.Load(); runtime != nil {
+		if rt := managed.(*proxyOutbound).current.Load(); rt != nil {
 			ctx = service.ExtendContext(ctx)
-			service.MustRegister[adapter.EndpointManager](ctx, runtime.endpoints)
+			service.MustRegister[adapter.EndpointManager](ctx, rt.endpoints)
 		}
 	}
 	scope := adapter.NewScope(ctx, t.logger)

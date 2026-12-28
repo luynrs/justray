@@ -25,17 +25,16 @@ type Row struct {
 }
 
 func (r Row) Removable() bool {
-	return r.Kind == Header || r.Kind == Node && r.Sub.SubscriptionID == "default" && !r.Sub.Refreshable
+	return r.Kind == Header || r.Kind == Node && r.Sub.SubscriptionID == domain.DefaultSubscriptionID && !r.Sub.Refreshable
 }
 
 type Data struct {
-	Collapsed []string
-	Status    ipc.Status
-	Live      bool
-	Terminal  style.Terminal
-	Emoji     bool
-	Spinner   string
-	Details   domain.Details
+	Status   ipc.Status
+	Live     bool
+	Terminal style.Terminal
+	Emoji    bool
+	Spinner  string
+	Details  domain.Details
 }
 
 func (d Data) active(n ipc.Node) bool {
@@ -43,9 +42,9 @@ func (d Data) active(n ipc.Node) bool {
 }
 
 type Group struct {
-	Sub    *ipc.Subscription
-	Nodes  []*ipc.Node
-	search []string
+	Sub        *ipc.Subscription
+	Nodes      []*ipc.Node
+	searchText []string
 }
 
 func Groups(subs []ipc.Subscription, nodes []ipc.Node) []Group {
@@ -72,9 +71,11 @@ type List struct {
 func (d Data) List(groups []Group, query string) List {
 	query = strings.ToLower(strings.TrimSpace(query))
 	capacity := len(groups)
-	if query == "" && len(d.Collapsed) == 0 {
+	if query == "" {
 		for i := range groups {
-			capacity += len(groups[i].Nodes)
+			if !groups[i].Sub.Collapsed {
+				capacity += len(groups[i].Nodes)
+			}
 		}
 	}
 	rows := make([]Row, 0, capacity+2*len(groups))
@@ -82,7 +83,7 @@ func (d Data) List(groups []Group, query string) List {
 	for i := range groups {
 		group := &groups[i]
 		sub := group.Sub
-		start, first := len(rows), len(selectable)
+		rowsStart, selectableStart := len(rows), len(selectable)
 		if len(rows) > 0 {
 			rows = append(rows, Row{Kind: Gap})
 		}
@@ -92,16 +93,19 @@ func (d Data) List(groups []Group, query string) List {
 		if sub.Refreshable {
 			rows = append(rows, Row{Kind: Meta, Sub: sub})
 		}
-		filtered := query != "" && !strings.Contains(strings.ToLower(sub.Name), query)
-		collapsed := query == "" && slices.Contains(d.Collapsed, sub.SubscriptionID)
-		if filtered && group.search == nil {
-			group.search = make([]string, len(group.Nodes))
+		filterNodes := query != "" && !strings.Contains(strings.ToLower(sub.Name), query)
+		collapsed := query == "" && sub.Collapsed
+		if collapsed && (!d.Live || !d.Status.Connected || d.Status.NodeRef.SubscriptionID != sub.SubscriptionID) {
+			continue
+		}
+		if filterNodes && group.searchText == nil {
+			group.searchText = make([]string, len(group.Nodes))
 			for j, node := range group.Nodes {
-				group.search[j] = strings.ToLower(node.Name + " " + node.Protocol + " " + node.Server)
+				group.searchText[j] = strings.ToLower(node.Name + " " + node.Protocol + " " + node.Server)
 			}
 		}
 		for j, node := range group.Nodes {
-			if filtered && !strings.Contains(group.search[j], query) {
+			if filterNodes && !strings.Contains(group.searchText[j], query) {
 				continue
 			}
 			if !collapsed || d.active(*node) {
@@ -109,15 +113,15 @@ func (d Data) List(groups []Group, query string) List {
 				rows = append(rows, Row{Kind: Node, Sub: sub, Node: node})
 			}
 		}
-		if filtered && len(selectable) == first+1 {
-			rows = rows[:start]
-			selectable = selectable[:first]
+		if filterNodes && len(selectable) == selectableStart+1 {
+			rows = rows[:rowsStart]
+			selectable = selectable[:selectableStart]
 		}
 	}
 	return List{Rows: rows, Selectable: selectable}
 }
 
-func (l List) Position(cursor int) int {
+func (l List) RowAtCursor(cursor int) int {
 	if cursor >= 0 && cursor < len(l.Selectable) {
 		return l.Selectable[cursor]
 	}
@@ -125,8 +129,8 @@ func (l List) Position(cursor int) int {
 }
 
 func (l List) At(cursor int) (Row, bool) {
-	if position := l.Position(cursor); position >= 0 {
-		return l.Rows[position], true
+	if row := l.RowAtCursor(cursor); row >= 0 {
+		return l.Rows[row], true
 	}
 	return Row{}, false
 }
@@ -144,12 +148,12 @@ func (l List) Reveal(cursor, scroll, height int) (int, int) {
 	return cursor, min(max(scroll, pos-height+1), pos)
 }
 
-func (l List) Point(i int) (int, bool) {
-	if i < 0 || i >= len(l.Rows) {
+func (l List) CursorAtRow(row int) (int, bool) {
+	if row < 0 || row >= len(l.Rows) {
 		return 0, false
 	}
-	if l.Rows[i].Kind == Meta {
-		i--
+	if l.Rows[row].Kind == Meta {
+		row--
 	}
-	return slices.BinarySearch(l.Selectable, i)
+	return slices.BinarySearch(l.Selectable, row)
 }

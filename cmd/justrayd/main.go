@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"errors"
+	"fmt"
 	"net"
 	"os"
 	"os/signal"
@@ -12,6 +13,7 @@ import (
 	"syscall"
 	"time"
 
+	berrors "github.com/sagernet/bbolt/errors"
 	"github.com/sagernet/sing-box/log"
 
 	"github.com/luynrs/justray/internal/daemon/connection"
@@ -19,6 +21,7 @@ import (
 	"github.com/luynrs/justray/internal/daemon/server"
 	"github.com/luynrs/justray/internal/daemon/store"
 	"github.com/luynrs/justray/internal/daemon/subscription"
+	"github.com/luynrs/justray/internal/domain"
 	"github.com/luynrs/justray/internal/ipc"
 	"github.com/luynrs/justray/internal/platform/elevate"
 	"github.com/luynrs/justray/internal/platform/lock"
@@ -30,54 +33,99 @@ func main() {
 	if err != nil {
 		log.Fatal("cannot find config directory: ", err)
 	}
+	if len(os.Args) == 2 && os.Args[1] == "--down" {
+		changed, err := store.Disconnect(dir)
+		// daemon started after the client's IPC check
+		if errors.Is(err, berrors.ErrTimeout) {
+			changed, err = ipc.New(ipc.Socket(dir)).Disconnect(context.Background())
+		}
+		if err != nil {
+			_, _ = fmt.Fprintln(os.Stderr, err)
+			os.Exit(1)
+		}
+		fmt.Println(changed)
+		return
+	}
 	if err := ipc.EnsureDir(dir); err != nil {
 		log.Fatal("cannot create config directory: ", err)
 	}
 	logFile := setupLog(dir)
 	defer lock.Close(logFile)
 	socket := ipc.Socket(dir)
-	for {
-		listener, unlock, err := server.Listen(socket)
-		if errors.Is(err, server.ErrRunning) {
-			log.Info(err)
-			return
-		}
-		if err != nil {
-			log.Fatal("cannot listen on ", socket, ": ", err)
-		}
-		for _, path := range []string{ipc.DaemonLog(dir), ipc.EngineLog(dir)} {
-			if err := ipc.ClearLog(path); err != nil {
-				log.Warn("cannot clear log: ", path, ": ", err)
-			}
-		}
+	reservation, err := run(dir, socket)
+	if errors.Is(err, server.ErrRunning) {
+		log.Info(err)
+	} else if err != nil {
+		log.Fatal("daemon failed: ", err)
+	} else if reservation != nil {
+		waitElevated(socket, reservation)
+	}
+}
 
-		ctx, cancel := context.WithCancel(context.Background())
-		app, err := core.New(ctx, store.Disk{Dir: dir}, connection.New(ctx, dir, nil), subscription.New(ctx))
-		if err != nil {
-			cancel()
-			_ = listener.Close()
-			unlock()
-			log.Fatal("cannot start: ", err)
-		}
-		srv := server.New(ctx, app)
-		reservation := restore(app, socket)
-		var restart bool
-		if reservation == nil {
-			restart, err = serve(listener, srv, app)
-		}
-		cancel()
-		shutdown(listener, srv, app, restart || reservation != nil)
-		unlock()
-		if reservation != nil {
-			waitElevated(socket, reservation)
-		}
-		if err != nil {
-			log.Fatal("cannot serve: ", err)
-		}
-		if !restart {
-			return
+func run(dir, socket string) (*os.File, error) {
+	listener, unlock, err := server.Listen(socket)
+	if err != nil {
+		return nil, err
+	}
+	defer unlock()
+	defer func() { _ = listener.Close() }()
+	for _, path := range []string{ipc.DaemonLog(dir), ipc.EngineLog(dir)} {
+		if err := ipc.ClearLog(path); err != nil {
+			log.Warn("cannot clear log: ", path, ": ", err)
 		}
 	}
+	var target domain.NodeRef
+	if len(os.Args) == 4 && os.Args[1] == "--tun" {
+		target = domain.NodeRef{SubscriptionID: os.Args[2], NodeID: os.Args[3]}
+	}
+	var elevationErr error
+	for {
+		err := serve(dir, listener, target, elevationErr)
+		request, ok := err.(*core.ElevationRequired)
+		if !ok {
+			return nil, err
+		}
+		reservation, err := restartElevated(socket, request.Target)
+		if err == nil {
+			return reservation, nil
+		}
+		target, elevationErr = domain.NodeRef{}, err
+	}
+}
+
+func serve(dir string, listener *net.UnixListener, target domain.NodeRef, elevationErr error) error {
+	db, err := store.Open(dir)
+	if err != nil {
+		return err
+	}
+	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
+	defer stop()
+	app, err := core.New(ctx, db, connection.New(ctx, dir, nil), subscription.New(ctx))
+	if err != nil {
+		return errors.Join(err, db.Close())
+	}
+	if elevationErr != nil || len(os.Args) != 2 || os.Args[1] != "--no-restore" {
+		err = app.Restore(target, elevationErr)
+	}
+	if err == nil {
+		log.Info("listening on ", listener.Addr(), " (version ", version.Version, ")")
+		srv := server.New(ctx, app)
+		done := make(chan error, 1)
+		go func() { done <- srv.Serve(listener) }()
+		<-srv.Done()
+		timer := time.AfterFunc(ipc.Wait, func() { log.Fatal("shutdown timed out") })
+		defer timer.Stop()
+		err = <-done
+		if ctx.Err() != nil {
+			log.Info("shutting down: ", context.Cause(ctx))
+			err = nil
+		}
+	}
+	app.Shutdown()
+	if closeErr := db.Close(); closeErr != nil {
+		return errors.Join(err, closeErr)
+	}
+	return err
 }
 
 func setupLog(dir string) *os.File {
@@ -107,15 +155,8 @@ func setupLog(dir string) *os.File {
 	return logFile
 }
 
-func restore(app *core.Core, socket string) *os.File {
-	err := app.Restore()
-	if err == nil {
-		return nil
-	}
-	if !errors.Is(err, ipc.ErrElevate) {
-		log.Fatal("cannot restore state: ", err)
-	}
-	log.Info("restoring TUN requires elevation")
+func restartElevated(socket string, target domain.NodeRef) (*os.File, error) {
+	log.Info("requesting TUN permissions")
 	path := socket + ".elevation.lock"
 	reservation, err := lock.Acquire(path)
 	for deadline := time.Now().Add(ipc.Timeout); errors.Is(err, lock.ErrLocked) && time.Now().Before(deadline); {
@@ -123,14 +164,13 @@ func restore(app *core.Core, socket string) *os.File {
 		reservation, err = lock.Acquire(path)
 	}
 	if err != nil {
-		log.Fatal("cannot reserve elevation: ", err)
+		return nil, err
 	}
-	if err := elevate.Restart(reservation); err != nil {
+	if err := elevate.Restart(reservation, "--tun", target.SubscriptionID, target.NodeID); err != nil {
 		lock.Close(reservation)
-		app.RestoreFailed(err)
-		return nil
+		return nil, err
 	}
-	return reservation
+	return reservation, nil
 }
 
 func waitElevated(socket string, reservation *os.File) {
@@ -142,46 +182,6 @@ func waitElevated(socket string, reservation *os.File) {
 	}
 	if err := ctx.Err(); err != nil {
 		log.Fatal("cannot start elevated daemon: ", err)
-	}
-}
-
-func serve(listener net.Listener, srv *server.Server, app *core.Core) (bool, error) {
-	log.Info("listening on ", listener.Addr(), " (version ", version.Version, ")")
-	sig := make(chan os.Signal, 1)
-	signal.Notify(sig, syscall.SIGINT, syscall.SIGTERM)
-	defer signal.Stop(sig)
-	go srv.AutoRefresh()
-	served := make(chan error, 1)
-	go func() { served <- srv.Serve(listener) }()
-	select {
-	case s := <-sig:
-		log.Info("shutting down on ", s)
-	case <-app.RestartRequested():
-		log.Info("shutting down for elevation")
-		return true, nil
-	case <-srv.ShutdownRequested():
-		log.Info("shutting down on request")
-	case err := <-served:
-		return false, err
-	}
-	return false, nil
-}
-
-func shutdown(listener net.Listener, srv *server.Server, app *core.Core, restart bool) {
-	done := make(chan struct{})
-	go func() {
-		_ = listener.Close()
-		srv.Shutdown()
-		app.Shutdown()
-		close(done)
-	}()
-	select {
-	case <-done:
-	case <-time.After(ipc.Wait):
-		if restart {
-			log.Fatal("shutdown timed out during elevation")
-		}
-		log.Warn("shutdown timed out")
 	}
 }
 

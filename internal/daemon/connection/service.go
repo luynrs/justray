@@ -33,18 +33,7 @@ func New(ctx context.Context, dir string, newEngine func(context.Context, string
 	return &Service{logPath: path, eng: newEngine(ctx, path)}
 }
 
-func (s *Service) Connect(ctx context.Context, n domain.Node, ref domain.NodeRef, settings domain.Settings, tun bool) error {
-	return s.apply(ctx, n, ref, settings, tun, true)
-}
-
-func (s *Service) Apply(ctx context.Context, n domain.Node, ref domain.NodeRef, settings domain.Settings, tun bool) error {
-	return s.apply(ctx, n, ref, settings, tun, false)
-}
-
-func (s *Service) Disconnect(ctx context.Context) error {
-	if err := ctx.Err(); err != nil {
-		return err
-	}
+func (s *Service) Disconnect() error {
 	name := s.Status().NodeName
 	if err := s.stop(); err != nil {
 		return err
@@ -98,45 +87,40 @@ func (s *Service) setStatus(status ipc.Status) {
 	s.statusMu.Unlock()
 }
 
-func (s *Service) apply(ctx context.Context, n domain.Node, ref domain.NodeRef, settings domain.Settings, tun, resetStarted bool) error {
+func (s *Service) Apply(ctx context.Context, ref domain.NodeRef, spec engine.Spec, startedAt time.Time) error {
 	s.engMu.Lock()
 	defer s.engMu.Unlock()
 	if err := ctx.Err(); err != nil {
 		return err
 	}
-	if n.TLS != nil && n.TLS.Insecure {
+	if spec.Node.TLS != nil && spec.Node.TLS.Insecure {
 		return errors.New("insecure TLS is not supported")
 	}
 
-	prev := s.Status()
-	started := prev.StartedAt
 	creating := !s.eng.Running()
-
 	if creating {
 		if err := ipc.ClearLog(s.logPath); err != nil {
 			log.Warn("cannot clear engine log: ", err)
 		}
 	}
-	if err := s.eng.Apply(ctx, engine.Spec{Node: n, Settings: settings, Tun: tun}); err != nil {
+	if err := s.eng.Apply(ctx, spec); err != nil {
 		if creating {
 			err = errors.Join(err, s.eng.Stop())
 		}
 		if !s.eng.Running() {
 			s.setStatus(ipc.Status{})
 		}
-		if tun && elevate.Needed(err) {
+		if spec.Tun && elevate.Needed(err) {
 			return ipc.ErrElevate
 		}
 		return err
 	}
 
-	if resetStarted || started.IsZero() {
-		started = time.Now()
+	if startedAt.IsZero() {
+		startedAt = time.Now()
+		log.Info("connected to ", spec.Node.Name, " (", outbound.ProtocolName(spec.Node), ", ", domain.ServerAddress(spec.Node.Server, spec.Node.Port), ")")
 	}
-	s.setStatus(ipc.Status{Connected: true, NodeRef: ref, NodeName: n.Name, StartedAt: started, Tun: tun, Port: settings.Port})
-	if prev.NodeRef != ref || resetStarted {
-		log.Info("connected to ", n.Name, " (", outbound.ProtocolName(n), ", ", domain.ServerAddress(n.Server, n.Port), ")")
-	}
+	s.setStatus(ipc.Status{Connected: true, NodeRef: ref, NodeName: spec.Node.Name, StartedAt: startedAt, Tun: spec.Tun, Port: spec.Settings.Port})
 	return nil
 }
 

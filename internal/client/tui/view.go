@@ -44,7 +44,7 @@ func (m *Model) content() string {
 		if m.dialog != nil {
 			body = m.dialog.View()
 		} else {
-			body = m.tree()
+			body = m.treeView()
 		}
 		content = style.Fit(content+"\n\n"+body, m.h-footerLines) + "\n\n" + m.footer() + "\n"
 		err := m.err
@@ -80,7 +80,7 @@ func (m *Model) title() string {
 	return style.Clip(style.Flush(style.Title(), right, m.w), m.w)
 }
 
-func (m *Model) tree() string {
+func (m *Model) treeView() string {
 	data := m.data()
 	h := m.height()
 	rows := m.list.Rows
@@ -89,10 +89,10 @@ func (m *Model) tree() string {
 
 	switch {
 	case len(rows) > 0:
-		cursor := m.list.Position(m.cursor)
+		selectedRow := m.list.RowAtCursor(m.cursor)
 		for i, r := range rows[m.scroll:min(m.scroll+h, len(rows))] {
 			pos := m.scroll + i
-			selected := pos == cursor || r.Kind == tree.Meta && pos == cursor+1
+			selected := pos == selectedRow || r.Kind == tree.Meta && pos == selectedRow+1
 			lines = append(lines, style.Clip(data.Render(r, selected, m.w), m.w))
 		}
 	case m.filter.Value() != "":
@@ -138,7 +138,7 @@ func (m *Model) footer() string {
 	return style.Pad(status, m.w-hintWidth) + hint
 }
 
-func (m *Model) footerHint() (hint string, help bool) {
+func (m *Model) footerHint() (hint string, helpLink bool) {
 	switch {
 	case m.activeModal != modalNone:
 		return m.terminal.KeyHints(m.w, [2]string{"esc", "cancel"}), false

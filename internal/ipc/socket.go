@@ -19,8 +19,8 @@ func Dir() (string, error) {
 }
 
 func EnsureDir(dir string) error {
-	for _, sub := range []string{"logs", "ipc"} {
-		if err := os.MkdirAll(filepath.Join(dir, sub), 0o700); err != nil {
+	for _, name := range []string{"logs", "ipc"} {
+		if err := os.MkdirAll(filepath.Join(dir, name), 0o700); err != nil {
 			return err
 		}
 	}
@@ -30,8 +30,6 @@ func EnsureDir(dir string) error {
 func Socket(dir string) string    { return filepath.Join(dir, "ipc", "justrayd.sock") }
 func DaemonLog(dir string) string { return filepath.Join(dir, "logs", "daemon.log") }
 func EngineLog(dir string) string { return filepath.Join(dir, "logs", "engine.log") }
-func Config(dir string) string    { return filepath.Join(dir, "config.json") }
-func State(dir string) string     { return filepath.Join(dir, "state.json") }
 
 func OpenLog(path string) (*os.File, error) {
 	file, err := lock.Open(path, os.O_CREATE|os.O_WRONLY|os.O_APPEND)
@@ -56,13 +54,28 @@ func ClearLog(path string) error {
 	return errors.Join(file.Truncate(0), file.Close())
 }
 
-func Chown(path string, file *os.File) error {
+func owner() (int, int, bool) {
 	if runtime.GOOS != "darwin" || os.Geteuid() != 0 {
-		return nil
+		return 0, 0, false
 	}
 	uid, uidErr := strconv.Atoi(os.Getenv("JUSTRAY_UID"))
 	gid, gidErr := strconv.Atoi(os.Getenv("JUSTRAY_GID"))
 	if uidErr != nil || gidErr != nil || uid == 0 {
+		return 0, 0, false
+	}
+	return uid, gid, true
+}
+
+func FileOwner() (int, int) {
+	if uid, gid, ok := owner(); ok {
+		return uid, gid
+	}
+	return os.Getuid(), os.Getgid()
+}
+
+func Chown(path string, file *os.File) error {
+	uid, gid, ok := owner()
+	if !ok {
 		return nil
 	}
 	if file != nil {

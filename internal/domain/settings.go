@@ -2,6 +2,8 @@ package domain
 
 import (
 	"cmp"
+	"crypto/sha256"
+	"encoding/json"
 	"fmt"
 	"net/netip"
 	"net/url"
@@ -77,10 +79,25 @@ type Routing struct {
 }
 
 func (s Settings) Equal(o Settings) bool {
-	return s.General == o.General && s.Connection == o.Connection &&
-		s.Mode == o.Mode && s.BypassLocal == o.BypassLocal && s.TunStrict == o.TunStrict &&
-		s.BlockQUIC == o.BlockQUIC &&
-		slices.Equal(s.Direct, o.Direct) && slices.Equal(s.Proxy, o.Proxy) && slices.Equal(s.Block, o.Block)
+	return s.General == o.General && s.Connection == o.Connection && s.Routing.Equal(o.Routing)
+}
+
+func (r Routing) Equal(o Routing) bool {
+	return r.Mode == o.Mode && r.BypassLocal == o.BypassLocal && r.TunStrict == o.TunStrict &&
+		r.BlockQUIC == o.BlockQUIC &&
+		slices.Equal(r.Direct, o.Direct) && slices.Equal(r.Proxy, o.Proxy) && slices.Equal(r.Block, o.Block)
+}
+
+func (s Settings) Hash() (string, error) {
+	// nil and empty rule lists compare equal
+	for _, rules := range []*[]string{&s.Direct, &s.Proxy, &s.Block} {
+		if len(*rules) == 0 {
+			*rules = nil
+		}
+	}
+	h := sha256.New()
+	err := json.NewEncoder(h).Encode(s)
+	return fmt.Sprintf("%x", h.Sum(nil)), err
 }
 
 func (s Settings) Clone() Settings {
@@ -255,7 +272,7 @@ func ParseRule(raw string) (string, error) {
 			return "", fmt.Errorf("invalid routing rule: %s", raw)
 		}
 	case ruleDomain, ruleKeyword:
-		leading := strings.HasPrefix(rule, "*")
+		wildcard := strings.HasPrefix(rule, "*")
 		body := rule
 		if strings.Contains(rule, "*") {
 			body = strings.Trim(strings.TrimSuffix(strings.TrimPrefix(rule, "*"), "*"), ".")
@@ -264,14 +281,14 @@ func ParseRule(raw string) (string, error) {
 			}
 		}
 		if kind == ruleDomain {
-			domain, ok := normalize(body)
+			normalized, ok := normalize(body)
 			if !ok {
 				return "", fmt.Errorf("invalid routing rule: %s", raw)
 			}
-			if leading {
-				return "*." + domain, nil
+			if wildcard {
+				return "*." + normalized, nil
 			}
-			return domain, nil
+			return normalized, nil
 		}
 		return "*" + strings.ToLower(body) + "*", nil
 	case ruleProcess:
@@ -314,19 +331,19 @@ func SplitRules(list []string) RuleGroups {
 }
 
 func classify(rule string) (routingRuleKind, string) {
-	kind, value, found := strings.Cut(rule, ":")
-	if found && (strings.EqualFold(kind, "geoip") || strings.EqualFold(kind, "geosite")) {
+	tag, value, found := strings.Cut(rule, ":")
+	if found && (strings.EqualFold(tag, "geoip") || strings.EqualFold(tag, "geosite")) {
 		return ruleSet, strings.ToLower(rule)
 	}
-	if found && strings.EqualFold(kind, "src") {
-		p, ok := prefix(value)
+	if found && strings.EqualFold(tag, "src") {
+		parsed, ok := parsePrefix(value)
 		if !ok {
 			return ruleInvalid, ""
 		}
-		return ruleSourceCIDR, p.String()
+		return ruleSourceCIDR, parsed.String()
 	}
-	if prefix, ok := prefix(rule); ok {
-		return ruleCIDR, prefix.String()
+	if parsed, ok := parsePrefix(rule); ok {
+		return ruleCIDR, parsed.String()
 	}
 	switch {
 	case strings.ContainsAny(rule, `/\`):
@@ -345,11 +362,11 @@ func classify(rule string) (routingRuleKind, string) {
 }
 
 func normalize(rule string) (string, bool) {
-	domain := strings.ToLower(strings.TrimSuffix(rule, "."))
-	if domain == "" || len(domain) > 253 || isAddr(domain) || strings.HasSuffix(domain, ".exe") {
+	host := strings.ToLower(strings.TrimSuffix(rule, "."))
+	if host == "" || len(host) > 253 || isAddr(host) || strings.HasSuffix(host, ".exe") {
 		return "", false
 	}
-	for label := range strings.SplitSeq(domain, ".") {
+	for label := range strings.SplitSeq(host, ".") {
 		if label == "" || len(label) > 63 || label[0] == '-' || label[len(label)-1] == '-' {
 			return "", false
 		}
@@ -360,12 +377,12 @@ func normalize(rule string) (string, bool) {
 			return "", false
 		}
 	}
-	return domain, true
+	return host, true
 }
 
-func prefix(raw string) (netip.Prefix, bool) {
-	if prefix, err := netip.ParsePrefix(raw); err == nil {
-		return prefix.Masked(), true
+func parsePrefix(raw string) (netip.Prefix, bool) {
+	if parsed, err := netip.ParsePrefix(raw); err == nil {
+		return parsed.Masked(), true
 	}
 	address, err := netip.ParseAddr(raw)
 	if err != nil || address.Zone() != "" {

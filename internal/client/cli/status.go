@@ -69,8 +69,7 @@ func (a *app) status(cmd *cobra.Command, _ []string) error {
 	if st.Connected {
 		a.details(st, snapshot.Nodes)
 	} else if node := lookup(snapshot.Selected, snapshot.Nodes); node.NodeID != "" {
-		details := [][2]string{{"Last node", a.name(node.Name, node.NodeID)}}
-		fields(append(details, a.nodeFields(node)...)...)
+		fields(append([][2]string{{"Last node", a.name(node.Name, node.NodeID)}}, a.nodeFields(node)...)...)
 	}
 	return nil
 }

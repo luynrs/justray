@@ -164,8 +164,12 @@ func truthy(s string) bool {
 }
 
 func insecureTLS(q url.Values) bool {
-	return truthy(q.Get("allowInsecure")) || truthy(q.Get("insecure")) || truthy(q.Get("allow_insecure")) ||
-		truthy(q.Get("skip-cert-verify")) || truthy(q.Get("skip_cert_verify")) || truthy(q.Get("skipCertVerify"))
+	for _, key := range [6]string{"allowInsecure", "insecure", "allow_insecure", "skip-cert-verify", "skip_cert_verify", "skipCertVerify"} {
+		if truthy(q.Get(key)) {
+			return true
+		}
+	}
+	return false
 }
 
 func fingerprint(fp string, insecure bool) (string, bool) {

@@ -114,15 +114,15 @@ func (r *parseResult) xray(outbound xrayOutbound, remarks string, count int) {
 		case "shadowsocks", "ss":
 			node.Protocol, node.Auth = domain.SS, domain.Auth{Password: server.Password, Method: server.Method}
 		}
-		r.add(xray(node, outbound.StreamSettings))
+		r.add(applyXray(node, outbound.StreamSettings))
 	}
-	for _, next := range vnext {
-		if len(next.Users) == 0 {
+	for _, endpoint := range vnext {
+		if len(endpoint.Users) == 0 {
 			r.add(domain.Node{}, errors.New("xray: incompatible outbound settings"))
 			continue
 		}
-		for _, user := range next.Users {
-			node := domain.Node{Name: cmp.Or(name, next.Address), Server: next.Address, Port: next.Port}
+		for _, user := range endpoint.Users {
+			node := domain.Node{Name: cmp.Or(name, endpoint.Address), Server: endpoint.Address, Port: endpoint.Port}
 			switch protocol {
 			case "vmess":
 				method := strings.ToLower(cmp.Or(user.Security, "auto"))
@@ -132,12 +132,12 @@ func (r *parseResult) xray(outbound xrayOutbound, remarks string, count int) {
 			case "trojan":
 				node.Protocol, node.Auth = domain.Trojan, domain.Auth{Password: cmp.Or(user.Password, user.ID)}
 			}
-			r.add(xray(node, outbound.StreamSettings))
+			r.add(applyXray(node, outbound.StreamSettings))
 		}
 	}
 }
 
-func xray(node domain.Node, stream xrayStreamSettings) (domain.Node, error) {
+func applyXray(node domain.Node, stream xrayStreamSettings) (domain.Node, error) {
 	var err error
 	node.Transport, err = xrayTransport(stream)
 	if err != nil {

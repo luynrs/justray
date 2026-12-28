@@ -1,7 +1,6 @@
 package cli
 
 import (
-	"context"
 	"os"
 	"strings"
 	"time"
@@ -113,13 +112,9 @@ func (a *app) fail(err error) {
 
 func (a *app) clean(s string) string { return a.terminal.Sanitize(s, a.emoji) }
 
-func (a *app) snapshot(ctx context.Context) (ipc.Snapshot, error) {
-	s, err := a.client.Snapshot(ctx)
-	if err == nil {
-		a.emoji = s.Settings.Emoji == "on"
-		a.terminal = style.DetectTTY(s.Settings.ForceTTY)
-	}
-	return s, err
+func (a *app) configureOutput(s domain.Settings) {
+	a.emoji = s.Emoji == "on"
+	a.terminal = style.DetectTTY(s.ForceTTY)
 }
 
 func (a *app) spin(text string) func() {

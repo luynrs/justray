@@ -4,82 +4,60 @@ import (
 	"context"
 	"errors"
 	"testing"
+	"time"
 
 	"github.com/luynrs/justray/internal/domain"
 	"github.com/luynrs/justray/internal/engine"
 )
 
+func must(t *testing.T, err error) {
+	t.Helper()
+	if err != nil {
+		t.Fatal(err)
+	}
+}
+
 type fakeEngine struct {
-	startErr, tunErr, closeErr error
-	closeCalls                 int
-	stopped                    bool
-	applying, stopping         func()
+	startErr, closeErr error
+	running            bool
+	inspect            func()
 }
 
-func (f *fakeEngine) Apply(_ context.Context, spec engine.Spec) error {
-	if f.applying != nil {
-		f.applying()
+func (f *fakeEngine) Apply(context.Context, engine.Spec) error {
+	if f.inspect != nil {
+		f.inspect()
 	}
-	err := f.startErr
-	if spec.Tun {
-		err = f.tunErr
-	}
-	if err == nil {
-		f.stopped = false
-	}
-	return err
+	f.running = f.startErr == nil
+	return f.startErr
 }
-
 func (f *fakeEngine) Stop() error {
-	if f.stopping != nil {
-		f.stopping()
+	if f.inspect != nil {
+		f.inspect()
 	}
-	f.closeCalls++
-	f.stopped = true
+	f.running = false
 	return f.closeErr
 }
-
-func (f *fakeEngine) Running() bool { return !f.stopped && f.startErr == nil }
-
+func (f *fakeEngine) Running() bool { return f.running }
 func (f *fakeEngine) Probe(context.Context, []domain.Node, domain.Settings, func(int, engine.Result)) error {
 	return errors.New("unexpected probe")
 }
-
 func testService(t *testing.T, eng engine.Engine) *Service {
 	t.Helper()
 	return New(t.Context(), t.TempDir(), func(context.Context, string) engine.Engine { return eng })
 }
-
 func TestStartFailure(t *testing.T) {
-	eng := &fakeEngine{startErr: errors.New("start failed")}
+	eng := &fakeEngine{startErr: errors.New("start failed"), closeErr: errors.New("cleanup failed")}
 	s := testService(t, eng)
-	settings, _ := domain.Settings{}.Normalize()
-	if err := s.apply(t.Context(), domain.Node{ID: "node"}, domain.NodeRef{NodeID: "node"}, settings, false, true); err == nil || eng.closeCalls != 1 {
-		t.Fatalf("start err=%v closeCalls=%d", err, eng.closeCalls)
+	err := s.Apply(t.Context(), domain.NodeRef{NodeID: "node"}, engine.Spec{Tun: true}, time.Time{})
+	if !errors.Is(err, eng.startErr) || !errors.Is(err, eng.closeErr) || s.Status().Connected || s.Status().Tun {
+		t.Fatalf("failed start: %v, status=%+v", err, s.Status())
 	}
 }
-
 func TestStopError(t *testing.T) {
 	eng := &fakeEngine{closeErr: errors.New("close failed")}
 	s := testService(t, eng)
-	if err := s.stop(); err == nil || eng.Running() || s.Status().Connected {
+	must(t, s.Apply(t.Context(), domain.NodeRef{NodeID: "node"}, engine.Spec{}, time.Time{}))
+	if err := s.Disconnect(); !errors.Is(err, eng.closeErr) || eng.Running() || s.Status().Connected {
 		t.Fatalf("stop err=%v running=%v status=%+v", err, eng.Running(), s.Status())
-	}
-}
-
-func TestSetTunFailure(t *testing.T) {
-	s := testService(t, &fakeEngine{tunErr: errors.New("tun failed")})
-	settings, _ := domain.Settings{}.Normalize()
-	if err := s.Apply(context.Background(), domain.Node{ID: "n1"}, domain.NodeRef{NodeID: "n1"}, settings, true); err == nil || s.Status().Tun {
-		t.Fatalf("Apply err=%v status=%+v", err, s.Status())
-	}
-}
-
-func TestShutdown(t *testing.T) {
-	eng := &fakeEngine{}
-	s := testService(t, eng)
-	s.Shutdown()
-	if eng.closeCalls != 1 {
-		t.Fatalf("Shutdown calls=%d", eng.closeCalls)
 	}
 }

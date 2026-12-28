@@ -26,14 +26,6 @@ func Open(path string, flags int) (*os.File, error) {
 	return nil, &os.PathError{Op: "open", Path: path, Err: cmp.Or(statErr, os.ErrInvalid)}
 }
 
-func File(path string) (func(), error) {
-	file, err := Acquire(path)
-	if err != nil {
-		return nil, err
-	}
-	return func() { Close(file) }, nil
-}
-
 func Acquire(path string) (*os.File, error) {
 	file, err := Open(path, os.O_CREATE|os.O_RDWR)
 	if err != nil {

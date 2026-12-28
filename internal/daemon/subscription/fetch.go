@@ -18,19 +18,22 @@ import (
 	"github.com/luynrs/justray/internal/parser"
 )
 
+func (s *Service) Import(ctx context.Context, raw string) (store.Subscription, error) {
+	raw = strings.TrimSpace(raw)
+	if raw == "" {
+		return store.Subscription{}, errors.New("missing subscription URL or share link")
+	}
+	node, err := parser.ParseURI(raw)
+	if err == parser.ErrNotLink {
+		return s.Refresh(ctx, store.Subscription{URL: raw})
+	}
+	if err != nil {
+		return store.Subscription{}, err
+	}
+	return store.Subscription{Nodes: []domain.Node{node}}, nil
+}
+
 func (s *Service) Refresh(ctx context.Context, sub store.Subscription) (store.Subscription, error) {
-	if sub.URL == "" {
-		return sub, errors.New("missing subscription URL or share link")
-	}
-	if parser.IsLink(sub.URL) {
-		node, err := parser.ParseURI(sub.URL)
-		if err != nil {
-			return sub, err
-		}
-		sub.Nodes, sub.Name, sub.Traffic = []domain.Node{node}, node.Name, domain.Traffic{}
-		sub.UpdatedAt = time.Now().UTC()
-		return sub, nil
-	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, sub.URL, nil)
 	if err != nil || req.URL.Host == "" || (req.URL.Scheme != "https" && req.URL.Scheme != "http") {
 		return sub, errors.New("invalid subscription URL or share link")
@@ -97,14 +100,14 @@ func (s *Service) Refresh(ctx context.Context, sub store.Subscription) (store.Su
 	if err != nil {
 		return sub, err
 	}
-	sub.Nodes, sub.Traffic, sub.Warning = nodes, usage(resp.Header), warning
+	sub.Nodes, sub.Traffic, sub.Warning = nodes, parseTraffic(resp.Header), warning
 	sub.UpdatedAt = time.Now().UTC()
-	sub.Name = cmp.Or(title(resp.Header), sub.Name, req.URL.Host)
+	sub.Name = cmp.Or(profileTitle(resp.Header), sub.Name, req.URL.Host)
 	return sub, nil
 }
 
 // "Subscription-Userinfo: upload=N; download=N; total=N; expire=unixSeconds"
-func usage(h http.Header) domain.Traffic {
+func parseTraffic(h http.Header) domain.Traffic {
 	var t domain.Traffic
 	for field := range strings.SplitSeq(h.Get("Subscription-Userinfo"), ";") {
 		key, value, _ := strings.Cut(field, "=")
@@ -128,7 +131,7 @@ func usage(h http.Header) domain.Traffic {
 	return t
 }
 
-func title(h http.Header) string {
+func profileTitle(h http.Header) string {
 	if t := h.Get("Profile-Title"); t != "" {
 		if b64, ok := strings.CutPrefix(t, "base64:"); ok {
 			b64 = strings.TrimRight(strings.TrimSpace(b64), "=")

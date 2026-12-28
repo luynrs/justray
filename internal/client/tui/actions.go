@@ -20,12 +20,14 @@ func (m *Model) activate(r tree.Row) tea.Cmd {
 	m.err = ""
 
 	m.connecting = true
-	act := func() error { return m.client.Disconnect(m.watch) }
 	ref := r.Node.Ref()
-	if !m.connected() || m.snapshot.Status.NodeRef != ref {
-		act = func() error { return m.await(m.client.Connect(m.watch, ref, nil), ref, true) }
+	if m.connected() && m.snapshot.Status.NodeRef == ref {
+		return action(true, m.start, func() error {
+			_, err := m.client.Disconnect(m.watch)
+			return err
+		})
 	}
-	return action(true, m.start, act)
+	return action(true, m.start, func() error { return m.awaitTun(m.client.Connect(m.watch, ref, nil), ref) })
 }
 
 func (m *Model) fold(collapsed bool) tea.Cmd {
@@ -82,13 +84,13 @@ func (m *Model) setTun(enable bool) tea.Cmd {
 	m.connecting = true
 	ref := m.snapshot.Status.NodeRef
 	return action(true, m.start, func() error {
-		return m.await(m.client.SetTun(m.watch, enable), ref, enable)
+		return m.awaitTun(m.client.SetTun(m.watch, enable), ref)
 	})
 }
 
-func (m *Model) await(err error, ref domain.NodeRef, tun bool) error {
+func (m *Model) awaitTun(err error, ref domain.NodeRef) error {
 	if errors.Is(err, ipc.ErrElevate) {
-		_, err = m.client.AwaitConnection(m.watch, ref, &tun)
+		_, err = m.client.AwaitTun(m.watch, ref)
 	}
 	return err
 }

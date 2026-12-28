@@ -6,9 +6,6 @@ import (
 	"errors"
 	"fmt"
 	"os"
-	"path/filepath"
-	"runtime"
-	"strconv"
 	"syscall"
 
 	sbox "github.com/sagernet/sing-box"
@@ -28,16 +25,16 @@ import (
 )
 
 type box struct {
-	lifetime   context.Context
-	runtime    context.Context
-	cancel     context.CancelFunc
-	settings   domain.Settings
-	logPath    string
-	probeSlots chan struct{}
+	lifetime    context.Context
+	instanceCtx context.Context
+	cancel      context.CancelFunc
+	settings    domain.Settings
+	logPath     string
+	probeSlots  chan struct{}
 
 	inst        *sbox.Box
 	tun         bool
-	node        string
+	configKey   string
 	nodeID      string
 	systemProxy boxsettings.SystemProxy
 }
@@ -57,7 +54,7 @@ func (e *box) Apply(ctx context.Context, spec Spec) error {
 	if err != nil {
 		return err
 	}
-	configChanged := e.node != key
+	configChanged := e.configKey != key
 	nodeChanged := e.nodeID != spec.Node.ID
 	tunChanged := spec.Tun != e.tun
 	proxyChanged := (e.systemProxy != nil) != spec.systemProxy()
@@ -78,7 +75,7 @@ func (e *box) Apply(ctx context.Context, spec Spec) error {
 		if nodeChanged && !configChanged && e.nodeID != "" {
 			e.proxy().interrupt()
 		}
-		e.node, e.nodeID = key, spec.Node.ID
+		e.configKey, e.nodeID = key, spec.Node.ID
 	}
 	return err
 }
@@ -111,22 +108,12 @@ func (e *box) start(ctx context.Context, spec Spec, config outbound.Config) erro
 	}()
 	lifetime = withRegistry(lifetime)
 	if e.logPath != "" {
-		lifetime = filemanager.WithDefault(lifetime, "", "", os.Getuid(), os.Getgid())
+		uid, gid := ipc.FileOwner()
+		lifetime = filemanager.WithDefault(lifetime, "", "", uid, gid)
 		manager := service.FromContext[filemanager.Manager](lifetime)
-		lifetime = service.ContextWith[filemanager.Manager](lifetime, engineFiles{manager, e.logPath})
+		lifetime = service.ContextWith[filemanager.Manager](lifetime, engineFiles{Manager: manager, logPath: e.logPath})
 	}
 	options := build(config, spec.Settings, e.logPath, spec.Tun)
-	if runtime.GOOS == "darwin" && os.Geteuid() == 0 && options.Experimental != nil {
-		const dir = "/var/db/justray"
-		if err := os.MkdirAll(dir, 0o700); err != nil {
-			return fmt.Errorf("prepare rule-set cache: %w", err)
-		}
-		userID, err := strconv.ParseUint(cmp.Or(os.Getenv("JUSTRAY_UID"), "0"), 10, 32)
-		if err != nil {
-			return fmt.Errorf("invalid JUSTRAY_UID: %w", err)
-		}
-		options.Experimental.CacheFile.Path = filepath.Join(dir, fmt.Sprintf("cache-%d.db", userID))
-	}
 	inst, err := startBox(lifetime, options)
 	for retry := 0; spec.Tun && retry < 2 && errors.Is(err, syscall.EBUSY); retry++ {
 		link.Delete(domain.Interface)
@@ -151,7 +138,7 @@ func (e *box) start(ctx context.Context, spec Spec, config outbound.Config) erro
 		e.systemProxy = proxy
 	}
 	e.inst = inst
-	e.runtime, e.cancel = lifetime, cancel
+	e.instanceCtx, e.cancel = lifetime, cancel
 	e.settings, e.tun = spec.Settings, spec.Tun
 	return nil
 }
@@ -170,19 +157,19 @@ func (e *box) proxy() *proxyOutbound {
 }
 
 func (e *box) swap(ctx context.Context, config outbound.Config, keep bool) error {
-	if err := e.proxy().swap(ctx, e.runtime, config, keep); err != nil {
+	if err := e.proxy().swap(ctx, e.instanceCtx, config, keep); err != nil {
 		return err
 	}
 	if invalidator, ok := e.inst.Router().(adapter.ReachabilityInvalidator); ok {
 		invalidator.InvalidateReachability()
 	}
 	if detour(e.settings) != "" {
-		for _, transport := range service.FromContext[adapter.DNSTransportManager](e.runtime).Transports() {
+		for _, transport := range service.FromContext[adapter.DNSTransportManager](e.instanceCtx).Transports() {
 			if transport.OutboundTag() == tagProxy {
 				transport.Reset()
 			}
 		}
-		service.FromContext[adapter.DNSRouter](e.runtime).ClearCache()
+		service.FromContext[adapter.DNSRouter](e.instanceCtx).ClearCache()
 	}
 	return nil
 }
@@ -192,7 +179,7 @@ func (e *box) tunAdd(ctx context.Context) error {
 	in, ok := manager.Get(tagTun)
 	if !ok {
 		logger := e.inst.LogFactory().NewLogger("inbound/tun[tun-in]")
-		if err := manager.Create(e.runtime, e.inst.Router(), logger, tagTun, C.TypeTun, tunInbound(e.settings).Options); err != nil {
+		if err := manager.Create(e.instanceCtx, e.inst.Router(), logger, tagTun, C.TypeTun, tunInbound(e.settings).Options); err != nil {
 			return err
 		}
 		in, _ = manager.Get(tagTun)
@@ -202,7 +189,7 @@ func (e *box) tunAdd(ctx context.Context) error {
 		if err := ctx.Err(); err != nil {
 			return err
 		}
-		err := tun.init(e.runtime)
+		err := tun.init(e.instanceCtx)
 		for _, stage := range adapter.ListStartStages[1:] {
 			if err != nil {
 				break
@@ -249,8 +236,8 @@ func (e *box) Stop() error {
 	if e.tun {
 		link.Delete(domain.Interface)
 	}
-	e.inst, e.runtime, e.cancel, e.tun = nil, nil, nil, false
-	e.node, e.nodeID = "", ""
+	e.inst, e.instanceCtx, e.cancel, e.tun = nil, nil, nil, false
+	e.configKey, e.nodeID = "", ""
 	return err
 }
 

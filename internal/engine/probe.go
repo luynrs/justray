@@ -31,30 +31,26 @@ func groupProbes(nodes []domain.Node, active string) (map[string][][]int, []int)
 		server := domain.ServerAddress(strings.ToLower(node.Server), node.Port)
 		servers[server] = append(servers[server], indices)
 	}
-	wg := make(map[string][]int)
+	wireGuardGroups := make(map[string][]int)
 	for i, node := range nodes {
 		if node.Protocol == domain.WG {
 			key := outbound.ConfigKey(node)
-			wg[key] = append(wg[key], i)
+			wireGuardGroups[key] = append(wireGuardGroups[key], i)
 		} else {
 			add([]int{i})
 		}
 	}
-	for _, indices := range wg {
+	for _, indices := range wireGuardGroups {
 		add(indices)
 	}
-	return servers, wg[active]
+	return servers, wireGuardGroups[active]
 }
 
 func (e *box) Probe(ctx context.Context, nodes []domain.Node, settings domain.Settings, onResult func(int, Result)) error {
 	if err := ctx.Err(); err != nil || len(nodes) == 0 {
 		return err
 	}
-	settings, err := settings.Normalize()
-	if err != nil {
-		return err
-	}
-	servers, active := groupProbes(nodes, e.node)
+	servers, active := groupProbes(nodes, e.configKey)
 	var current adapter.Outbound
 	if len(active) > 0 && e.inst != nil {
 		current = e.proxy().Selected(tagProxy)
@@ -65,6 +61,7 @@ func (e *box) Probe(ctx context.Context, nodes []domain.Node, settings domain.Se
 	var inst *sbox.Box
 	if current == nil || len(active) != len(nodes) {
 		timer := time.AfterFunc(ipc.Wait, cancel)
+		var err error
 		inst, err = startBox(ctx, base(settings, ""))
 		stopped := timer.Stop()
 		if err != nil {
@@ -121,16 +118,17 @@ func (e *box) runProbes(ctx context.Context, servers map[string][][]int, check f
 func probe(ctx context.Context, node domain.Node, inst *sbox.Box, tag, probeURL string, dialer adapter.Outbound) Result {
 	ctx, cancel := context.WithTimeout(ctx, ipc.Wait)
 	defer cancel()
+	outboundTag := tag
 	if dialer != nil {
-		tag = dialer.Tag()
+		outboundTag = dialer.Tag()
 	}
-	ctx = adapter.WithContext(ctx, &adapter.InboundContext{Outbound: tag})
+	ctx = adapter.WithContext(ctx, &adapter.InboundContext{Outbound: outboundTag})
 	if dialer == nil {
-		config, err := outbound.New(node, tag)
+		config, err := outbound.New(node, outboundTag)
 		if err != nil {
 			return probeFailure(ctx, err)
 		}
-		r, err := start(ctx, inst.Router(), inst.LogFactory().NewLogger("probe/"+tag), tag, config)
+		r, err := startRuntime(ctx, inst.Router(), inst.LogFactory().NewLogger("probe/"+outboundTag), outboundTag, config)
 		if err != nil {
 			return probeFailure(ctx, err)
 		}
@@ -156,11 +154,11 @@ func probeFailure(ctx context.Context, err error) Result {
 		}
 		err = cause
 	}
-	result := Result{Failure: "failed", Error: err.Error()}
+	failure := "failed"
 	if timedOut {
-		result.Failure = "t/o"
+		failure = "t/o"
 	}
-	return result
+	return Result{Failure: failure, Error: err.Error()}
 }
 
 func delay(ctx context.Context, dialer adapter.Outbound, probeURL string) (int, error) {

@@ -151,7 +151,7 @@ func clash(p clashProxy) (domain.Node, error) {
 		Port:   p.Port,
 	}
 	fp, insecure := fingerprint(p.Fingerprint, p.SkipCertVerify)
-	tls := &domain.TLS{
+	tlsConfig := &domain.TLS{
 		SNI:         cmp.Or(p.SNI, p.ServerName, p.Server),
 		ALPN:        p.ALPN,
 		Fingerprint: cmp.Or(p.ClientFingerprint, fp),
@@ -165,10 +165,10 @@ func clash(p clashProxy) (domain.Node, error) {
 		n.Transport = clashTransport(p)
 		n.PacketEncoding = p.PacketEncoding
 		if p.TLS || p.RealityOpts != nil {
-			n.TLS = tls
+			n.TLS = tlsConfig
 		}
 		if p.RealityOpts != nil {
-			tls.Fingerprint = cmp.Or(tls.Fingerprint, p.RealityOpts.Fingerprint)
+			tlsConfig.Fingerprint = cmp.Or(tlsConfig.Fingerprint, p.RealityOpts.Fingerprint)
 			n.Reality = &domain.Reality{
 				PublicKey: p.RealityOpts.PublicKey,
 				ShortID:   p.RealityOpts.ShortID,
@@ -181,26 +181,26 @@ func clash(p clashProxy) (domain.Node, error) {
 		n.Transport = clashTransport(p)
 		n.PacketEncoding = p.PacketEncoding
 		if p.TLS {
-			n.TLS = tls
+			n.TLS = tlsConfig
 		}
 
 	case "trojan":
 		n.Protocol = domain.Trojan
 		n.Auth = domain.Auth{Password: p.Password}
 		n.Transport = clashTransport(p)
-		n.TLS = tls
+		n.TLS = tlsConfig
 
 	case "ss", "shadowsocks":
 		n.Protocol = domain.SS
 		n.Auth = domain.Auth{Method: p.Cipher, Password: p.Password}
-		plugin := strings.ToLower(strings.TrimSpace(p.Plugin))
-		if strings.Contains(plugin, ";") {
+		pluginName := strings.ToLower(strings.TrimSpace(p.Plugin))
+		if strings.Contains(pluginName, ";") {
 			return domain.Node{}, errors.New("clash: inline plugin options are not supported")
 		}
-		if plugin != "" && plugin != "shadow-tls" {
+		if pluginName != "" && pluginName != "shadow-tls" {
 			return domain.Node{}, fmt.Errorf("clash: unsupported plugin: %s", p.Plugin)
 		}
-		if plugin == "shadow-tls" || p.ShadowTLSOpts != nil {
+		if pluginName == "shadow-tls" || p.ShadowTLSOpts != nil {
 			stlsOpts := cmp.Or(p.PluginOpts, p.ShadowTLSOpts)
 			if stlsOpts == nil {
 				return domain.Node{}, errors.New("shadowtls: missing settings")
@@ -213,38 +213,38 @@ func clash(p clashProxy) (domain.Node, error) {
 				Password: stlsOpts.Password,
 				SNI:      cmp.Or(stlsOpts.Host, stlsOpts.SNI, p.Server),
 			}
-			n.TLS = tls
+			n.TLS = tlsConfig
 			n.TLS.SNI = n.ShadowTLS.SNI
 			n.TLS.Insecure = n.TLS.Insecure || stlsOpts.SkipCertVerify
 		}
 
 	case "shadow-tls", "shadowtls", "stls":
 		n.Protocol = domain.Shadow
-		n.TLS = tls
+		n.TLS = tlsConfig
 		n.ShadowTLS = &domain.ShadowTLS{
 			Version:  cmp.Or(p.Version, 3),
 			Password: cmp.Or(p.Password, p.AuthStr),
-			SNI:      tls.SNI,
+			SNI:      tlsConfig.SNI,
 		}
 
 	case "hysteria2", "hy2":
 		n.Protocol = domain.HY2
 		n.Auth = domain.Auth{Password: p.Password}
 		n.UpMbps, n.DownMbps = int(p.Up), int(p.Down)
-		n.TLS = tls
+		n.TLS = tlsConfig
 		n.Obfs, n.ObfsPassword = hysteria2Obfs(p.Obfs, cmp.Or(p.ObfsPassword, p.ObfsParam))
 
 	case "hysteria", "hy", "hy1":
 		n.Protocol = domain.HY1
 		n.Auth = domain.Auth{Password: cmp.Or(p.AuthStr, p.Password)}
-		n.TLS = tls
+		n.TLS = tlsConfig
 		n.ObfsPassword = hysteriaObfs(p.Obfs, cmp.Or(p.ObfsPassword, p.ObfsParam))
 		n.UpMbps, n.DownMbps = cmp.Or(int(p.Up), 100), cmp.Or(int(p.Down), 100)
 
 	case "tuic", "tuic5", "tuic-v5", "tuicv5":
 		n.Protocol = domain.TUIC
 		n.Auth = domain.Auth{UUID: p.UUID, Password: p.Password}
-		n.TLS = tls
+		n.TLS = tlsConfig
 		if len(n.TLS.ALPN) == 0 {
 			n.TLS.ALPN = []string{"h3"}
 		}
@@ -254,24 +254,24 @@ func clash(p clashProxy) (domain.Node, error) {
 	case "anytls":
 		n.Protocol = domain.AnyTLS
 		n.Auth = domain.Auth{Password: p.Password}
-		n.TLS = tls
+		n.TLS = tlsConfig
 
 	case "socks5", "socks":
 		n.Protocol = domain.SOCKS
 		n.Auth = domain.Auth{Username: p.Username, Password: p.Password}
 		if p.TLS {
-			n.TLS = tls
+			n.TLS = tlsConfig
 		}
 
 	case "http", "https":
 		n.Protocol = domain.HTTP
 		n.Auth = domain.Auth{Username: p.Username, Password: p.Password}
 		if p.TLS || strings.EqualFold(p.Type, "https") {
-			n.TLS = tls
+			n.TLS = tlsConfig
 		}
 
 	case "wireguard", "wg":
-		amnezia, err := amneziaWG(p.AmneziaWG)
+		awgOptions, err := amneziaWG(p.AmneziaWG)
 		if err != nil {
 			return domain.Node{}, err
 		}
@@ -282,7 +282,7 @@ func clash(p clashProxy) (domain.Node, error) {
 			}
 		}
 		return (outbound.WireGuard{
-			AmneziaWGOptions:            amnezia,
+			AmneziaWGOptions:            awgOptions,
 			PersistentKeepaliveInterval: p.PersistentKeepaliveInterval,
 			PrivateKey:                  p.PrivateKey,
 			PeerPublicKey:               p.PublicKey,

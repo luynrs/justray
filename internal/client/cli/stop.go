@@ -20,39 +20,38 @@ var stopCmd = &cobra.Command{
 }
 
 func (a *app) stop(cmd *cobra.Command, _ []string) error {
-	dir, err := ipc.Dir()
+	dir, err := a.initClient()
 	if err != nil {
 		return err
 	}
-	socket := ipc.Socket(dir)
-	ctx := cmd.Context()
-	client := ipc.New(socket)
-	if err := client.Ping(ctx); err != nil {
-		if !errors.Is(err, ipc.ErrNoDaemon) && !errors.Is(err, ipc.ErrVersion) && !errors.Is(err, context.DeadlineExceeded) {
-			return err
-		}
-		if err := ctx.Err(); err != nil {
-			return err
-		}
-		if errors.Is(err, ipc.ErrNoDaemon) {
-			if err := waitStopped(ctx, socket, ipc.Wait); err != nil {
-				return err
-			}
-			a.done("Daemon is not running")
-			return ipc.ErrNoDaemon
-		}
+	stopSpin := a.spin("Stopping daemon")
+	err = a.shutdown(cmd.Context(), dir)
+	stopSpin()
+	if errors.Is(err, ipc.ErrNoDaemon) {
+		a.done("Daemon is not running")
+	} else if err == nil {
+		a.done("Daemon stopped")
 	}
-	stop := a.spin("Stopping daemon")
-	shutdownErr := client.Shutdown(ctx)
-	err = waitStopped(ctx, socket, ipc.Wait)
-	stop()
-	if err != nil {
-		if shutdownErr != nil && !errors.Is(err, context.Canceled) {
-			return fmt.Errorf("%w (shutdown request: %v)", err, shutdownErr)
-		}
+	return err
+}
+
+func (a *app) shutdown(ctx context.Context, dir string) error {
+	err := a.client.Shutdown(ctx)
+	if ctx.Err() != nil {
+		return ctx.Err()
+	}
+	if errors.Is(err, os.ErrPermission) {
 		return err
 	}
-	a.done("Daemon stopped")
+	if waitErr := waitStopped(ctx, ipc.Socket(dir), ipc.Wait); waitErr != nil {
+		if err != nil && !errors.Is(waitErr, context.Canceled) {
+			return fmt.Errorf("%w (shutdown request: %v)", waitErr, err)
+		}
+		return waitErr
+	}
+	if errors.Is(err, ipc.ErrNoDaemon) {
+		return err
+	}
 	return nil
 }
 
@@ -61,9 +60,9 @@ func waitStopped(ctx context.Context, socket string, timeout time.Duration) erro
 	defer cancel()
 
 	for {
-		unlock, err := lock.File(socket + ".lock")
+		file, err := lock.Acquire(socket + ".lock")
 		if err == nil {
-			unlock()
+			lock.Close(file)
 			return nil
 		}
 		if errors.Is(err, os.ErrNotExist) {

@@ -85,15 +85,15 @@ func withFolder(ctx context.Context, action func(folder *ole.IDispatch) error) e
 func enabled(ctx context.Context) (bool, error) {
 	var enabled bool
 	err := withFolder(ctx, func(folder *ole.IDispatch) error {
-		task, err := oleutil.CallMethod(folder, "GetTask", name)
+		result, err := oleutil.CallMethod(folder, "GetTask", name)
 		if err != nil {
 			if isNotFound(err) {
 				return nil
 			}
 			return err
 		}
-		defer func() { _ = task.Clear() }()
-		value, err := oleutil.GetProperty(task.ToIDispatch(), "Enabled")
+		defer func() { _ = result.Clear() }()
+		value, err := oleutil.GetProperty(result.ToIDispatch(), "Enabled")
 		if err != nil {
 			return err
 		}
@@ -112,25 +112,25 @@ func enable(ctx context.Context) error {
 	var command bytes.Buffer
 	_ = xml.EscapeText(&command, []byte(executablePath))
 	return withFolder(ctx, func(folder *ole.IDispatch) error {
-		registeredTask, err := oleutil.CallMethod(folder, "RegisterTask", name, fmt.Sprintf(task, command.String()), 6, "", "", 3, "")
+		result, err := oleutil.CallMethod(folder, "RegisterTask", name, fmt.Sprintf(task, command.String()), 6, "", "", 3, "")
 		if err != nil {
 			return fmt.Errorf("enable autostart: %w", err)
 		}
-		defer func() { _ = registeredTask.Clear() }()
+		defer func() { _ = result.Clear() }()
 		return nil
 	})
 }
 
 func disable(ctx context.Context) error {
 	return withFolder(ctx, func(folder *ole.IDispatch) error {
-		task, err := oleutil.CallMethod(folder, "DeleteTask", name, 0)
+		result, err := oleutil.CallMethod(folder, "DeleteTask", name, 0)
 		if err != nil {
 			if isNotFound(err) {
 				return nil
 			}
 			return fmt.Errorf("disable autostart: %w", err)
 		}
-		defer func() { _ = task.Clear() }()
+		defer func() { _ = result.Clear() }()
 		return nil
 	})
 }

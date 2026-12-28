@@ -34,11 +34,9 @@ func TestXHTTPOptions(t *testing.T) {
 		!got.XPaddingObfsMode || got.XPaddingKey != "pad" || got.XPaddingMethod != "tokenish" {
 		t.Fatalf("unexpected options: %+v", got)
 	}
-
 	if got := builtXHTTP(t, `{"xPaddingBytes":"0-0"}`); got.XPaddingBytes != "" {
 		t.Fatalf("expected empty XPaddingBytes for 0-0, got %q", got.XPaddingBytes)
 	}
-
 	got = builtXHTTP(t, `{
 		"mode":"packet-up", "session_placement":"header", "session_key":"hdr_sid",
 		"x_padding_bytes":"200-400", "no_grpc_header":true, "headers":{"Custom":"val"}

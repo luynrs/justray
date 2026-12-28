@@ -2,7 +2,6 @@ package ipc
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"time"
@@ -20,27 +19,27 @@ const (
 type Request struct {
 	Version   string
 	Method    string
-	Arguments Arguments
+	Arguments Arguments `json:",omitzero"`
 }
 
 var ErrElevate = errors.New("elevation required")
 var ErrVersion = errors.New("version mismatch")
 
 type Arguments struct {
-	NodeID           string
-	SubscriptionID   string
-	URL              string
-	Direction        int
-	Tun              *bool
-	Settings         domain.Settings
-	PreviousSettings domain.Settings
-	Collapsed        *bool // nil toggles the current state
+	NodeID         string
+	SubscriptionID string
+	URL            string
+	Direction      int
+	Tun            *bool
+	Settings       *domain.Settings `json:",omitempty"`
+	IfMatch        string           `json:",omitempty"` // settings hash before editing
+	Collapsed      *bool            // nil toggles the current state
 }
 
-type Response struct {
+type Response[T any] struct {
 	Version string
 	Success bool
-	Result  json.RawMessage
+	Result  T
 	Error   *Error
 }
 
@@ -49,25 +48,18 @@ type Error struct {
 	Message string
 }
 
-func (e *Error) UnmarshalJSON(data []byte) error {
-	if len(data) > 0 && data[0] == '"' {
-		e.Type = ""
-		return json.Unmarshal(data, &e.Message)
-	}
-	type plain Error
-	return json.Unmarshal(data, (*plain)(e))
-}
-
 func ErrorType(err error) string {
 	var joined interface{ Unwrap() []error }
 	if errors.As(err, &joined) {
-		kind := "failure"
-		for i, cause := range joined.Unwrap() {
-			causeType := ErrorType(cause)
-			if i > 0 && kind != causeType {
+		causes := joined.Unwrap()
+		if len(causes) == 0 {
+			return "failure"
+		}
+		kind := ErrorType(causes[0])
+		for _, cause := range causes[1:] {
+			if ErrorType(cause) != kind {
 				return "failure"
 			}
-			kind = causeType
 		}
 		return kind
 	}
@@ -108,24 +100,26 @@ type Subscription struct {
 	Traffic        domain.Traffic
 	Refreshable    bool
 	Refreshing     bool
+	Collapsed      bool
 	Warning        string
+	AddedNodeID    string `json:"NodeID,omitempty"`
 }
 
 type Node struct {
 	NodeID         string
 	Name           string
 	Protocol       string
-	Transport      string
+	Transport      string `json:",omitempty"`
 	Server         string
 	Port           int
 	SubscriptionID string
 
-	Probed   bool
-	Alive    bool
-	Duration int // milliseconds
-	Probing  bool
-	Failure  string
-	Error    string
+	Probed   bool   `json:",omitempty"`
+	Alive    bool   `json:",omitempty"`
+	Duration int    `json:",omitempty"` // milliseconds
+	Probing  bool   `json:",omitempty"`
+	Failure  string `json:",omitempty"`
+	Error    string `json:",omitempty"`
 }
 
 func (n Node) Latency() string {
@@ -166,5 +160,4 @@ type Snapshot struct {
 	Nodes         []Node
 	Status        Status
 	Selected      domain.NodeRef
-	Collapsed     []string
 }

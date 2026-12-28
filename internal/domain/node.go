@@ -32,6 +32,11 @@ const (
 	Shadow Proto = "shadowtls"
 )
 
+const (
+	DefaultSubscriptionID   = "default"
+	DefaultSubscriptionName = "Default"
+)
+
 type Node struct {
 	// lib options
 	Native         []json.RawMessage `json:"native,omitempty"`

@@ -10,26 +10,24 @@ import (
 	"github.com/luynrs/justray/internal/client/tui/style"
 )
 
-func (m *Model) helpAt(click tea.MouseClickMsg) bool {
+func (m *Model) helpHintAt(click tea.MouseClickMsg) bool {
 	if click.Button != tea.MouseLeft || !m.hasBody() || click.Y != m.h-2 || click.X >= m.w {
 		return false
 	}
-	hint, help := m.footerHint()
-	return help && click.X >= m.w-lipgloss.Width(hint)
+	hint, helpLink := m.footerHint()
+	return helpLink && click.X >= m.w-lipgloss.Width(hint)
 }
 
 func (m *Model) shortcuts(width int) string {
-	var keys [][2]string
+	keys := [][2]string{
+		{m.terminal.Move(), "Move"}, {m.terminal.Fold(), "Fold"}, {m.terminal.Enter(), "Toggle"}, {"m", "Proxy / TUN"},
+		{"a/d", "Add / Delete"}, {"t/T", "Ping one/all"}, {"r/R", "Refresh one/all"},
+		{"o", "Settings"}, {"/", "Filter"}, {"q", "Quit"},
+	}
 	if m.dialog != nil {
 		keys = [][2]string{
 			{m.terminal.Move(), "Move"}, {m.terminal.Fold(), "Change"}, {m.terminal.Enter(), "Edit / toggle"},
 			{"tab", "Switch tab"}, {"esc", "Save"}, {"q", "Cancel"},
-		}
-	} else {
-		keys = [][2]string{
-			{m.terminal.Move(), "Move"}, {m.terminal.Fold(), "Fold"}, {m.terminal.Enter(), "Toggle"}, {"m", "Proxy / TUN"},
-			{"a/d", "Add / Delete"}, {"t/T", "Ping one/all"}, {"r/R", "Refresh one/all"},
-			{"o", "Settings"}, {"/", "Filter"}, {"q", "Quit"},
 		}
 	}
 	lines := make([]string, len(keys))
