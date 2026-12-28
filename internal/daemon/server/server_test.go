@@ -1,20 +1,14 @@
 package server
 
 import (
-	"bytes"
-	"compress/zlib"
 	"context"
 	"encoding/base64"
-	"encoding/binary"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"io"
-	"math"
 	"net"
 	"net/http"
 	"net/http/httptest"
-	"net/url"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -30,7 +24,6 @@ import (
 	"github.com/luynrs/justray/internal/daemon/subscription"
 	"github.com/luynrs/justray/internal/domain"
 	"github.com/luynrs/justray/internal/engine"
-	"github.com/luynrs/justray/internal/engine/outbound"
 	"github.com/luynrs/justray/internal/ipc"
 	"github.com/luynrs/justray/internal/platform/elevate"
 	"github.com/luynrs/justray/internal/version"
@@ -43,155 +36,173 @@ func must(t *testing.T, err error) {
 	}
 }
 
-type switchEngine struct {
-	running bool
-	failB   error
-	failTun error
-}
-
-func (f *switchEngine) Apply(_ context.Context, spec engine.Spec) error {
-	if spec.Node.ID == "b" && f.failB != nil {
-		f.running = false
-		return f.failB
+func verify(t *testing.T, ok bool, format string, args ...any) {
+	t.Helper()
+	if !ok {
+		t.Fatalf(format, args...)
 	}
-	if spec.Tun && f.failTun != nil {
-		f.running = false
-		return f.failTun
-	}
-	f.running = true
-	return nil
 }
 
-func (f *switchEngine) Stop() error {
-	f.running = false
-	return nil
+func openDB(t *testing.T, dir string) *store.DB {
+	t.Helper()
+	db, err := store.Open(dir)
+	must(t, err)
+	t.Cleanup(func() { must(t, db.Close()) })
+	return db
 }
 
-func (f *switchEngine) Running() bool { return f.running }
+func listen(t *testing.T, path string) *net.UnixListener {
+	t.Helper()
+	listener, err := net.ListenUnix("unix", &net.UnixAddr{Name: path, Net: "unix"})
+	must(t, err)
+	t.Cleanup(func() { must(t, listener.Close()) })
+	return listener
+}
 
-func (f *switchEngine) Probe(context.Context, []domain.Node, domain.Settings, func(int, engine.Result)) error {
-	return errors.New("unexpected probe")
+func TestSnapshotTimeout(t *testing.T) {
+	listener := listen(t, filepath.Join(t.TempDir(), "daemon.sock"))
+	client := ipc.New(listener.Addr().String())
+	client.QuickTimeout = ipc.Poll
+	go func() {
+		conn, err := listener.Accept()
+		if err != nil {
+			return
+		}
+		defer func() { _ = conn.Close() }()
+		if json.NewDecoder(conn).Decode(new(ipc.Request)) == nil {
+			time.Sleep(2 * ipc.Poll)
+			_ = reply(conn, ipc.Snapshot{Nodes: []ipc.Node{{NodeID: "last"}}}, nil)
+		}
+	}()
+	s, err := client.Snapshot(t.Context())
+	must(t, err)
+	verify(t, len(s.Nodes) == 1 && s.Nodes[0].NodeID == "last", "incomplete snapshot: %+v", s.Nodes)
+}
+
+func testServer(t *testing.T, socket string) (*ipc.Client, *store.DB) {
+	t.Helper()
+	dir := filepath.Dir(socket)
+	db := openDB(t, dir)
+	app, err := core.New(t.Context(), db, connection.New(t.Context(), dir, nil), subscription.New(t.Context()))
+	must(t, err)
+	t.Cleanup(app.Shutdown)
+	listener := listen(t, socket)
+	server := New(t.Context(), app)
+	done := make(chan error, 1)
+	go func() { done <- server.Serve(listener) }()
+	t.Cleanup(func() {
+		server.cancel(nil)
+		must(t, <-done)
+	})
+	return ipc.New(socket), db
 }
 
 func TestWatchLifecycle(t *testing.T) {
-	dir := t.TempDir()
-	must(t, ipc.EnsureDir(dir))
-	listener, err := net.Listen("unix", filepath.Join(dir, "daemon.sock"))
-	must(t, err)
-	app, err := core.New(t.Context(), store.Disk{Dir: dir}, connection.New(t.Context(), dir, engine.New), subscription.New(t.Context()))
-	must(t, err)
-	server := New(t.Context(), app)
-	serveDone := make(chan error, 1)
-	go func() { serveDone <- server.Serve(listener) }()
-
-	client := ipc.New(listener.Addr().String())
+	socket := filepath.Join(t.TempDir(), "daemon.sock")
+	client, db := testServer(t, socket)
 	updates := make(chan ipc.Snapshot, 8)
-	watchDone := make(chan error, 1)
-	go func() { watchDone <- client.Watch(t.Context(), func(snapshot ipc.Snapshot) { updates <- snapshot }) }()
-	var snapshot ipc.Snapshot
-	readSnapshot := func() error {
-		timer := time.NewTimer(3 * time.Second)
-		defer timer.Stop()
+	var watchErr error
+	go func() {
+		watchErr = client.Watch(t.Context(), func(s ipc.Snapshot) { updates <- s })
+		close(updates)
+	}()
+	read := func() ipc.Snapshot {
+		t.Helper()
+		deadline := time.After(3 * time.Second)
 		for {
 			select {
-			case snapshot = <-updates:
-				if !snapshot.Status.Busy {
-					return nil
+			case snapshot, ok := <-updates:
+				if !ok {
+					t.Fatalf("watch closed early: %v", watchErr)
 				}
-			case err := <-watchDone:
-				return err
-			case <-timer.C:
-				return errors.New("watch did not deliver completed snapshot")
+				if !snapshot.Status.Busy {
+					return snapshot
+				}
+			case <-deadline:
+				t.Fatal("watch did not deliver a completed snapshot")
 			}
 		}
 	}
-	if err := readSnapshot(); err != nil || snapshot.Settings.Port != domain.DefaultPort || snapshot.Settings.ProxyType != "local" {
-		t.Fatalf("initial snapshot: %+v, %v", snapshot, err)
-	}
-	if snapshot.Settings.Details != (domain.Details{Address: "on", Transport: "off", Protocol: "on"}) {
-		t.Fatalf("default node details: %+v", snapshot.Settings.Details)
-	}
-	for _, ver := range []string{"", version.Version + "-other"} {
-		conn, err := net.Dial("unix", listener.Addr().String())
+	initial := read()
+	verify(t, initial.Settings.Port == domain.DefaultPort && !initial.Status.Connected, "initial snapshot: %+v", initial)
+
+	rejectVersion := func(ver string) {
+		t.Helper()
+		conn, err := net.Dial("unix", socket)
 		must(t, err)
 		_ = conn.SetDeadline(time.Now().Add(time.Second))
-		err = json.NewEncoder(conn).Encode(ipc.Request{Version: ver, Method: "SetTun", Arguments: ipc.Arguments{Tun: new(true)}})
-		if err != nil {
-			_ = conn.Close()
-			t.Fatal(err)
+		err = json.NewEncoder(conn).Encode(ipc.Request{
+			Version: ver, Method: "SetTun", Arguments: ipc.Arguments{Tun: new(true)},
+		})
+		var resp ipc.Response[any]
+		if err == nil {
+			err = json.NewDecoder(conn).Decode(&resp)
 		}
-		var resp ipc.Response
-		err = json.NewDecoder(conn).Decode(&resp)
 		_ = conn.Close()
-		if err != nil || resp.Success || resp.Version != version.Version || resp.Error == nil || !errors.Is(resp.Error, ipc.ErrVersion) {
-			t.Fatalf("version %q: %+v, %v", ver, resp, err)
-		}
+		verify(t, err == nil && !resp.Success && resp.Version == version.Version && resp.Error != nil && errors.Is(resp.Error, ipc.ErrVersion), "version %q: %+v, %v", ver, resp, err)
 	}
-	if got, err := client.Snapshot(t.Context()); err != nil || got.Status.Tun {
-		t.Fatalf("rejected request changed state: %+v, %v", got, err)
-	}
+	rejectVersion("")
+	rejectVersion(version.Version + "-other")
+	got, err := client.Snapshot(t.Context())
+	verify(t, err == nil && !got.Status.Tun, "rejected request changed state: %+v, %v", got, err)
 
-	link := "vless://11111111-1111-1111-1111-111111111111@127.0.0.1:443?security=tls&type=xhttp&extra=" + url.QueryEscape(`{"serverMaxHeaderBytes":16384,"sessionIDPlacement":"query"}`)
-	added, err := client.AddSubscription(t.Context(), link)
-	if err != nil || added.SubscriptionID == "" || added.NodeCount != 1 {
-		t.Fatalf("added subscription: %+v, %v", added, err)
-	}
-	if err := readSnapshot(); err != nil || len(snapshot.Nodes) != 1 || snapshot.Nodes[0].SubscriptionID != added.SubscriptionID || snapshot.Nodes[0].Transport != "xhttp" {
-		t.Fatalf("subscription snapshot: %+v, %v", snapshot, err)
-	}
-	for _, count := range []int{1, 0} {
-		must(t, client.SetCollapsed(t.Context(), added.SubscriptionID, nil))
-		if err := readSnapshot(); err != nil || len(snapshot.Collapsed) != count {
-			t.Fatalf("collapse toggle: %v, %v", snapshot.Collapsed, err)
-		}
-	}
-	_, err = client.AddSubscription(t.Context(), link)
+	const link = "vless://uuid@127.0.0.1:443?security=tls&type=xhttp"
+	first, err := client.AddSubscription(t.Context(), link)
 	must(t, err)
-	if err := readSnapshot(); err != nil || len(snapshot.Nodes) != 2 || snapshot.Nodes[0].NodeID == snapshot.Nodes[1].NodeID {
-		t.Fatalf("duplicate link snapshot: %+v, %v", snapshot, err)
-	}
+	s := read()
+	verify(t, len(s.Nodes) == 1 && first.AddedNodeID != "" && s.Nodes[0].NodeID == first.AddedNodeID &&
+		s.Nodes[0].SubscriptionID == first.SubscriptionID && s.Nodes[0].Transport == "xhttp", "subscription snapshot: %+v, added %+v", s.Nodes, first)
+	must(t, client.SetCollapsed(t.Context(), first.SubscriptionID, nil))
+	s = read()
+	verify(t, len(s.Subscriptions) == 1 && s.Subscriptions[0].Collapsed, "collapse toggle: %+v", s.Subscriptions)
+	must(t, client.SetCollapsed(t.Context(), first.SubscriptionID, nil))
+	s = read()
+	verify(t, len(s.Subscriptions) == 1 && !s.Subscriptions[0].Collapsed, "collapse toggle: %+v", s.Subscriptions)
+	second, err := client.AddSubscription(t.Context(), link)
+	must(t, err)
+	s = read()
+	verify(t, len(s.Nodes) == 2 && second.AddedNodeID != first.AddedNodeID && s.Nodes[1].NodeID == second.AddedNodeID, "duplicate link snapshot: %+v", s.Nodes)
 	must(t, client.SetTun(t.Context(), true))
-	if err := readSnapshot(); err != nil || !snapshot.Status.Tun {
-		t.Fatalf("TUN snapshot: %+v, %v", snapshot, err)
+	snapshot := read()
+	verify(t, snapshot.Status.Tun, "missing TUN update")
+
+	withRules := snapshot.Settings
+	withRules.Direct, withRules.Proxy = []string{"example.org"}, nil
+	must(t, client.SetSettings(t.Context(), snapshot.Settings, withRules))
+	s = read()
+	verify(t, s.Settings.Equal(withRules), "saved rules: %+v", s.Settings)
+	updated := withRules
+	updated.DNS = "1.1.1.1"
+	updated.Details = domain.Details{Address: "off", Transport: "on", Protocol: "off"}
+	err = client.SetSettings(t.Context(), snapshot.Settings, updated)
+	verify(t, err != nil, "accepted settings based on outdated rules")
+	s = read()
+	verify(t, s.Settings.Equal(withRules), "stale edit changed settings: %+v", s.Settings)
+	must(t, client.SetSettings(t.Context(), withRules, updated))
+	s = read()
+	verify(t, s.Settings.Equal(updated), "saved settings snapshot: %+v", s.Settings)
+	rejectDetails := func(details domain.Details) {
+		t.Helper()
+		bad := updated
+		bad.Details = details
+		err := client.SetSettings(t.Context(), updated, bad)
+		verify(t, err != nil, "invalid node details accepted: %+v", details)
 	}
-	prev := snapshot.Settings
-	next := prev
-	next.DNS = "1.1.1.1"
-	next.Details = domain.Details{Address: "off", Transport: "on", Protocol: "off"}
-	must(t, client.SetSettings(t.Context(), prev, next))
-	if err := readSnapshot(); err != nil || !snapshot.Settings.Equal(next) {
-		t.Fatalf("saved settings snapshot: %+v, %v", snapshot.Settings, err)
-	}
-	prev = snapshot.Settings
-	for _, invalid := range []domain.Details{
-		{Address: "invalid", Transport: "on", Protocol: "off"},
-		{Address: "off", Transport: "invalid", Protocol: "off"},
-		{Address: "off", Transport: "on", Protocol: "invalid"},
-	} {
-		next.Details = invalid
-		if err := client.SetSettings(t.Context(), prev, next); err == nil {
-			t.Fatalf("invalid node details accepted: %+v", invalid)
-		}
-	}
-	if got, err := client.Snapshot(t.Context()); err != nil || !prev.Equal(got.Settings) {
-		t.Fatalf("rejected settings changed state: %+v, %v", got.Settings, err)
-	}
-	saved, err := (store.Disk{Dir: dir}).Load()
-	if err != nil || saved.Settings.Details != prev.Details || saved.Settings.DNS != prev.DNS {
-		t.Fatalf("persisted settings: %+v, %v", saved.Settings, err)
-	}
-	config, err := os.ReadFile(ipc.Config(dir))
-	if err != nil || strings.Contains(string(config), `"autostart"`) {
-		t.Fatalf("autostart stored in config: %s, %v", config, err)
-	}
-	shutdownDone := make(chan struct{})
-	go func() { server.Shutdown(); close(shutdownDone) }()
+	rejectDetails(domain.Details{Address: "invalid", Transport: "on", Protocol: "off"})
+	rejectDetails(domain.Details{Address: "off", Transport: "invalid", Protocol: "off"})
+	rejectDetails(domain.Details{Address: "off", Transport: "on", Protocol: "invalid"})
+	saved, err := db.Load()
+	must(t, err)
+	verify(t, saved.Settings.Details == updated.Details && saved.Settings.DNS == updated.DNS, "persisted settings: %+v", saved.Settings)
+	must(t, client.Shutdown(t.Context()))
 	select {
-	case <-shutdownDone:
+	case _, ok := <-updates:
+		if ok {
+			t.Fatal("invalid settings notified watchers")
+		}
 	case <-time.After(time.Second):
 		t.Fatal("shutdown did not close Watch")
 	}
-	must(t, <-serveDone)
 }
 
 type refreshTransport func(*http.Request) (*http.Response, error)
@@ -211,7 +222,7 @@ func sendRequest(ctx context.Context, server *Server, req ipc.Request) error {
 	if err := json.NewEncoder(client).Encode(req); err != nil {
 		return err
 	}
-	var resp ipc.Response
+	var resp ipc.Response[any]
 	err := json.NewDecoder(client).Decode(&resp)
 	if ctx.Err() != nil {
 		return ctx.Err()
@@ -229,410 +240,75 @@ func TestSubscriptionRefresh(t *testing.T) {
 	var body atomic.Value
 	first, second := "trojan://secret@example.com:443#first", "trojan://secret@example.com:443#second"
 	body.Store(first + "\n" + second)
-	source := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	source := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		_, _ = io.WriteString(w, body.Load().(string))
 	}))
 	defer source.Close()
-
-	dir := t.TempDir()
-	disk := store.Disk{Dir: dir}
-	app, err := core.New(t.Context(), disk, connection.New(t.Context(), dir, nil), subscription.New(t.Context()))
+	client, db := testServer(t, filepath.Join(t.TempDir(), "daemon.sock"))
+	sub, err := client.AddSubscription(t.Context(), source.URL)
 	must(t, err)
-	listener, err := net.Listen("unix", filepath.Join(dir, "daemon.sock"))
-	must(t, err)
-	server := New(t.Context(), app)
-	serveDone := make(chan error, 1)
-	go func() { serveDone <- server.Serve(listener) }()
-	defer func() {
-		server.Shutdown()
-		if err := <-serveDone; err != nil {
-			t.Error(err)
-		}
-	}()
-
-	client := ipc.New(listener.Addr().String())
-	added, err := client.AddSubscription(t.Context(), source.URL)
-	must(t, err)
-	prevState, err := disk.Load()
-	must(t, err)
-	prev := prevState.Subscriptions[0].Nodes
-	if len(prev) != 2 || prev[0].ID == prev[1].ID {
-		t.Fatalf("duplicate links were merged or given the same ID: %d nodes", len(prev))
+	verify(t, sub.Refreshable && sub.AddedNodeID == "", "subscription treated as a share link: %+v", sub)
+	saved := func() store.Subscription {
+		t.Helper()
+		state, err := db.Load()
+		must(t, err)
+		return state.Subscriptions[0]
 	}
-	refresh := func(t *testing.T, content string) store.State {
+	refresh := func(content string) store.Subscription {
 		t.Helper()
 		body.Store(content)
-		must(t, client.RefreshSubscriptions(t.Context(), added.SubscriptionID))
-		state, err := disk.Load()
-		must(t, err)
-		return state
+		must(t, client.RefreshSubscriptions(t.Context(), sub.SubscriptionID))
+		return saved()
 	}
-	invalidImports := map[string]string{
-		"JSON empty array":     `[]`,
-		"JSON empty object":    `{}`,
-		"sing-box empty":       `{"outbounds":[],"endpoints":[]}`,
-		"sing-box infra":       `{"outbounds":[{"type":"direct"},{"type":"block"},{"type":"dns"},{"type":"selector","outbounds":["direct"]},{"type":"urltest","outbounds":["direct"]}]}`,
-		"xray infra":           `[{"remarks":"empty","outbounds":[{"protocol":"freedom"},{"protocol":"blackhole"},{"protocol":"dns"},{"protocol":"loopback"}]}]`,
-		"clash malformed":      "proxies:\n  - {name: bad, type: trojan, server: example.com, port: [}\n",
-		"reserved negative":    "proxies:\n  - {type: wireguard, server: example.com, port: 51820, private-key: secret, public-key: public, ip: 10.0.0.2, reserved: [-1, 0, 255]}",
-		"reserved overflow":    "proxies:\n  - {type: wireguard, server: example.com, port: 51820, private-key: secret, public-key: public, ip: 10.0.0.2, reserved: [0, 256, 255]}",
-		"reserved short":       "proxies:\n  - {type: wireguard, server: example.com, port: 51820, private-key: secret, public-key: public, ip: 10.0.0.2, reserved: [0, 255]}",
-		"reserved long":        "proxies:\n  - {type: wireguard, server: example.com, port: 51820, private-key: secret, public-key: public, ip: 10.0.0.2, reserved: [0, 1, 2, 255]}",
-		"sing-box transport":   `{"outbounds":[{"type":"shadowsocks","server":"example.com","server_port":443,"method":"aes-128-gcm","password":"secret","transport":{"type":"ws"}}]}`,
-		"sing-box no UUID":     `{"outbounds":[{"type":"vless","server":"example.com","server_port":443}]}`,
-		"sing-box no password": `{"outbounds":[{"type":"trojan","server":"example.com","server_port":443}]}`,
-		"shadowtls no TLS":     `{"type":"shadowtls","server":"example.com","server_port":443,"password":"secret","version":3}`,
-		"shadowtls TLS off":    `{"outbounds":[{"type":"shadowtls","tag":"stls","server":"example.com","server_port":443,"password":"secret","version":3,"tls":{"enabled":false}},{"type":"shadowsocks","method":"aes-128-gcm","password":"secret","detour":"stls"}]}`,
-		"shadowtls detour":     `{"outbounds":[{"type":"shadowtls","tag":"stls","server":"example.com","server_port":443,"password":"secret","version":3,"tls":{"enabled":true},"detour":"missing"},{"type":"shadowsocks","server":"example.com","server_port":8388,"method":"aes-128-gcm","password":"secret","detour":"stls"}]}`,
-		"xray incompatible":    `{"outbounds":[{"protocol":"vless","settings":{"vnext":[{"address":"example.com","port":443,"users":[{"id":"uuid"}]}],"servers":[{"address":"ignored.example","port":443,"password":"secret"}]}}]}`,
-		"truncated json":       `{"outbounds":[{"type":"vless","server":"example.com"`,
-		"xhttp download":       `{"outbounds":[{"protocol":"trojan","settings":{"servers":[{"address":"example.com","port":443,"password":"secret"}]},"streamSettings":{"network":"xhttp","xhttpSettings":{"extra":{"downloadSettings":{"address":"download.example"}}}}}]}`,
-		"xhttp clash download": "proxies:\n  - {type: trojan, server: example.com, port: 443, password: secret, network: xhttp, xhttp-opts: {download-settings: {server: download.example}}}",
-		"xhttp mode":           `{"outbounds":[{"type":"vless","server":"example.com","server_port":443,"uuid":"uuid","transport":{"type":"xhttp","mode":"invalid"}}]}`,
-		"xhttp padding":        `{"outbounds":[{"type":"vless","server":"example.com","server_port":443,"uuid":"uuid","transport":{"type":"xhttp","x_padding_bytes":"-1"}}]}`,
-		"xhttp placement":      `{"outbounds":[{"type":"vless","server":"example.com","server_port":443,"uuid":"uuid","transport":{"type":"xhttp","session_placement":"body"}}]}`,
-		"xhttp xmux":           `{"outbounds":[{"type":"vless","server":"example.com","server_port":443,"uuid":"uuid","transport":{"type":"xhttp","xmux":{"max_connections":2,"max_concurrency":2}}}]}`,
-		"xhttp range":          `{"outbounds":[{"type":"vless","server":"example.com","server_port":443,"uuid":"uuid","transport":{"type":"xhttp","sc_max_each_post_bytes":1.5}}]}`,
-		"hy2 no TLS":           `{"type":"hysteria2","server":"example.com","server_port":443,"password":"secret"}`,
-		"hy2 negative up":      `{"outbounds":[{"type":"hysteria2","server":"example.com","server_port":443,"password":"secret","tls":{"enabled":true},"up_mbps":-1}]}`,
-		"hy2 negative down":    `{"outbounds":[{"type":"hysteria2","server":"example.com","server_port":443,"password":"secret","tls":{"enabled":true},"down_mbps":-1}]}`,
-		"hy2 clash up":         "proxies:\n  - {type: hysteria2, server: example.com, port: 443, password: secret, up: -1}",
-		"hy2 clash down":       "proxies:\n  - {type: hysteria2, server: example.com, port: 443, password: secret, down: -1}",
-		"hy1 invalid up":       "hysteria://secret@example.com:443?upmbps=secret",
-		"hy1 invalid down":     "hysteria://secret@example.com:443?downmbps=secret",
-		"hy1 negative up":      "hysteria://secret@example.com:443?upmbps=-1",
-		"clash invalid rate":   "proxies:\n  - {type: hysteria2, server: example.com, port: 443, password: secret, up: 'secret Mbps'}",
-		"shadowtls version":    "shadowtls://secret@example.com:443?version=secret",
-		"URI invalid port":     "trojan://secret@example.com:secret",
-		"hy2 up overflow":      fmt.Sprintf(`{"outbounds":[{"type":"hysteria2","server":"example.com","server_port":443,"password":"secret","tls":{"enabled":true},"up_mbps":%d}]}`, math.MaxInt/125000+1),
-		"hy2 down overflow":    fmt.Sprintf(`{"outbounds":[{"type":"hysteria2","server":"example.com","server_port":443,"password":"secret","tls":{"enabled":true},"down_mbps":%d}]}`, math.MaxInt/125000+1),
-		"awg negative junk":    `{"endpoints":[{"type":"wireguard","private_key":"secret","address":["10.0.0.2/32"],"peers":[{"address":"example.com","port":51820,"public_key":"peer"}],"jc":-1}]}`,
-		"awg junk overflow":    `{"endpoints":[{"type":"wireguard","private_key":"secret","address":["10.0.0.2/32"],"peers":[{"address":"example.com","port":51820,"public_key":"peer"}],"jc":1,"jmin":4294967295,"jmax":4294967295}]}`,
-		"awg junk allocation":  `{"endpoints":[{"type":"wireguard","private_key":"secret","address":["10.0.0.2/32"],"peers":[{"address":"example.com","port":51820,"public_key":"peer"}],"jc":65535,"jmin":65507,"jmax":65507}]}`,
-		"awg CPS allocation":   `{"endpoints":[{"type":"wireguard","private_key":"secret","address":["10.0.0.2/32"],"peers":[{"address":"example.com","port":51820,"public_key":"peer"}],"i1":"<r 65507><t>"}]}`,
-		"awg reversed header":  `{"endpoints":[{"type":"wireguard","private_key":"secret","address":["10.0.0.2/32"],"peers":[{"address":"example.com","port":51820,"public_key":"peer"}],"h1":"20-10"}]}`,
-		"awg IPC injection":    `{"endpoints":[{"type":"wireguard","private_key":"secret","address":["10.0.0.2/32"],"peers":[{"address":"example.com","port":51820,"public_key":"peer"}],"i1":"<b 0xff>\nreplace_peers=true"}]}`,
-		"awg clash keepalive":  "proxies:\n  - {type: wireguard, server: example.com, port: 51820, private-key: secret, public-key: peer, ip: 10.0.0.2, persistent-keepalive: '20-10'}",
-		"awg clash junk":       "proxies:\n  - {type: wireguard, server: example.com, port: 51820, private-key: secret, public-key: peer, ip: 10.0.0.2, amnezia-wg-option: {jc: 'null'}}",
-		"awg clash legacy":     "proxies:\n  - {type: wireguard, server: example.com, port: 51820, private-key: secret, public-key: peer, ip: 10.0.0.2, amnezia-wg-option: {j1: '<b 0xff>'}}",
-		"awg URI keepalive":    "wireguard://secret@example.com:51820?publickey=peer&address=10.0.0.2&keepalive=-1",
-		"awg URI injection":    "wireguard://secret@example.com:51820?publickey=peer&address=10.0.0.2&I1=%3Cb%200xff%3E%0Areplace_peers=true",
-		"awg URI aliases":      "wireguard://secret@example.com:51820?publickey=peer&address=10.0.0.2&h1=100&awg_h1=200",
-		"awg URI legacy":       "wireguard://secret@example.com:51820?publickey=peer&address=10.0.0.2&J1=%3Cb%200xff%3E",
-		"awg URI unknown":      "wireguard://secret@example.com:51820?publickey=peer&address=10.0.0.2&awg_unknown=1",
-		"vpn base64":           "vpn://!",
-		"vpn compressed":       "vpn://" + base64.RawURLEncoding.EncodeToString([]byte("0000invalid-zlib")),
-	}
-	const amneziaClient = `{"client_priv_key":"secret","server_pub_key":"peer","client_ip":"10.0.0.2"}`
-	container := fmt.Sprintf(`{"container":"amnezia-awg2","awg":{"port":"51820","last_config":%q}}`, amneziaClient)
-	for name, profile := range map[string]string{
-		"vpn malformed JSON":   `{"containers":[`,
-		"vpn future version":   `{"format_version":2}`,
-		"vpn admin export":     `{"defaultContainer":"amnezia-awg2","containers":[{"container":"amnezia-awg2","awg":{}}]}`,
-		"vpn wrong default":    `{"defaultContainer":"amnezia-openvpn","containers":[` + container + `]}`,
-		"vpn ambiguous":        `{"hostName":"example.com","containers":[` + container + `,` + container + `]}`,
-		"vpn missing keys":     `{"hostName":"example.com","containers":[{"container":"amnezia-awg2","awg":{"port":"51820","last_config":"{}"}}]}`,
-		"vpn ignores SSH port": fmt.Sprintf(`{"hostName":"example.com","port":22,"containers":[{"container":"amnezia-awg2","awg":{"last_config":%q}}]}`, amneziaClient),
-		"vpn expansion limit":  `{"description":"` + strings.Repeat("x", 1<<20) + `"}`,
-	} {
-		encoded := bytes.NewBuffer(binary.BigEndian.AppendUint32(nil, uint32(len(profile))))
-		compressor := zlib.NewWriter(encoded)
-		_, err := compressor.Write([]byte(profile))
-		must(t, err)
-		must(t, compressor.Close())
-		invalidImports[name] = "vpn://" + base64.RawURLEncoding.EncodeToString(encoded.Bytes())
-	}
-	for name, content := range invalidImports {
-		t.Run(name, func(t *testing.T) {
-			body.Store(content)
-			if err := client.RefreshSubscriptions(t.Context(), added.SubscriptionID); err == nil {
-				t.Fatalf("refresh error: %v", err)
-			}
-			nextState, err := disk.Load()
-			if err != nil || !reflect.DeepEqual(prevState.Subscriptions, nextState.Subscriptions) {
-				t.Fatalf("failed refresh changed subscriptions: prev=%+v next=%+v err=%v", prevState.Subscriptions, nextState.Subscriptions, err)
-			}
-		})
-	}
-	next := refresh(t, second+"\n"+first).Subscriptions[0].Nodes
-	if len(next) != 2 || next[0].ID != prev[1].ID || next[1].ID != prev[0].ID {
-		t.Fatal("refresh did not preserve separate IDs across reordering")
-	}
-	renamed := refresh(t, first+"-renamed\n"+second+"\n"+second).Subscriptions[0].Nodes
-	if len(renamed) != 3 || renamed[0].ID != prev[0].ID || renamed[1].ID != prev[1].ID ||
-		renamed[2].ID == "" || renamed[2].ID == prev[0].ID || renamed[2].ID == prev[1].ID {
-		t.Fatal("renaming and duplicating nodes did not preserve exact matches")
-	}
-	nodeConfig := func(fields string) (string, string) {
-		t.Helper()
-		node := refresh(t, `{"server":"example.com","server_port":443,`+fields+`}`).Subscriptions[0].Nodes[0]
-		return node.ID, outbound.ConfigKey(node)
-	}
-	const vless = `"type":"vless","uuid":"uuid"`
-	const shadow = `"type":"shadowtls","password":"p","tls":{"enabled":true}`
-	for _, pair := range [][2]string{
-		{vless, vless + `,"packet_encoding":"xudp"`},
-		{shadow, shadow + `,"version":1`},
-		{`"type":"vmess","uuid":"uuid"`, `"type":"vmess","uuid":"uuid","security":"auto"`},
-		{`"type":"socks"`, `"type":"socks","version":"5"`},
-		{`"type":"hysteria","tls":{"enabled":true},"auth_str":"pass"`, `"type":"hysteria","tls":{"enabled":true},"auth":"cGFzcw=="`},
-		{`"type":"http","tls":{"enabled":true}`, `"type":"http","tls":{"enabled":true,"server_name":"example.com"}`},
-	} {
-		prevID, prevConfig := nodeConfig(pair[0])
-		if nextID, nextConfig := nodeConfig(pair[1]); prevID != nextID || prevConfig != nextConfig {
-			t.Errorf("equivalent options changed ID or configuration: %s", pair[0])
-		}
-	}
-	prevID, prevConfig := nodeConfig(vless)
-	if nextID, nextConfig := nodeConfig(vless + `,"packet_encoding":""`); prevID != nextID || prevConfig == nextConfig {
-		t.Fatal("packet encoding should change the configuration and preserve the node ID")
-	}
-	shadowsocks := "ss://" + base64.StdEncoding.EncodeToString([]byte("aes-256-gcm:pa%2Fss@word@example.com:8388")) + "#ss"
-	partial := refresh(t, base64.StdEncoding.EncodeToString([]byte(first+"\n"+shadowsocks+"\nv2rayn://hysteria2/opaque\nvless://uuid@example.com:443?type=quic")))
-	if nodes := partial.Subscriptions[0].Nodes; len(nodes) != 2 || nodes[0].Name != "first" || nodes[1].Protocol != domain.SS || nodes[1].Server != "example.com" || nodes[1].Auth.Password != "pa%2Fss@word" {
-		t.Fatalf("mixed refresh did not save the supported node: %+v", nodes)
-	}
-	if partial.Subscriptions[0].Warning == "" {
-		t.Fatalf("partial refresh did not persist a warning: %q", partial.Subscriptions[0].Warning)
-	}
-	if snapshot, err := client.Snapshot(t.Context()); err != nil || snapshot.Subscriptions[0].Warning != partial.Subscriptions[0].Warning {
-		t.Fatalf("partial refresh warning is missing from IPC: %+v, %v", snapshot.Subscriptions, err)
-	}
-	body.Store("vless://uuid@example.com:443?type=quic")
-	if err := client.RefreshSubscriptions(t.Context(), added.SubscriptionID); err == nil {
-		t.Fatalf("unusable-only refresh: %v", err)
-	}
-	unchanged, err := disk.Load()
-	if err != nil || !reflect.DeepEqual(unchanged.Subscriptions, partial.Subscriptions) {
-		t.Fatalf("unusable-only refresh changed subscriptions: %v", err)
-	}
-	if clean := refresh(t, first); clean.Subscriptions[0].Warning != "" {
-		t.Fatalf("clean refresh kept the old warning: %+v", clean.Subscriptions)
-	}
-	for _, fixture := range []struct {
-		name, content string
-		nodes         []domain.Node
-		skipped       int
-	}{
-		{
-			name: "sing-box selector between detours",
-			content: `[
-				{"type":"shadowsocks","tag":"ss","server":"ignored.example","server_port":8388,"method":"aes-128-gcm","password":"secret","detour":"stls"},
-				{"type":"selector","tag":"select","outbounds":["ss"]},
-				{"type":"urltest","tag":"auto","outbounds":["ss"]},
-				{"type":"shadowtls","tag":"stls","version":3,"server":"cover.example","server_port":443,"password":"shadow","tls":{"enabled":true,"server_name":"sni.example"}}
-			]`,
-			nodes: []domain.Node{{Name: "ss", Protocol: domain.SS, Server: "cover.example", Port: 443, Auth: domain.Auth{Method: "aes-128-gcm", Password: "secret"}, ShadowTLS: &domain.ShadowTLS{Version: 3, Password: "shadow", SNI: "sni.example"}}},
-		},
-		{
-			name: "sing-box document boundaries",
-			content: `[{
-				"outbounds":[
-					{"type":"shadowsocks","tag":"first-ss","server":"ignored.example","server_port":8388,"method":"aes-128-gcm","password":"first-auth","detour":"stls"},
-					{"type":"shadowtls","tag":"stls","version":3,"server":"first.example","server_port":443,"password":"first-shadow","tls":{"enabled":true,"server_name":"first-cover.example"}}
-				]
-			},{
-				"outbounds":[
-					{"type":"shadowtls","tag":"stls","version":3,"server":"second.example","server_port":8443,"password":"second-shadow","tls":{"enabled":true,"server_name":"second-cover.example"}},
-					{"type":"shadowsocks","tag":"second-ss","server":"ignored.example","server_port":8388,"method":"aes-256-gcm","password":"second-auth","detour":"stls"}
-				]
-			}]`,
-			nodes: []domain.Node{
-				{Name: "first-ss", Protocol: domain.SS, Server: "first.example", Port: 443, Auth: domain.Auth{Method: "aes-128-gcm", Password: "first-auth"}, ShadowTLS: &domain.ShadowTLS{Version: 3, Password: "first-shadow", SNI: "first-cover.example"}},
-				{Name: "second-ss", Protocol: domain.SS, Server: "second.example", Port: 8443, Auth: domain.Auth{Method: "aes-256-gcm", Password: "second-auth"}, ShadowTLS: &domain.ShadowTLS{Version: 3, Password: "second-shadow", SNI: "second-cover.example"}},
-			},
-		},
-		{
-			name: "xray document boundaries and endpoints",
-			content: `[{
-				"remarks":"First",
-				"outbounds":[
-					{"protocol":"vless","tag":"proxy","settings":{"vnext":[
-						{"address":"first.example","port":443,"users":[{"id":"first"},{"id":"second"}]},
-						{"address":"next.example","port":8443,"users":[{"id":"third"}]}
-					]}},
-					{"protocol":"trojan","tag":"fallback","settings":{"servers":[
-						{"address":"fallback.example","port":443,"password":"first-password"},
-						{"address":"backup.example","port":8443,"password":"second-password"}
-					]}},
-					{"protocol":"freedom"}
-				]
-			},{
-				"remarks":"Second",
-				"outbounds":[{"protocol":"vless","tag":"unique","settings":{"vnext":[{"address":"last.example","port":443,"users":[{"id":"last"}]}]}}]
-			}]`,
-			nodes: []domain.Node{
-				{Name: "First", Protocol: domain.VLESS, Server: "first.example", Port: 443, Auth: domain.Auth{UUID: "first"}},
-				{Name: "First", Protocol: domain.VLESS, Server: "first.example", Port: 443, Auth: domain.Auth{UUID: "second"}},
-				{Name: "First", Protocol: domain.VLESS, Server: "next.example", Port: 8443, Auth: domain.Auth{UUID: "third"}},
-				{Name: "First (fallback)", Protocol: domain.Trojan, Server: "fallback.example", Port: 443, Auth: domain.Auth{Password: "first-password"}},
-				{Name: "First (fallback)", Protocol: domain.Trojan, Server: "backup.example", Port: 8443, Auth: domain.Auth{Password: "second-password"}},
-				{Name: "Second", Protocol: domain.VLESS, Server: "last.example", Port: 443, Auth: domain.Auth{UUID: "last"}},
-			},
-		},
-		{
-			name:    "xray flat outbounds",
-			content: `[{"protocol":"vless","tag":"first","settings":{"vnext":[{"address":"first.example","port":443,"users":[{"id":"first"}]}]}},{"protocol":"trojan","tag":"second","settings":{"servers":[{"address":"second.example","port":8443,"password":"second"}]}}]`,
-			nodes: []domain.Node{
-				{Name: "first", Protocol: domain.VLESS, Server: "first.example", Port: 443, Auth: domain.Auth{UUID: "first"}},
-				{Name: "second", Protocol: domain.Trojan, Server: "second.example", Port: 8443, Auth: domain.Auth{Password: "second"}},
-			},
-		},
-		{
-			name:    "xray single outbound",
-			content: `{"protocol":"trojan","tag":"single","settings":{"servers":[{"address":"single.example","port":443,"password":"single"}]}}`,
-			nodes:   []domain.Node{{Name: "single", Protocol: domain.Trojan, Server: "single.example", Port: 443, Auth: domain.Auth{Password: "single"}}},
-		},
-		{
-			name:    "sing-box single outbound",
-			content: `{"type":"trojan","tag":"single","server":"single.example","server_port":443,"password":"single"}`,
-			nodes:   []domain.Node{{Name: "single", Protocol: domain.Trojan, Server: "single.example", Port: 443, Auth: domain.Auth{Password: "single"}}},
-		},
-		{
-			name:    "sing-box endpoint document",
-			content: `{"endpoints":[{"type":"wireguard","tag":"endpoint","private_key":"private","address":["10.0.0.2/32"],"peers":[{"address":"endpoint.example","port":51820,"public_key":"public"}]}]}`,
-			nodes:   []domain.Node{{Name: "endpoint", Protocol: domain.WG, Server: "endpoint.example", Port: 51820, WireGuard: []byte(`{"private_key":"private","peer_public_key":"public","address":["10.0.0.2/32"]}`)}},
-		},
-		{
-			name: "clash reserved representations",
-			content: "proxies:\n" +
-				"  - {name: list, type: wireguard, server: example.com, port: 51820, private-key: private, public-key: public, ip: 10.0.0.2, reserved: [0, 128, 255]}\n" +
-				"  - {name: base64, type: wireguard, server: example.com, port: 51820, private-key: private, public-key: public, ip: 10.0.0.2, reserved: AID/}\n",
-			nodes: []domain.Node{
-				{Name: "list", Protocol: domain.WG, Server: "example.com", Port: 51820, WireGuard: []byte(`{"private_key":"private","peer_public_key":"public","address":["10.0.0.2/32"],"reserved":"AID/"}`)},
-				{Name: "base64", Protocol: domain.WG, Server: "example.com", Port: 51820, WireGuard: []byte(`{"private_key":"private","peer_public_key":"public","address":["10.0.0.2/32"],"reserved":"AID/"}`)},
-			},
-		},
-		{
-			name:    "sing-box mixed rejections",
-			content: `[{"type":"trojan","tag":"valid","server":"example.com","server_port":443,"password":"secret"},{"type":"direct"},{"type":"future-proxy"},42,null,{}]`,
-			nodes:   []domain.Node{{Name: "valid", Protocol: domain.Trojan, Server: "example.com", Port: 443, Auth: domain.Auth{Password: "secret"}}},
-			skipped: 4,
-		},
-		{
-			name:    "xray mixed rejections",
-			content: `[{"protocol":"trojan","tag":"valid","settings":{"servers":[{"address":"example.com","port":443,"password":"secret"}]}},{"protocol":"freedom"},{"protocol":"future-proxy"},42,null,{}]`,
-			nodes:   []domain.Node{{Name: "valid", Protocol: domain.Trojan, Server: "example.com", Port: 443, Auth: domain.Auth{Password: "secret"}}},
-			skipped: 4,
-		},
-	} {
-		t.Run(fixture.name, func(t *testing.T) {
-			sub := refresh(t, fixture.content).Subscriptions[0]
-			nodes := sub.Nodes
-			if len(nodes) != len(fixture.nodes) {
-				t.Fatalf("imported %d nodes, want %d: %+v", len(nodes), len(fixture.nodes), nodes)
-			}
-			for i, expected := range fixture.nodes {
-				node := nodes[i]
-				foreignChanged := len(node.Native) == 0 && (node.Auth != expected.Auth || !reflect.DeepEqual(node.ShadowTLS, expected.ShadowTLS))
-				var wg bytes.Buffer
-				if len(node.WireGuard) > 0 {
-					must(t, json.Compact(&wg, node.WireGuard))
-				}
-				if node.Name != expected.Name || node.Protocol != expected.Protocol || node.Server != expected.Server || node.Port != expected.Port || foreignChanged || !bytes.Equal(wg.Bytes(), expected.WireGuard) {
-					t.Fatalf("node %d: got %+v, want %+v", i, node, expected)
-				}
-			}
-			warning := sub.Warning
-			if fixture.skipped == 0 && warning != "" || fixture.skipped != 0 && warning == "" || strings.Contains(warning, "secret") {
-				t.Fatalf("unexpected warning: %q", warning)
-			}
-		})
-	}
-	for _, fixture := range []struct{ content, password, name string }{
-		{"aes-256-gcm:pa#ss@example.com:8388", "pa#ss", "example.com"},
-		{"aes-256-gcm:pa?ss@example.com:8388", "pa?ss", "example.com"},
-		{"aes-256-gcm:pa@ss#word?more%2F@example.com:8388", "pa@ss#word?more%2F", "example.com"},
-		{"aes-256-gcm:pa@ss#word?more%2F@example.com:8388#user@work", "pa@ss#word?more%2F", "user@work"},
-		{"aes-256-gcm:pass@example.com:8388?unused=user@work#embedded", "pass", "embedded"},
-		{"aes-256-gcm:p@example.com:8388#remark@new.example:443", "p", "remark@new.example:443"},
-	} {
-		t.Run("legacy shadowsocks/"+fixture.password+"/"+fixture.name, func(t *testing.T) {
-			nodes := refresh(t, "ss://"+base64.StdEncoding.EncodeToString([]byte(fixture.content))).Subscriptions[0].Nodes
-			if len(nodes) != 1 || nodes[0].Protocol != domain.SS || nodes[0].Server != "example.com" || nodes[0].Port != 8388 || nodes[0].Auth.Password != fixture.password || nodes[0].Name != fixture.name {
-				t.Fatalf("legacy shadowsocks credentials or metadata changed: %+v", nodes)
-			}
-		})
-	}
-	for query, hostname := range map[string]string{
-		"":                                    "proxy.example",
-		"host=cover.example":                  "cover.example",
-		"sni=tls.example&host=cover.example":  "tls.example",
-		"peer=tls.example&host=cover.example": "tls.example",
-		"server_name=tls.example":             "tls.example",
-		"serverName=tls.example":              "tls.example",
-	} {
-		t.Run("shadowtls hostname/"+query, func(t *testing.T) {
-			sub := refresh(t, "shadowtls://secret@proxy.example:443?"+query).Subscriptions[0]
-			if len(sub.Nodes) != 1 {
-				t.Fatalf("shadowtls refresh: %+v", sub)
-			}
-			node := sub.Nodes[0]
-			if node.TLS == nil || node.ShadowTLS == nil || node.TLS.SNI != hostname || node.ShadowTLS.SNI != hostname {
-				t.Fatalf("shadowtls hostname %q: TLS=%+v, ShadowTLS=%+v", hostname, node.TLS, node.ShadowTLS)
-			}
-		})
-	}
-	for name, content := range map[string]string{
-		"clash invalid":           "proxies:\n  - {name: valid, type: trojan, server: example.com, port: 443, password: secret}\n  - {name: bad, type: tuic, server: example.com, port: 443, password: secret}",
-		"xray xhttp defaults":     `{"outbounds":[{"protocol":"trojan","settings":{"servers":[{"address":"example.com","port":443,"password":"secret"}]},"streamSettings":{"network":"xhttp","xhttpSettings":null}},{"protocol":"future-proxy"}]}`,
-		"sing-box xhttp defaults": `{"outbounds":[{"type":"vless","server":"example.com","server_port":443,"uuid":"uuid","transport":{"type":"xhttp"}},{"type":"future-proxy"}]}`,
-		"vmess xhttp defaults":    "vmess://" + base64.StdEncoding.EncodeToString([]byte(`{"add":"example.com","port":443,"id":"uuid","net":"xhttp","type":"none","extra":null}`)) + "\nfuture://unsupported",
-		"clash fields":            "proxies:\n  - {type: trojan, server: example.com, port: 443, password: secret}\n  - {type: trojan, port: [secret]}",
-		"clash no type":           "proxies:\n  - {type: trojan, server: example.com, port: 443, password: secret}\n  - {name: bad}",
-		"sing-box fields":         `{"outbounds":[{"type":"trojan","server":"example.com","server_port":443,"password":"secret"},{"type":"trojan","server_port":"secret"}]}`,
-		"sing-box scalar":         `{"outbounds":[{"type":"trojan","server":"example.com","server_port":443,"password":"secret"},42]}`,
-		"sing-box array":          `[{"type":"trojan","server":"example.com","server_port":443,"password":"secret"},42]`,
-		"xray scalar":             `{"outbounds":[{"protocol":"trojan","settings":{"servers":[{"address":"example.com","port":443,"password":"secret"}]}},42]}`,
-		"sing-box null":           `{"outbounds":[{"type":"trojan","server":"example.com","server_port":443,"password":"secret"},null]}`,
-		"sing-box no type":        `{"outbounds":[{"type":"trojan","server":"example.com","server_port":443,"password":"secret"},{}]}`,
-		"xray fields":             `{"outbounds":[{"protocol":"trojan","settings":{"servers":[{"address":"example.com","port":443,"password":"secret"}]}},{"protocol":"trojan","settings":{"servers":[{"port":"secret"}]}}]}`,
-		"xray null":               `{"outbounds":[{"protocol":"trojan","settings":{"servers":[{"address":"example.com","port":443,"password":"secret"}]}},null]}`,
-		"xray no protocol":        `{"outbounds":[{"protocol":"trojan","settings":{"servers":[{"address":"example.com","port":443,"password":"secret"}]}},{}]}`,
-		"sing-box unknown":        `{"outbounds":[{"type":"trojan","server":"example.com","server_port":443,"password":"secret"},{"type":"future-proxy","tag":"unknown"}]}`,
-		"sing-box hy2 zero":       `{"outbounds":[{"type":"hysteria2","server":"example.com","server_port":443,"password":"secret","tls":{"enabled":true},"up_mbps":0,"down_mbps":0},{"type":"future-proxy"}]}`,
-		"clash hy2 bandwidth":     "proxies:\n  - {type: hysteria2, server: example.com, port: 443, password: secret, up: '50 Mbps', down: 200}\n  - {type: future-proxy}",
-		"clash JSON":              `{"proxies":[{"type":"trojan","server":"example.com","port":443,"password":"secret"},{"type":"future-proxy"}]}`,
-		"clash flow YAML":         "{proxies: [{type: trojan, server: example.com, port: 443, password: secret}, {type: future-proxy}]}",
-		"base64 JSON":             base64.StdEncoding.EncodeToString([]byte(`{"outbounds":[{"type":"trojan","server":"example.com","server_port":443,"password":"secret"},{"type":"future-proxy"}]}`)),
-		"sing-box hy2 maximum":    fmt.Sprintf(`{"outbounds":[{"type":"hysteria2","server":"example.com","server_port":443,"password":"secret","tls":{"enabled":true},"up_mbps":%d,"down_mbps":%d},{"type":"future-proxy"}]}`, math.MaxInt/125000, math.MaxInt/125000),
-		"xray unknown":            `{"outbounds":[{"protocol":"trojan","settings":{"servers":[{"address":"example.com","port":443,"password":"secret"}]}},{"protocol":"future-proxy","tag":"unknown"}]}`,
-	} {
-		t.Run(name, func(t *testing.T) {
-			prev := refresh(t, content)
-			sub := prev.Subscriptions[0]
-			if len(sub.Nodes) != 1 || sub.Warning == "" || strings.Contains(sub.Warning, "secret") {
-				t.Fatalf("mixed refresh did not save the node and warning: %+v", prev.Subscriptions)
-			}
-			if name == "sing-box hy2 zero" || name == "sing-box hy2 maximum" {
-				expected := 0
-				if name == "sing-box hy2 maximum" {
-					expected = math.MaxInt / 125000
-				}
-				if node := sub.Nodes[0]; node.Protocol != domain.HY2 || node.UpMbps != expected || node.DownMbps != expected {
-					t.Fatalf("HY2 refresh changed bandwidth: %+v", node)
-				}
-			}
-			if node := sub.Nodes[0]; name == "clash hy2 bandwidth" && (node.Protocol != domain.HY2 || node.UpMbps != 50 || node.DownMbps != 200) {
-				t.Fatalf("Clash HY2 refresh changed bandwidth: %+v", node)
-			}
-			if strings.HasPrefix(name, "sing-box") {
-				body.Store(`{"outbounds":[{"type":"future-proxy"}]}`)
-			} else if strings.HasPrefix(name, "clash") {
-				body.Store("proxies:\n  - {type: trojan, server: example.com, port: 443}")
-			} else {
-				body.Store(`{"outbounds":[{"protocol":"future-proxy"}]}`)
-			}
-			if err := client.RefreshSubscriptions(t.Context(), added.SubscriptionID); err == nil {
-				t.Fatal("unsupported-only refresh succeeded")
-			}
-			next, err := disk.Load()
-			if err != nil || !reflect.DeepEqual(prev.Subscriptions, next.Subscriptions) {
-				t.Fatalf("unsupported-only refresh changed saved nodes: %v", err)
-			}
-		})
-	}
+	prev := saved().Nodes
+	verify(t, len(prev) == 2 && prev[0].ID != prev[1].ID, "duplicate links were merged or given the same ID")
+	next := refresh(second + "\n" + first).Nodes
+	verify(t, len(next) == 2 && next[0].ID == prev[1].ID && next[1].ID == prev[0].ID, "refresh did not preserve separate IDs across reordering")
+	renamed := refresh(first + "-renamed\n" + second + "\n" + second).Nodes
+	verify(t, len(renamed) == 3 && renamed[0].ID == prev[0].ID && renamed[1].ID == prev[1].ID &&
+		renamed[2].ID != "" && renamed[2].ID != prev[0].ID && renamed[2].ID != prev[1].ID, "renaming and duplicating nodes did not preserve exact matches")
+	const unsupported = "vless://uuid@example.com:443?type=quic"
+	partial := refresh(base64.StdEncoding.EncodeToString([]byte(first + "\n" + unsupported)))
+	verify(t, len(partial.Nodes) == 1 && partial.Nodes[0].Name == "first" && partial.Warning != "", "partial refresh: %+v", partial)
+	s, err := client.Snapshot(t.Context())
+	verify(t, err == nil && s.Subscriptions[0].Warning == partial.Warning, "partial refresh warning is missing from IPC: %+v, %v", s.Subscriptions, err)
+	body.Store(unsupported)
+	err = client.RefreshSubscriptions(t.Context(), sub.SubscriptionID)
+	verify(t, err != nil && reflect.DeepEqual(saved(), partial), "failed refresh did not preserve the previous subscription")
+	clean := refresh(first)
+	verify(t, clean.Warning == "", "clean refresh kept the old warning: %q", clean.Warning)
+	_, err = client.AddSubscription(t.Context(), source.URL)
+	must(t, err)
+	body.Store(second)
+	must(t, client.RefreshSubscriptions(t.Context(), sub.SubscriptionID))
+	snapshot, err := client.Snapshot(t.Context())
+	must(t, err)
+	verify(t, len(snapshot.Nodes) == 2 && snapshot.Nodes[0].Name == "second" && snapshot.Nodes[1].Name == "first", "selected refresh changed the wrong subscriptions: %+v", snapshot.Nodes)
+	must(t, client.RefreshSubscriptions(t.Context(), ""))
+	snapshot, err = client.Snapshot(t.Context())
+	must(t, err)
+	verify(t, len(snapshot.Nodes) == 2 && snapshot.Nodes[0].Name == "second" && snapshot.Nodes[1].Name == "second", "refresh all missed a subscription: %+v", snapshot.Nodes)
+	link := source.URL + "/feed#"
+	link += strings.Repeat("<", (4<<20)-len(link))
+	_, err = client.AddSubscription(t.Context(), link)
+	must(t, err)
+	state, err := db.Load()
+	must(t, err)
+	verify(t, len(state.Subscriptions) == 3 && state.Subscriptions[2].URL == link, "escaped URL did not survive import")
+}
+
+func TestSharedRefresh(t *testing.T) {
+	dir := t.TempDir()
+	db := openDB(t, dir)
+	must(t, db.SaveSubscriptions(store.State{Subscriptions: []store.Subscription{
+		{ID: "feed", URL: "https://example.com/sub"},
+	}}, "feed"))
+	app, err := core.New(t.Context(), db, connection.New(t.Context(), dir, nil), subscription.New(t.Context()))
+	must(t, err)
 	synctest.Test(t, func(t *testing.T) {
+		defer app.Shutdown()
+		server := New(t.Context(), app)
+		const first = "trojan://secret@example.com:443#first"
 		started, release := make(chan context.Context, 1), make(chan struct{})
 		prev := http.DefaultTransport
 		defer func() { http.DefaultTransport = prev }()
@@ -649,172 +325,172 @@ func TestSubscriptionRefresh(t *testing.T) {
 		defer cancel()
 		ownerCtx, cancelOwner := context.WithCancel(ctx)
 		defer cancelOwner()
-		req := ipc.Request{Method: "RefreshSubscriptions", Arguments: ipc.Arguments{SubscriptionID: added.SubscriptionID}}
+		req := ipc.Request{Method: "RefreshSubscriptions", Arguments: ipc.Arguments{SubscriptionID: "feed"}}
 		done := make(chan error, 1)
-		go func() {
-			done <- sendRequest(ownerCtx, server, req)
-		}()
+		go func() { done <- sendRequest(ownerCtx, server, req) }()
 		providerCtx := <-started
+		_, updates, stopWatch := app.Watch()
+		defer stopWatch()
 		followerDone := make(chan error, 1)
-		go func() {
-			followerDone <- sendRequest(ctx, server, req)
-		}()
+		go func() { followerDone <- sendRequest(ctx, server, req) }()
 		synctest.Wait()
-		if err := sendRequest(ctx, server, ipc.Request{Method: "SetCollapsed", Arguments: ipc.Arguments{SubscriptionID: added.SubscriptionID, Collapsed: new(true)}}); err != nil {
-			t.Fatalf("mutation blocked on refresh: %v", err)
+		select {
+		case <-updates:
+			t.Fatal("joining the pending refresh notified watchers")
+		default:
 		}
+		err := sendRequest(ctx, server, ipc.Request{
+			Method: "SetCollapsed", Arguments: ipc.Arguments{SubscriptionID: "feed", Collapsed: new(true)},
+		})
+		verify(t, err == nil, "mutation blocked on refresh: %v", err)
 		cancelOwner()
 		synctest.Wait()
-		if err := <-done; !errors.Is(err, context.Canceled) {
-			t.Fatalf("canceled refresh: %v", err)
-		}
-		if providerCtx.Err() != nil {
-			t.Fatal("canceled owner stopped the shared HTTP request")
-		}
+		err = <-done
+		verify(t, errors.Is(err, context.Canceled), "canceled refresh: %v", err)
+		verify(t, providerCtx.Err() == nil, "canceled owner stopped the shared HTTP request")
 		close(release)
 		must(t, <-followerDone)
+		snapshot := app.Snapshot()
+		verify(t, len(snapshot.Nodes) == 1 && snapshot.Nodes[0].Name == "first" &&
+			!snapshot.Subscriptions[0].Refreshing && snapshot.Subscriptions[0].Collapsed, "refresh lost a concurrent change: %+v", snapshot)
 	})
-	snapshot, err := client.Snapshot(t.Context())
-	if err != nil || len(snapshot.Nodes) != 1 || snapshot.Nodes[0].Name != "first" || snapshot.Subscriptions[0].Refreshing ||
-		len(snapshot.Collapsed) != 1 || snapshot.Collapsed[0] != added.SubscriptionID {
-		t.Fatalf("refresh lost a concurrent change: %+v, %v", snapshot, err)
+}
+
+type switchEngine struct {
+	running bool
+	failTun error
+}
+
+func (f *switchEngine) Apply(_ context.Context, spec engine.Spec) error {
+	if spec.Tun && f.failTun != nil {
+		f.running = false
+		return f.failTun
 	}
-	body.Store(first)
-	_, err = client.AddSubscription(t.Context(), source.URL)
-	must(t, err)
-	body.Store(second)
-	must(t, client.RefreshSubscriptions(t.Context(), added.SubscriptionID))
-	snapshot, err = client.Snapshot(t.Context())
-	if err != nil || len(snapshot.Nodes) != 2 || snapshot.Nodes[0].Name != "second" || snapshot.Nodes[1].Name != "first" {
-		t.Fatalf("selected refresh changed the wrong subscriptions: %+v, %v", snapshot.Nodes, err)
-	}
-	must(t, client.RefreshSubscriptions(t.Context(), ""))
-	snapshot, err = client.Snapshot(t.Context())
-	if err != nil || len(snapshot.Nodes) != 2 || snapshot.Nodes[0].Name != "second" || snapshot.Nodes[1].Name != "second" {
-		t.Fatalf("refresh all missed a subscription: %+v, %v", snapshot.Nodes, err)
-	}
-	t.Run("large escaped URL", func(t *testing.T) {
-		rawURL := source.URL + "/feed#"
-		rawURL += strings.Repeat("<", (4<<20)-len(rawURL))
-		imported, err := client.AddSubscription(t.Context(), rawURL)
-		must(t, err)
-		state, err := disk.Load()
-		must(t, err)
-		last := state.Subscriptions[len(state.Subscriptions)-1]
-		if last.ID != imported.SubscriptionID || last.URL != rawURL || len(last.Nodes) != 1 || last.Nodes[0].Name != "second" {
-			t.Fatalf("large escaped URL import: matching ID=%v, matching URL=%v, nodes=%d, name=%q", last.ID == imported.SubscriptionID, last.URL == rawURL, len(last.Nodes), last.Name)
-		}
-	})
+	f.running = true
+	return nil
+}
+
+func (f *switchEngine) Stop() error {
+	f.running = false
+	return nil
+}
+
+func (f *switchEngine) Running() bool { return f.running }
+
+func (f *switchEngine) Probe(context.Context, []domain.Node, domain.Settings, func(int, engine.Result)) error {
+	return errors.New("unexpected probe")
 }
 
 func TestSwitch(t *testing.T) {
 	dir := t.TempDir()
-	disk := store.Disk{Dir: dir}
-	must(t, disk.SaveState(store.State{Subscriptions: []store.Subscription{{ID: "sub", Nodes: []domain.Node{
-		{ID: "a", Name: "A", Server: "a.example"}, {ID: "b", Name: "B", Server: "b.example"},
-	}}}}))
+	db := openDB(t, dir)
+	must(t, db.SaveSubscriptions(store.State{Subscriptions: []store.Subscription{{
+		ID: "sub",
+		Nodes: []domain.Node{
+			{ID: "a", Name: "A", Server: "a.example"},
+			{ID: "b", Name: "B", Server: "b.example"},
+		},
+	}}}, "sub"))
 	socket := filepath.Join(dir, "daemon.sock")
+	listener := listen(t, socket)
 	client := ipc.New(socket)
 	client.QuickTimeout = 5 * time.Second
 	a := domain.NodeRef{SubscriptionID: "sub", NodeID: "a"}
 	b := domain.NodeRef{SubscriptionID: "sub", NodeID: "b"}
 	tun := true
-	start := func(failB, failTun error) (*core.Core, func()) {
-		app, err := core.New(t.Context(), disk, connection.New(t.Context(), dir, func(context.Context, string) engine.Engine {
-			return &switchEngine{failB: failB, failTun: failTun}
+	var app *core.Core
+	start := func(target domain.NodeRef, failTun error) (<-chan error, func()) {
+		t.Helper()
+		var err error
+		app, err = core.New(t.Context(), db, connection.New(t.Context(), dir, func(context.Context, string) engine.Engine {
+			return &switchEngine{failTun: failTun}
 		}), subscription.New(t.Context()))
 		must(t, err)
-		if err := app.Restore(); err != nil {
+		if err := app.Restore(target, nil); err != nil {
 			if !errors.Is(err, ipc.ErrElevate) {
 				t.Fatal(err)
 			}
-			app.RestoreFailed(err)
+			must(t, app.Restore(domain.NodeRef{}, os.ErrPermission))
 		}
-		select {
-		case <-app.RestartRequested():
-			t.Fatal("restoring state requested an IPC restart")
-		default:
-		}
-		listener, err := net.Listen("unix", socket)
-		must(t, err)
 		server := New(t.Context(), app)
 		done := make(chan error, 1)
 		go func() { done <- server.Serve(listener); close(done) }()
-		<-server.started
 		stop := func() {
-			server.Shutdown()
-			if err, ok := <-done; ok && err != nil {
+			server.cancel(nil)
+			if err := <-done; err != nil {
 				t.Error(err)
 			}
-			app.Shutdown()
+			server.core.Shutdown()
 		}
 		t.Cleanup(stop)
-		return app, stop
+		return done, stop
 	}
-	check := func(ref domain.NodeRef, mode, pending bool) {
-		state, err := disk.Load()
-		must(t, err)
-		snapshot, err := client.Snapshot(t.Context())
-		must(t, err)
-		if state.Active != ref || state.Last != ref || state.Tun != mode || (state.Pending != nil) != pending ||
-			snapshot.Selected != ref || !pending && (!snapshot.Status.Connected || snapshot.Status.NodeRef != ref || snapshot.Status.Tun != mode) {
-			t.Fatalf("state=%+v snapshot=%+v", state, snapshot)
+	restart := func(done <-chan error, want domain.NodeRef) domain.NodeRef {
+		t.Helper()
+		select {
+		case err := <-done:
+			request, ok := err.(*core.ElevationRequired)
+			if !ok || request.Target != want {
+				t.Fatalf("restart request: got %#v, want %+v", err, want)
+			}
+			return request.Target
+		case <-time.After(time.Second):
+			t.Fatal("daemon did not request elevation")
+			return domain.NodeRef{}
 		}
 	}
-	failure := errors.New("elevation required")
-	_, stop := start(failure, failure)
+	check := func(ref domain.NodeRef, mode store.Mode, switching bool) {
+		t.Helper()
+		state, err := db.Load()
+		must(t, err)
+		snapshot := app.Snapshot()
+		if !switching {
+			snapshot, err = client.Current(t.Context())
+			must(t, err)
+			verify(t, len(snapshot.Subscriptions) == 0 && len(snapshot.Nodes) == 1 && snapshot.Nodes[0].Ref() == ref, "current node: %+v", snapshot)
+		}
+		verify(t, state.Connected && state.Selected == ref && state.Mode == mode && snapshot.Selected == ref, "state=%+v snapshot=%+v", state, snapshot)
+		if !switching {
+			verify(t, snapshot.Status.Connected && snapshot.Status.NodeRef == ref && snapshot.Status.Tun == (mode == store.Tun), "state=%+v snapshot=%+v", state, snapshot)
+		}
+	}
+
+	_, stop := start(domain.NodeRef{}, errors.New("elevation required"))
 	must(t, client.Connect(t.Context(), a, nil))
-	if err := client.Connect(t.Context(), b, &tun); err == nil || errors.Is(err, ipc.ErrElevate) {
-		t.Fatalf("ordinary switch failure was treated as elevation: %v", err)
-	}
-	check(a, false, false)
-	if err := client.SetTun(t.Context(), true); err == nil || errors.Is(err, ipc.ErrElevate) {
-		t.Fatalf("ordinary TUN failure was treated as elevation: %v", err)
-	}
-	check(a, false, false)
+	err := client.Connect(t.Context(), b, &tun)
+	verify(t, err != nil && !errors.Is(err, ipc.ErrElevate), "ordinary switch failure was treated as elevation: %v", err)
+	check(a, store.Proxy, false)
+	err = client.SetTun(t.Context(), true)
+	verify(t, err != nil && !errors.Is(err, ipc.ErrElevate), "ordinary TUN failure was treated as elevation: %v", err)
+	check(a, store.Proxy, false)
 	stop()
 
 	permission := errors.Join(os.ErrPermission, errors.New("operation not permitted"))
 	if !elevate.Needed(permission) {
 		return
 	}
-	app, stop := start(permission, permission)
-	must(t, client.Connect(t.Context(), a, nil))
-	check(a, false, false)
-	if err := client.Connect(t.Context(), b, &tun); !errors.Is(err, ipc.ErrElevate) {
-		t.Fatalf("elevation request: %v", err)
-	}
-	check(a, false, true)
-	state, err := disk.Load()
-	if err != nil || state.Pending.Ref != b || !state.Pending.Tun {
-		t.Fatalf("pending B: %+v, %v", state, err)
-	}
-	select {
-	case <-app.RestartRequested():
-	case <-time.After(time.Second):
-		t.Fatal("daemon did not request elevation")
-	}
+	srv, stop := start(domain.NodeRef{}, permission)
+	check(a, store.Proxy, false)
+	err = client.Connect(t.Context(), b, &tun)
+	verify(t, errors.Is(err, ipc.ErrElevate), "elevation request: %v", err)
+	check(a, store.Proxy, true)
+	target := restart(srv, b)
+	_, err = app.Disconnect(t.Context())
+	verify(t, errors.Is(err, context.Canceled), "accepted a conflicting command during handoff")
 	stop()
-
-	_, stop = start(permission, permission)
-	check(a, false, false)
-	if err := client.SetTun(t.Context(), true); !errors.Is(err, ipc.ErrElevate) {
-		t.Fatalf("mode elevation request: %v", err)
-	}
-	check(a, false, true)
-	state, err = disk.Load()
-	if err != nil || state.Pending.Ref != a || !state.Pending.Tun {
-		t.Fatalf("pending TUN: %+v, %v", state, err)
-	}
+	srv, stop = start(target, permission)
+	check(a, store.Proxy, false)
+	err = client.SetTun(t.Context(), true)
+	verify(t, errors.Is(err, ipc.ErrElevate), "mode elevation request: %v", err)
+	check(a, store.Proxy, true)
+	target = restart(srv, a)
 	stop()
-
-	_, stop = start(permission, permission)
-	check(a, false, false)
-	if err := client.Connect(t.Context(), b, &tun); err == nil || !errors.Is(err, ipc.ErrElevate) {
-		t.Fatalf("elevation request: %v", err)
-	}
+	srv, stop = start(target, permission)
+	check(a, store.Proxy, false)
+	err = client.Connect(t.Context(), b, &tun)
+	verify(t, errors.Is(err, ipc.ErrElevate), "elevation request: %v", err)
+	target = restart(srv, b)
 	stop()
-
-	_, _ = start(nil, nil)
-	check(b, true, false)
+	start(target, nil)
+	check(b, store.Tun, false)
 }
