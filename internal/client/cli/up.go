@@ -16,14 +16,14 @@ var upCmd = &cobra.Command{
 }
 
 func (a *app) up(cmd *cobra.Command, args []string) error {
-	tun, _ := cmd.Flags().GetBool("tun")
+	tunFlag, _ := cmd.Flags().GetBool("tun")
 	proxy, _ := cmd.Flags().GetBool("proxy")
-	if tun && proxy {
+	if tunFlag && proxy {
 		return errors.New("cannot use both --tun and --proxy")
 	}
-	var mode *bool
-	if tun || proxy {
-		mode = &tun
+	var tun *bool
+	if tunFlag || proxy {
+		tun = &tunFlag
 	}
 	ctx := cmd.Context()
 
@@ -40,11 +40,11 @@ func (a *app) up(cmd *cobra.Command, args []string) error {
 		}
 		ref = node.NodeRef
 		stop := a.spin("Connecting to " + node.name)
-		err = a.client.Connect(ctx, ref, mode)
+		err = a.client.Connect(ctx, ref, tun)
 		stop()
-	case mode != nil:
-		stop := a.spin("Switching to " + strings.ToUpper(modeWord(*mode)))
-		err = a.client.SetTun(ctx, *mode)
+	case tun != nil && (snapshot.Status.Tun != *tun || snapshot.Status.Error != ""):
+		stop := a.spin("Switching to " + strings.ToUpper(modeWord(*tun)))
+		err = a.client.SetTun(ctx, *tun)
 		stop()
 	default:
 		a.report(snapshot)
@@ -52,19 +52,16 @@ func (a *app) up(cmd *cobra.Command, args []string) error {
 	}
 
 	if errors.Is(err, ipc.ErrElevate) {
-		if mode == nil {
-			mode = new(true)
-		}
 		stop := a.spin("Granting permissions")
-		snapshot, err = a.client.AwaitConnection(ctx, ref, mode)
+		snapshot, err = a.client.AwaitTun(ctx, ref)
 		stop()
 	} else if err == nil {
-		snapshot, err = a.client.Snapshot(ctx)
+		snapshot, err = a.client.Current(ctx)
 	}
 	if err != nil {
 		return err
 	}
-	if st := snapshot.Status; !st.Connected || st.NodeRef != ref || mode != nil && st.Tun != *mode {
+	if st := snapshot.Status; !st.Connected || st.NodeRef != ref || tun != nil && st.Tun != *tun {
 		return errors.New("requested connection is not active")
 	}
 	a.report(snapshot)
@@ -85,7 +82,7 @@ func (a *app) upNode(args []string, snapshot ipc.Snapshot) (target, error) {
 		return target{}, errors.New("no node selected")
 	}
 	node := lookup(snapshot.Selected, snapshot.Nodes)
-	if node.NodeID == "" {
+	if node.Ref() != snapshot.Selected {
 		return target{}, fmt.Errorf("node %w: %s", errNotFound, snapshot.Selected.NodeID)
 	}
 	return target{node.Ref(), node.NodeID, a.clean(node.Name)}, nil

@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"io"
 	"os"
 	"os/exec"
 	"os/signal"
@@ -74,7 +73,8 @@ func Execute() int {
 			return err
 		}
 		return tui.Run(a.client, func(ctx context.Context) error {
-			return a.connect(ctx, true, nil)
+			_, err := a.ensureDaemon(ctx, rootCmd)
+			return err
 		})
 	}
 	upCmd.Args, probeCmd.Args = a.matchArgs, a.matchArgs
@@ -134,99 +134,126 @@ func (a *app) initClient() (string, error) {
 }
 
 func (a *app) open(cmd *cobra.Command) (ipc.Snapshot, error) {
-	start := cmd != statusCmd && cmd != subListCmd && cmd != downCmd
-	if err := a.connect(cmd.Context(), start, cmd.ErrOrStderr()); err != nil {
-		return ipc.Snapshot{}, err
+	s, err := a.ensureDaemon(cmd.Context(), cmd)
+	if err == nil {
+		a.configureOutput(s.Settings)
 	}
-	return a.snapshot(cmd.Context())
+	return s, err
 }
 
-func (a *app) connect(ctx context.Context, startMissing bool, warnings io.Writer) error {
+func (a *app) readSnapshot(ctx context.Context, cmd *cobra.Command) (ipc.Snapshot, error) {
+	if cmd == rootCmd || cmd == downCmd || cmd == statusCmd || cmd == subAddCmd ||
+		cmd == upCmd && cmd.Flags().NArg() == 0 {
+		return a.client.Current(ctx)
+	}
+	return a.client.Snapshot(ctx)
+}
+
+func (a *app) ensureDaemon(ctx context.Context, cmd *cobra.Command) (s ipc.Snapshot, err error) {
 	dir, err := a.initClient()
 	if err != nil {
-		return err
+		return s, err
 	}
-	if startMissing {
-		if err := ipc.EnsureDir(dir); err != nil {
-			return fmt.Errorf("cannot create config directory: %w", err)
-		}
-	}
-	socket := ipc.Socket(dir)
 	ctx, cancel := context.WithTimeout(ctx, ipc.Wait)
 	defer cancel()
-	for {
-		if err := ctx.Err(); err != nil {
-			return err
+	canStart := cmd != statusCmd && cmd != subListCmd && cmd != downCmd
+	path := ipc.Socket(dir) + ".client.lock"
+	for locked := false; ; {
+		s, err = a.readSnapshot(ctx, cmd)
+		if err == nil || ctx.Err() != nil || errors.Is(err, os.ErrPermission) {
+			return s, err
 		}
-		unlock, err := lock.File(socket + ".client.lock")
-		if err == nil {
-			defer unlock()
+		if errors.Is(err, context.DeadlineExceeded) {
+			continue
+		}
+		replace := errors.Is(err, ipc.ErrVersion)
+		start := replace || canStart && errors.Is(err, ipc.ErrNoDaemon)
+		if locked {
+			if !start {
+				return s, err
+			}
+			s, err = a.spawn(ctx, dir, cmd, replace)
 			break
 		}
-		switch {
-		case !startMissing && errors.Is(err, os.ErrNotExist):
-			return ipc.ErrNoDaemon
-		case !errors.Is(err, lock.ErrLocked):
-			return err
+		if start {
+			if err := ipc.EnsureDir(dir); err != nil {
+				return s, fmt.Errorf("cannot create config directory: %w", err)
+			}
+		} else if _, statErr := os.Stat(path); errors.Is(statErr, os.ErrNotExist) {
+			return s, err
 		}
-		if err := a.client.Ping(ctx); err == nil || errors.Is(err, os.ErrPermission) {
-			return err
+		// another client may be between shutdown and startup
+		file, lockErr := lock.Acquire(path)
+		if lockErr == nil {
+			defer lock.Close(file)
+			locked = true
+			continue
+		}
+		if !errors.Is(lockErr, lock.ErrLocked) {
+			return s, lockErr
 		}
 		select {
 		case <-ctx.Done():
-			return ctx.Err()
+			return s, ctx.Err()
 		case <-time.After(ipc.Poll):
 		}
 	}
-	pingErr := a.client.Ping(ctx)
-	if errors.Is(pingErr, context.DeadlineExceeded) {
-		pingErr = a.waitForDaemon(ctx, warnings, startMissing)
+	if canStart && err == nil && s.Status.Error != "" {
+		if !s.Status.Connected {
+			return s, errors.New(s.Status.Error)
+		}
+		if cmd != rootCmd {
+			_, _ = lipgloss.Fprintln(cmd.ErrOrStderr(), style.Yellow.Render("Warning: "+a.clean(s.Status.Error)))
+		}
 	}
-	start := startMissing && errors.Is(pingErr, ipc.ErrNoDaemon)
-	replacing := errors.Is(pingErr, ipc.ErrVersion)
-	if !start && !replacing {
-		return pingErr
-	}
+	return s, err
+}
+
+func (a *app) spawn(ctx context.Context, dir string, cmd *cobra.Command, replace bool) (s ipc.Snapshot, err error) {
 	bin, err := justrayd()
 	if err != nil {
-		return err
+		return s, err
 	}
-	if replacing {
-		if err := ctx.Err(); err != nil {
-			return err
-		}
-		deadline, _ := ctx.Deadline()
-		shutdownCtx, cancelShutdown := context.WithDeadline(context.WithoutCancel(ctx), deadline)
-		defer cancelShutdown()
-		_ = a.client.Shutdown(shutdownCtx)
-		if err := waitStopped(shutdownCtx, socket, ipc.Wait); err != nil {
-			return fmt.Errorf("cannot restart daemon: %w", err)
+	if replace {
+		if err := a.shutdown(ctx, dir); err != nil && !errors.Is(err, ipc.ErrNoDaemon) {
+			return s, fmt.Errorf("cannot restart daemon: %w", err)
 		}
 	}
 	if err := ctx.Err(); err != nil {
-		return err
+		return s, err
 	}
-	if err = spawn(bin, dir); err != nil {
-		return fmt.Errorf("cannot start daemon: %w", err)
-	}
-	return a.waitForDaemon(ctx, warnings, true)
-}
-
-func spawn(bin, dir string) error {
 	errLog, err := ipc.OpenLog(ipc.DaemonLog(dir))
 	if err != nil {
-		return err
+		return s, err
 	}
 	defer lock.Close(errLog)
 
-	cmd := exec.Command(bin)
-	cmd.Stderr = errLog
-	detach.Cmd(cmd)
-	if err := cmd.Start(); err != nil {
-		return err
+	daemon := exec.Command(bin)
+	if cmd == upCmd || cmd == downCmd {
+		daemon.Args = append(daemon.Args, "--no-restore")
 	}
-	go func() { _ = cmd.Wait() }() // reap the daemon when it exits
-	return nil
+	daemon.Stderr = errLog
+	detach.Cmd(daemon)
+	if err := daemon.Start(); err != nil {
+		return s, fmt.Errorf("cannot start daemon: %w", err)
+	}
+	exit := make(chan error, 1)
+	go func() { exit <- daemon.Wait() }()
+	for {
+		s, err = a.readSnapshot(ctx, cmd)
+		if err == nil || errors.Is(err, ipc.ErrVersion) || errors.Is(err, os.ErrPermission) {
+			return s, err
+		}
+		select {
+		case err := <-exit:
+			if err != nil {
+				return s, fmt.Errorf("cannot start daemon: %w (see %s)", err, errLog.Name())
+			}
+		case <-ctx.Done():
+			return s, fmt.Errorf("waiting for daemon: %w", ctx.Err())
+		case <-time.After(ipc.Poll):
+		}
+	}
 }
 
 func justrayd() (string, error) {
@@ -241,26 +268,4 @@ func justrayd() (string, error) {
 		}
 	}
 	return exec.LookPath("justrayd")
-}
-
-func (a *app) waitForDaemon(ctx context.Context, warnings io.Writer, checkStatus bool) error {
-	for {
-		snapshot, err := a.client.Snapshot(ctx)
-		if status := snapshot.Status; checkStatus && err == nil && status.Error != "" {
-			if !status.Connected {
-				return errors.New(status.Error)
-			}
-			if warnings != nil {
-				_, _ = lipgloss.Fprintln(warnings, style.Yellow.Render("Warning: "+a.clean(status.Error)))
-			}
-		}
-		if err == nil || errors.Is(err, ipc.ErrVersion) || errors.Is(err, os.ErrPermission) {
-			return err
-		}
-		select {
-		case <-ctx.Done():
-			return fmt.Errorf("waiting for daemon: %w", ctx.Err())
-		case <-time.After(ipc.Poll):
-		}
-	}
 }

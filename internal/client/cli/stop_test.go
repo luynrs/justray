@@ -11,7 +11,6 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
-	"strings"
 	"testing"
 	"time"
 
@@ -51,18 +50,14 @@ func testDir(t *testing.T) string {
 }
 
 func TestStop(t *testing.T) {
-	if os.Getenv("JUSTRAY_TEST_COMMAND") == "stop" {
-		rootCmd.SetArgs([]string{"stop"})
-		os.Exit(Execute())
-	}
 	if reply := os.Getenv("JUSTRAY_TEST_REPLY"); reply != "" {
 		dir, err := ipc.Dir()
 		must(t, err)
 		if reply == "real" {
 			version.Version = "999.0.0"
-			srv := startTestDaemon(t, dir, nil)
+			done := startTestDaemon(t, dir, nil)
 			fmt.Println("ready")
-			<-srv.ShutdownRequested()
+			<-done
 			return
 		}
 		listener, unlock, err := server.Listen(ipc.Socket(dir))
@@ -87,79 +82,63 @@ func TestStop(t *testing.T) {
 			_ = conn.Close()
 		}
 	}
-	for name, reply := range map[string]string{
-		"old":          `{"OK":true,"Result":"pong","Error":""}`,
-		"incompatible": "real",
-	} {
-		t.Run(name, func(t *testing.T) {
-			dir := testDir(t)
-			ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
-			defer cancel()
-			cmd := exec.CommandContext(ctx, os.Args[0], "-test.run=^TestStop$")
-			cmd.Env = append(os.Environ(), "JUSTRAY_TEST_REPLY="+reply)
-			pipe, err := cmd.StdoutPipe()
-			must(t, err)
-			must(t, cmd.Start())
-			done := make(chan struct{})
-			go func() { _ = cmd.Wait(); close(done) }()
-			defer func() { _ = cmd.Process.Kill(); <-done }()
-			if line, err := bufio.NewReader(pipe).ReadString('\n'); err != nil || line != "ready\n" {
-				t.Fatalf("daemon startup: %q, %v", line, err)
-			}
-			cli := exec.CommandContext(ctx, os.Args[0], "-test.run=^TestStop$")
-			cli.Env = append(os.Environ(), "JUSTRAY_TEST_COMMAND=stop")
-			out, err := cli.CombinedOutput()
-			if err != nil || !strings.Contains(string(out), "Daemon stopped") {
-				t.Fatalf("stop failed: %s, %v", out, err)
-			}
-			select {
-			case <-done:
-			case <-ctx.Done():
-				t.Fatal("daemon did not exit after stop")
-			}
-			if err := ipc.New(ipc.Socket(dir)).Ping(ctx); !errors.Is(err, ipc.ErrNoDaemon) {
-				t.Fatalf("daemon still responds: %v", err)
-			}
-		})
+	check := func(reply string) {
+		dir := testDir(t)
+		ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+		defer cancel()
+		cmd := exec.CommandContext(ctx, os.Args[0], "-test.run=^TestStop$")
+		cmd.Env = append(os.Environ(), "JUSTRAY_TEST_REPLY="+reply)
+		pipe, err := cmd.StdoutPipe()
+		must(t, err)
+		must(t, cmd.Start())
+		done := make(chan struct{})
+		go func() { _ = cmd.Wait(); close(done) }()
+		defer func() { _ = cmd.Process.Kill(); <-done }()
+		line, err := bufio.NewReader(pipe).ReadString('\n')
+		verify(t, err == nil && line == "ready\n", "daemon startup: %q, %v", line, err)
+		a := &app{client: ipc.New(ipc.Socket(dir))}
+		_, err = a.client.Current(ctx)
+		verify(t, errors.Is(err, ipc.ErrVersion), "incompatible daemon: %v", err)
+		must(t, a.shutdown(ctx, dir))
+		select {
+		case <-done:
+		case <-ctx.Done():
+			t.Fatal("daemon did not exit after stop")
+		}
 	}
+	check(`{"OK":true,"Result":"pong","Error":""}`)
+	check("real")
 }
 
 func TestWaitStopped(t *testing.T) {
 	socket := filepath.Join(t.TempDir(), "daemon.sock")
-	unlock, err := lock.File(socket + ".lock")
+	file, err := lock.Acquire(socket + ".lock")
 	must(t, err)
-	t.Cleanup(func() {
-		if unlock != nil {
-			unlock()
-		}
-	})
-	if err := waitStopped(context.Background(), socket, 10*time.Millisecond); err == nil {
-		t.Fatal("reported stopped while lock is held")
-	}
-
+	t.Cleanup(func() { lock.Close(file) })
+	verify(t, waitStopped(context.Background(), socket, 10*time.Millisecond) != nil, "reported stopped while lock is held")
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
-	if err := waitStopped(ctx, socket, time.Second); !errors.Is(err, context.Canceled) {
-		t.Fatalf("expected context.Canceled, got %v", err)
-	}
-
-	unlock()
-	unlock = nil
+	err = waitStopped(ctx, socket, time.Second)
+	verify(t, errors.Is(err, context.Canceled), "expected context.Canceled, got %v", err)
+	lock.Close(file)
 	must(t, waitStopped(context.Background(), socket, time.Second))
 }
 
 func TestConnectLocked(t *testing.T) {
 	dir := testDir(t)
-	unlock, err := lock.File(ipc.Socket(dir) + ".client.lock")
+	file, err := lock.Acquire(ipc.Socket(dir) + ".client.lock")
 	must(t, err)
-	t.Cleanup(unlock)
+	t.Cleanup(func() { lock.Close(file) })
+	ctx, cancel := context.WithTimeout(t.Context(), ipc.Poll)
+	defer cancel()
+	_, err = (&app{}).ensureDaemon(ctx, statusCmd)
+	verify(t, errors.Is(err, context.DeadlineExceeded), "status did not wait for the restart: %v", err)
 	startTestDaemon(t, dir, errors.New("restore failed"))
-	if err := (&app{}).connect(t.Context(), true, nil); err != nil {
-		t.Fatalf("available daemon with a restore error: %v", err)
-	}
+	_, err = (&app{}).ensureDaemon(t.Context(), rootCmd)
+	verify(t, err == nil, "available daemon with a restore error: %v", err)
 }
 
-func startTestDaemon(t *testing.T, dir string, initErr error) *server.Server {
+func startTestDaemon(t *testing.T, dir string, initErr error) <-chan struct{} {
 	t.Helper()
 	listener, release, err := server.Listen(ipc.Socket(dir))
 	must(t, err)
@@ -171,17 +150,21 @@ func startTestDaemon(t *testing.T, dir string, initErr error) *server.Server {
 	if initErr != nil {
 		conn.SetError(initErr)
 	}
-	app, err := core.New(t.Context(), store.Disk{Dir: dir}, conn, subscription.New(t.Context()))
+	db, err := store.Open(dir)
+	must(t, err)
+	t.Cleanup(func() { must(t, db.Close()) })
+	app, err := core.New(t.Context(), db, conn, subscription.New(t.Context()))
 	must(t, err)
 	t.Cleanup(app.Shutdown)
-	daemon := server.New(t.Context(), app)
+	ctx, cancel := context.WithCancel(t.Context())
+	daemon := server.New(ctx, app)
 	done := make(chan error, 1)
 	go func() { done <- daemon.Serve(listener) }()
 	t.Cleanup(func() {
-		daemon.Shutdown()
+		cancel()
 		if err := <-done; err != nil {
 			t.Error(err)
 		}
 	})
-	return daemon
+	return daemon.Done()
 }

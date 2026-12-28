@@ -1,7 +1,12 @@
 package cli
 
 import (
+	"cmp"
+	"context"
 	"errors"
+	"os/exec"
+	"strconv"
+	"strings"
 
 	"github.com/spf13/cobra"
 
@@ -15,27 +20,41 @@ var downCmd = &cobra.Command{
 }
 
 func (a *app) down(cmd *cobra.Command, _ []string) error {
-	snapshot, err := a.open(cmd)
-	if errors.Is(err, ipc.ErrNoDaemon) {
-		a.done("Already disconnected")
-		return nil
-	}
-	if err != nil {
-		return err
-	}
-	msg := "Already disconnected"
-	var stop func()
-	if snapshot.Status.Connected {
-		msg = "Disconnected"
-		stop = a.spin("Disconnecting")
-	}
-	err = a.client.Disconnect(cmd.Context())
-	if stop != nil {
+	ctx := cmd.Context()
+	var changed bool
+	_, err := a.open(cmd)
+	if err == nil {
+		stop := a.spin("Disconnecting")
+		changed, err = a.client.Disconnect(ctx)
 		stop()
 	}
+	if errors.Is(err, ipc.ErrNoDaemon) {
+		changed, err = disconnectOffline(ctx)
+	}
 	if err != nil {
 		return err
 	}
-	a.done(msg)
+	if changed {
+		a.done("Disconnected")
+	} else {
+		a.done("Already disconnected")
+	}
 	return nil
+}
+
+func disconnectOffline(ctx context.Context) (bool, error) {
+	bin, err := justrayd()
+	if err != nil {
+		return false, err
+	}
+	ctx, cancel := context.WithTimeout(ctx, ipc.Timeout)
+	defer cancel()
+	out, err := exec.CommandContext(ctx, bin, "--down").Output()
+	if err != nil {
+		if exit, ok := err.(*exec.ExitError); ok && len(exit.Stderr) > 0 {
+			return false, errors.New(strings.TrimSpace(string(exit.Stderr)))
+		}
+		return false, cmp.Or(ctx.Err(), err)
+	}
+	return strconv.ParseBool(strings.TrimSpace(string(out)))
 }

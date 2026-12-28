@@ -2,6 +2,7 @@ package cli
 
 import (
 	"cmp"
+	"context"
 	"errors"
 	"fmt"
 	"iter"
@@ -48,29 +49,28 @@ type target struct {
 func targets(cmd *cobra.Command, s ipc.Snapshot) iter.Seq[target] {
 	return func(yield func(target) bool) {
 		subs, nodes := s.Subscriptions, s.Nodes
-		var manual map[string]bool
+		var manualSubs map[string]bool
 		switch cmd {
 		case upCmd:
 			subs = nil
 		case subRefreshCmd:
 			nodes = nil
 		case subRemoveCmd:
-			manual = make(map[string]bool)
+			manualSubs = make(map[string]bool)
 		}
 		for _, sub := range subs {
 			if cmd == subRefreshCmd && !sub.Refreshable {
 				continue
 			}
-			if manual != nil && !sub.Refreshable {
-				manual[sub.SubscriptionID] = true
+			if manualSubs != nil && !sub.Refreshable {
+				manualSubs[sub.SubscriptionID] = true
 			}
-			ref := domain.NodeRef{SubscriptionID: sub.SubscriptionID}
-			if !yield(target{ref, sub.SubscriptionID, sub.Name}) {
+			if !yield(target{domain.NodeRef{SubscriptionID: sub.SubscriptionID}, sub.SubscriptionID, sub.Name}) {
 				return
 			}
 		}
 		for _, n := range nodes {
-			if manual != nil && !manual[n.SubscriptionID] {
+			if manualSubs != nil && !manualSubs[n.SubscriptionID] {
 				continue
 			}
 			if !yield(target{n.Ref(), n.NodeID, n.Name}) {
@@ -147,10 +147,13 @@ func (a *app) complete(cmd *cobra.Command, args []string, _ string) ([]string, c
 	if _, err := a.initClient(); err != nil {
 		return nil, cobra.ShellCompDirectiveNoFileComp
 	}
-	snapshot, err := a.snapshot(cmd.Context())
+	ctx, cancel := context.WithTimeout(cmd.Context(), ipc.Check)
+	defer cancel()
+	snapshot, err := a.client.Snapshot(ctx)
 	if err != nil {
 		return nil, cobra.ShellCompDirectiveNoFileComp
 	}
+	a.configureOutput(snapshot.Settings)
 	var names []string
 	for item := range targets(cmd, snapshot) {
 		if item.id != "" {
