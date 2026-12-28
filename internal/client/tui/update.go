@@ -74,7 +74,7 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.spin, cmd = m.spin.Update(msg)
 
 	case completed:
-		if msg.connection {
+		if msg.clearsConnecting {
 			m.connecting = false
 		}
 		m.setErr(style.ErrorText(msg.err))
@@ -95,21 +95,21 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.starting = false
 		if m.watch.Err() == nil {
 			m.setErr(style.ErrorText(msg.err))
-			cmd = watch(m.watch, m.client, m.updates)
+			cmd = watchCmd(m.watch, m.client, m.updates)
 		}
 
 	case tea.FocusMsg:
 		m.focused = time.Now()
 
 	case pushed:
-		prev := m.offline
+		wasLive := m.offline
 		m.offline = msg.err
 		if msg.err == nil {
 			m.updateSnapshot(msg.snapshot)
-		} else if prev == nil {
+		} else if wasLive == nil {
 			m.updateList("", false)
 		}
-		cmd = next(m.watch, m.updates)
+		cmd = nextPush(m.watch, m.updates)
 
 	default:
 		cmd = m.updateInput(msg)
@@ -132,7 +132,7 @@ func (m *Model) updateInput(msg tea.Msg) tea.Cmd {
 	if m.activeModal != modalNone {
 		return m.updateModal(msg)
 	}
-	if !m.editing() && (keyPressed && key.String() == "?" || clicked && m.helpAt(click)) {
+	if !m.editing() && (keyPressed && key.String() == "?" || clicked && m.helpHintAt(click)) {
 		m.navigation.Reset()
 		if m.dialog != nil {
 			m.dialog.CancelNavigation()
@@ -165,12 +165,11 @@ func (m *Model) setErr(text string) {
 
 func (m *Model) updateSnapshot(snapshot ipc.Snapshot) {
 	initial := m.snapshot.Settings.Port == 0
-	var added string
+	var added, warning string
 	if !initial {
-		var warning string
 		added, warning = subscriptionChange(m.snapshot.Subscriptions, snapshot.Subscriptions)
-		m.setErr(warning)
 	}
+	m.setErr(warning)
 	prev, next := m.snapshot.Status, snapshot.Status
 	if prev.Error != next.Error || next.Error != "" && prev.Connected != next.Connected {
 		switch {
@@ -192,7 +191,7 @@ func (m *Model) updateSnapshot(snapshot ipc.Snapshot) {
 }
 
 func (m *Model) updateList(added string, initial bool) {
-	selected, restore := m.list.At(m.cursor)
+	selected, restoring := m.list.At(m.cursor)
 	follow := initial || m.visible()
 	m.list = m.data().List(m.groups, m.filter.Value())
 	for i, pos := range m.list.Selectable {
@@ -205,7 +204,7 @@ func (m *Model) updateList(added string, initial bool) {
 			if row.Node == nil || row.Node.Ref() != m.snapshot.Status.NodeRef {
 				continue
 			}
-		case restore && row.Sub.SubscriptionID == selected.Sub.SubscriptionID:
+		case restoring && row.Sub.SubscriptionID == selected.Sub.SubscriptionID:
 			if row.Kind == tree.Header {
 				m.cursor = i
 			}
@@ -219,7 +218,7 @@ func (m *Model) updateList(added string, initial bool) {
 		if added == "" {
 			break
 		}
-		restore = false
+		restoring = false
 	}
 	if follow {
 		m.cursor, m.scroll = m.list.Reveal(m.cursor, m.scroll, m.height())
@@ -337,7 +336,7 @@ func (m *Model) navigate(motion navigation.Motion) tea.Cmd {
 	case navigation.Scroll:
 		m.cursor, m.scroll = m.list.Clamp(m.cursor, m.scroll+motion.Distance(height, rows), height)
 	default:
-		cursor, scroll := motion.Selection(m.cursor, count, height, rows, m.list.Position)
+		cursor, scroll := motion.Selection(m.cursor, count, height, rows, m.list.RowAtCursor)
 		m.cursor, m.scroll = m.list.Reveal(cursor, m.scroll+scroll, height)
 	}
 	return nil
@@ -361,10 +360,10 @@ func (m *Model) mouse(msg tea.MouseMsg) tea.Cmd {
 		if mouse.Button != tea.MouseLeft {
 			return nil
 		}
-		if cursor, ok := m.list.Point(m.scroll + y); ok {
-			activate := cursor == m.cursor && !m.filter.Focused()
+		if cursor, ok := m.list.CursorAtRow(m.scroll + y); ok {
+			wasSelected := cursor == m.cursor && !m.filter.Focused()
 			m.cursor, m.scroll = m.list.Reveal(cursor, m.scroll, m.height())
-			if activate {
+			if wasSelected {
 				return m.activate(m.list.Rows[m.list.Selectable[cursor]])
 			}
 		}

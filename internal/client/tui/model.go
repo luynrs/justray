@@ -68,7 +68,7 @@ type Model struct {
 }
 
 func New(c *ipc.Client, start func(context.Context) error) *Model {
-	watch, cancel := context.WithCancel(context.Background())
+	ctx, cancel := context.WithCancel(context.Background())
 	editor := textarea.New()
 	editor.Prompt = ""
 	editor.ShowLineNumbers = false
@@ -91,12 +91,12 @@ func New(c *ipc.Client, start func(context.Context) error) *Model {
 		offline:      ipc.ErrNoDaemon,
 		updates:      make(chan pushed),
 		dimmedColors: make(map[color.Color]color.Color),
-		watch:        watch,
+		watch:        ctx,
 		cancel:       cancel,
 	}
 	m.help.SoftWrap = true
 	if start != nil {
-		m.start = func() error { return start(watch) }
+		m.start = func() error { return start(ctx) }
 		m.starting = true
 	}
 	return m
@@ -106,7 +106,7 @@ func (m *Model) Init() tea.Cmd {
 	if m.starting {
 		return tea.Batch(tickCmd(), m.spin.Tick, func() tea.Msg { return started{err: m.start()} })
 	}
-	return tea.Batch(tickCmd(), watch(m.watch, m.client, m.updates))
+	return tea.Batch(tickCmd(), watchCmd(m.watch, m.client, m.updates))
 }
 
 func (m *Model) needsSpinner() bool {
@@ -138,18 +138,17 @@ func (m *Model) editing() bool {
 
 func (m *Model) data() tree.Data {
 	return tree.Data{
-		Collapsed: m.snapshot.Collapsed,
-		Status:    m.snapshot.Status,
-		Live:      m.offline == nil,
-		Terminal:  m.terminal,
-		Emoji:     m.emoji(),
-		Spinner:   m.spin.View(),
-		Details:   m.snapshot.Settings.Details,
+		Status:   m.snapshot.Status,
+		Live:     m.offline == nil,
+		Terminal: m.terminal,
+		Emoji:    m.emoji(),
+		Spinner:  m.spin.View(),
+		Details:  m.snapshot.Settings.Details,
 	}
 }
 
 func (m *Model) visible() bool {
-	pos := m.list.Position(m.cursor)
+	pos := m.list.RowAtCursor(m.cursor)
 	return pos >= m.scroll && pos < m.scroll+m.height()
 }
 

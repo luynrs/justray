@@ -27,24 +27,25 @@ func (s *Model) count() int {
 
 func (s *Model) bounds(i int) row {
 	fields := s.tabs[s.tab].fields
-	first, top := 0, 0
+	firstRow, topLine := 0, 0
 	for j := range fields {
 		f := &fields[j]
 		n := f.rows()
-		end := top + 1 + n
-		if first == s.cursor {
+		end := topLine + 1 + n
+		// selected option fields expand end so rowAt's binary search stays monotonic
+		if firstRow == s.cursor {
 			end += max(f.options()-1, 0)
 		}
-		if i >= first+n {
-			first, top = first+n, end+1
+		if i >= firstRow+n {
+			firstRow, topLine = firstRow+n, end+1
 			continue
 		}
 		if f.rules == nil {
-			return row{field: f, start: top, end: end}
+			return row{field: f, start: topLine, end: end}
 		}
-		index := i - first
-		line := top + 1 + index
-		return row{field: f, index: index, start: line, end: line + 1}
+		ruleIndex := i - firstRow
+		start := topLine + 1 + ruleIndex
+		return row{field: f, index: ruleIndex, start: start, end: start + 1}
 	}
 	return row{}
 }
@@ -53,7 +54,7 @@ func (s *Model) rowAt(y int) int {
 	return sort.Search(s.count(), func(i int) bool { return s.bounds(i).end > y })
 }
 
-func (s *Model) total() int { return s.bounds(s.count() - 1).end }
+func (s *Model) contentHeight() int { return s.bounds(s.count() - 1).end }
 
 func (s *Model) Resize(width, height int) {
 	s.width, s.height = width, max(height, 1)
@@ -80,7 +81,7 @@ func (s *Model) reveal() {
 }
 
 func (s *Model) scrollBy(delta int) {
-	s.scroll = min(max(s.scroll+delta, 0), max(s.total()-s.height, 0))
+	s.scroll = min(max(s.scroll+delta, 0), max(s.contentHeight()-s.height, 0))
 }
 
 func (s *Model) shownTabs() (int, []tab) {
@@ -119,13 +120,13 @@ func (s *Model) tabAt(x int) (int, bool) {
 
 func (s *Model) View() string {
 	terminal := s.Terminal()
-	lines := make([]string, min(s.height, s.total()-s.scroll))
+	lines := make([]string, min(s.height, s.contentHeight()-s.scroll))
 	put := func(y int, line string) {
 		if y >= 0 && y < len(lines) {
 			lines[y] = style.Clip(line, s.width)
 		}
 	}
-	for i, n := s.rowAt(s.scroll), s.count(); i < n; i++ {
+	for i, count := s.rowAt(s.scroll), s.count(); i < count; i++ {
 		r := s.bounds(i)
 		y := r.start - s.scroll
 		if r.rules != nil && r.index == 0 {

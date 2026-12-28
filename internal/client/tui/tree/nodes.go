@@ -2,7 +2,6 @@ package tree
 
 import (
 	"fmt"
-	"slices"
 	"strings"
 
 	"github.com/luynrs/justray/internal/client/tui/style"
@@ -22,13 +21,13 @@ func (d Data) Render(r Row, selected bool, width int) string {
 	case Meta:
 		return bar + style.Flush("  "+d.Terminal.Usage(r.Sub.Traffic), d.meta(*r.Sub), width-2)
 	case Header:
-		return bar + d.header(*r.Sub, slices.Contains(d.Collapsed, r.Sub.SubscriptionID), selected)
+		return bar + d.header(*r.Sub, selected)
 	}
 	return bar + style.Flush(d.node(*r.Node, selected), d.info(*r.Node), width-2)
 }
 
-func (d Data) header(s ipc.Subscription, collapsed, selected bool) string {
-	arrow := d.Terminal.Arrow(collapsed)
+func (d Data) header(s ipc.Subscription, selected bool) string {
+	arrow := d.Terminal.Arrow(s.Collapsed)
 	clean := d.Terminal.Sanitize(s.Name, d.Emoji)
 	if selected {
 		return style.Cyan.Bold(true).Render(arrow + " " + clean)

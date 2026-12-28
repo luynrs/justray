@@ -12,8 +12,8 @@ import (
 )
 
 type completed struct {
-	connection bool
-	err        error
+	clearsConnecting bool
+	err              error
 }
 
 type started struct{ err error }
@@ -27,9 +27,9 @@ type pushed struct {
 	err      error
 }
 
-func action(connection bool, start, fn func() error) tea.Cmd {
+func action(clearsConnecting bool, start, fn func() error) tea.Cmd {
 	return func() tea.Msg {
-		return completed{connection: connection, err: request(start, fn)}
+		return completed{clearsConnecting: clearsConnecting, err: request(start, fn)}
 	}
 }
 
@@ -45,8 +45,8 @@ func request(start, fn func() error) error {
 
 type tick struct{}
 
-func watch(ctx context.Context, c *ipc.Client, ch chan pushed) tea.Cmd {
-	return tea.Batch(next(ctx, ch), func() tea.Msg {
+func watchCmd(ctx context.Context, c *ipc.Client, ch chan pushed) tea.Cmd {
+	return tea.Batch(nextPush(ctx, ch), func() tea.Msg {
 		retry := ipc.Poll
 		for {
 			err := c.Watch(ctx, func(snapshot ipc.Snapshot) {
@@ -79,7 +79,7 @@ func watch(ctx context.Context, c *ipc.Client, ch chan pushed) tea.Cmd {
 	})
 }
 
-func next(ctx context.Context, ch <-chan pushed) tea.Cmd {
+func nextPush(ctx context.Context, ch <-chan pushed) tea.Cmd {
 	return func() tea.Msg {
 		select {
 		case msg := <-ch:

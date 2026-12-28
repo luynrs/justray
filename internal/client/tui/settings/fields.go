@@ -23,7 +23,7 @@ type field struct {
 	enum       []string
 	multi      []toggle
 	rules      *[]string
-	excludes   *[]string
+	conflicts  *[]string
 }
 
 type toggle struct {
@@ -61,8 +61,8 @@ func tabs(s *domain.Settings) []tab {
 			{name: "Direct LAN", text: &s.BypassLocal, enum: domain.Toggle},
 			{name: "Strict route", text: &s.TunStrict, enum: domain.Toggle},
 			{name: "Block QUIC", text: &s.BlockQUIC, enum: domain.Toggle},
-			{name: "Direct", rules: &s.Direct, excludes: &s.Proxy},
-			{name: "Proxy", rules: &s.Proxy, excludes: &s.Direct},
+			{name: "Direct", rules: &s.Direct, conflicts: &s.Proxy},
+			{name: "Proxy", rules: &s.Proxy, conflicts: &s.Direct},
 			{name: "Block", rules: &s.Block},
 		}},
 	}
@@ -148,8 +148,8 @@ func (r row) setRule(in string) error {
 		}
 		return nil
 	}
-	if r.excludes != nil {
-		if err := domain.CheckRuleConflicts(*r.excludes, []string{rule}); err != nil {
+	if r.conflicts != nil {
+		if err := domain.CheckRuleConflicts(*r.conflicts, []string{rule}); err != nil {
 			return err
 		}
 	}
