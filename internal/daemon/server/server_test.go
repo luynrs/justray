@@ -300,9 +300,7 @@ func TestSubscriptionRefresh(t *testing.T) {
 func TestSharedRefresh(t *testing.T) {
 	dir := t.TempDir()
 	db := openDB(t, dir)
-	must(t, db.SaveSubscriptions(store.State{Subscriptions: []store.Subscription{
-		{ID: "feed", URL: "https://example.com/sub"},
-	}}, "feed"))
+	must(t, db.SaveSubscriptions(store.Session{}, store.Subscription{ID: "feed", URL: "https://example.com/sub"}))
 	app, err := core.New(t.Context(), db, connection.New(t.Context(), dir, nil), subscription.New(t.Context()))
 	must(t, err)
 	synctest.Test(t, func(t *testing.T) {
@@ -384,13 +382,13 @@ func (f *switchEngine) Probe(context.Context, []domain.Node, domain.Settings, fu
 func TestSwitch(t *testing.T) {
 	dir := t.TempDir()
 	db := openDB(t, dir)
-	must(t, db.SaveSubscriptions(store.State{Subscriptions: []store.Subscription{{
+	must(t, db.SaveSubscriptions(store.Session{}, store.Subscription{
 		ID: "sub",
 		Nodes: []domain.Node{
 			{ID: "a", Name: "A", Server: "a.example"},
 			{ID: "b", Name: "B", Server: "b.example"},
 		},
-	}}}, "sub"))
+	}))
 	socket := filepath.Join(dir, "daemon.sock")
 	listener := listen(t, socket)
 	client := ipc.New(socket)

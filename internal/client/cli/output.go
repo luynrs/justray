@@ -38,20 +38,21 @@ func fieldsText(pairs ...[2]string) string {
 	return strings.Join(lines, "\n")
 }
 
-func (a *app) headline(st ipc.Status) {
-	if st.Connected {
-		text := "Connected via " + strings.ToUpper(modeWord(st.Tun))
-		if uptime := st.Uptime(); uptime > 0 {
-			text += " for " + style.Uptime(uptime)
+func (a *app) report(s ipc.Snapshot) {
+	st := s.Status
+	if !st.Connected {
+		out(style.Gray.Render(a.terminal.Dot(false)) + " Disconnected")
+		if n := lookup(s.Selected, s.Nodes); n.NodeID != "" {
+			fields(append([][2]string{{"Last node", a.name(n.Name, n.NodeID)}}, a.nodeFields(n)...)...)
 		}
-		a.done(text)
 		return
 	}
-	out(style.Gray.Render(a.terminal.Dot(false)) + " Disconnected")
-}
-
-func (a *app) details(st ipc.Status, nodes []ipc.Node) {
-	n := lookup(st.NodeRef, nodes)
+	text := "Connected via " + strings.ToUpper(modeWord(st.Tun))
+	if uptime := st.Uptime(); uptime > 0 {
+		text += " for " + style.Uptime(uptime)
+	}
+	a.done(text)
+	n := lookup(st.NodeRef, s.Nodes)
 	pairs := [][2]string{{"Node", a.name(st.NodeName, st.NodeRef.NodeID)}}
 	if !st.Tun && st.Port > 0 {
 		pairs = append(pairs, [2]string{"Proxy", domain.ServerAddress("127.0.0.1", st.Port)})

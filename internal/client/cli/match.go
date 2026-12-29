@@ -46,31 +46,31 @@ type target struct {
 	id, name string
 }
 
-func targets(cmd *cobra.Command, s ipc.Snapshot) iter.Seq[target] {
-	return func(yield func(target) bool) {
-		subs, nodes := s.Subscriptions, s.Nodes
-		var manualSubs map[string]bool
-		switch cmd {
-		case upCmd:
-			subs = nil
-		case subRefreshCmd:
-			nodes = nil
-		case subRemoveCmd:
-			manualSubs = make(map[string]bool)
-		}
-		for _, sub := range subs {
+func targets(cmd *cobra.Command, s ipc.Snapshot) (string, iter.Seq[target]) {
+	noun := "subscription or node"
+	var manual map[string]bool
+	switch cmd {
+	case upCmd:
+		noun, s.Subscriptions = "node", nil
+	case subRefreshCmd:
+		noun, s.Nodes = "subscription", nil
+	case subRemoveCmd:
+		manual = make(map[string]bool)
+	}
+	return noun, func(yield func(target) bool) {
+		for _, sub := range s.Subscriptions {
 			if cmd == subRefreshCmd && !sub.Refreshable {
 				continue
 			}
-			if manualSubs != nil && !sub.Refreshable {
-				manualSubs[sub.SubscriptionID] = true
+			if manual != nil && !sub.Refreshable {
+				manual[sub.SubscriptionID] = true
 			}
 			if !yield(target{domain.NodeRef{SubscriptionID: sub.SubscriptionID}, sub.SubscriptionID, sub.Name}) {
 				return
 			}
 		}
-		for _, n := range nodes {
-			if manualSubs != nil && !manualSubs[n.SubscriptionID] {
+		for _, n := range s.Nodes {
+			if manual != nil && !manual[n.SubscriptionID] {
 				continue
 			}
 			if !yield(target{n.Ref(), n.NodeID, n.Name}) {
@@ -80,21 +80,22 @@ func targets(cmd *cobra.Command, s ipc.Snapshot) iter.Seq[target] {
 	}
 }
 
-func (a *app) match(cmd *cobra.Command, key string, s ipc.Snapshot) (target, error) {
-	noun := "subscription or node"
-	switch cmd {
-	case upCmd:
-		noun = "node"
-	case subRefreshCmd:
-		noun = "subscription"
+func (a *app) matchOrAll(cmd *cobra.Command, args []string, all string) (target, error) {
+	if len(args) == 0 {
+		return target{name: all}, nil
 	}
+	return a.match(cmd, args[0], a.snapshot)
+}
+
+func (a *app) match(cmd *cobra.Command, key string, s ipc.Snapshot) (target, error) {
+	noun, items := targets(cmd, s)
 	if key == "" {
 		return target{}, fmt.Errorf("%s %w", noun, errNotFound)
 	}
 
 	lower := strings.ToLower(key)
 	var hits, partial []target
-	for item := range targets(cmd, s) {
+	for item := range items {
 		raw := item.name
 		item.name = a.clean(raw)
 		id := strings.ToLower(item.id)
@@ -155,7 +156,8 @@ func (a *app) complete(cmd *cobra.Command, args []string, _ string) ([]string, c
 	}
 	a.configureOutput(snapshot.Settings)
 	var names []string
-	for item := range targets(cmd, snapshot) {
+	_, items := targets(cmd, snapshot)
+	for item := range items {
 		if item.id != "" {
 			names = append(names, cmp.Or(a.clean(item.name), item.id))
 		}

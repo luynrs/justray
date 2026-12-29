@@ -62,7 +62,7 @@ func TestStartup(t *testing.T) {
 	must(t, err)
 	port := listener.Addr().(*net.TCPAddr).Port
 	_ = listener.Close()
-	database := func(edit func(*store.State), changed ...string) store.State {
+	database := func(edit func(*store.State)) store.State {
 		t.Helper()
 		db, err := store.Open(dir)
 		must(t, err)
@@ -71,28 +71,32 @@ func TestStartup(t *testing.T) {
 		must(t, err)
 		if edit != nil {
 			edit(&state)
-			must(t, db.SaveSubscriptions(state, changed...))
+			must(t, db.SaveSubscriptions(state.Session, state.Subscriptions...))
 		}
 		return state
 	}
 	config := filepath.Join(dir, "config.json")
 	client := ipc.New(ipc.Socket(dir))
-	invoke := func(args ...string) ([]byte, error) {
+	invoke := func(args ...string) (string, string, error) {
 		ctx, cancel := context.WithTimeout(t.Context(), 15*time.Second)
 		defer cancel()
-		return exec.CommandContext(ctx, filepath.Join(bin, "justray"), args...).CombinedOutput()
+		cmd := exec.CommandContext(ctx, filepath.Join(bin, "justray"), args...)
+		var stderr bytes.Buffer
+		cmd.Stderr = &stderr
+		stdout, err := cmd.Output()
+		return string(stdout), stderr.String(), err
 	}
 	run := func(args ...string) string {
 		t.Helper()
-		output, err := invoke(args...)
-		verify(t, err == nil, "%v: %s, %v", args, output, err)
-		return string(output)
+		output, stderr, err := invoke(args...)
+		verify(t, err == nil, "%v: %s%s, %v", args, output, stderr, err)
+		return output
 	}
 	fails := func(code int, args ...string) {
 		t.Helper()
-		output, err := invoke(args...)
+		output, stderr, err := invoke(args...)
 		exit, ok := err.(*exec.ExitError)
-		verify(t, ok && exit.ExitCode() == code, "%v: expected exit code %d, got %s, %v", args, code, output, err)
+		verify(t, ok && exit.ExitCode() == code, "%v: expected exit code %d, got %s%s, %v", args, code, output, stderr, err)
 	}
 	t.Cleanup(func() { _ = client.Shutdown(context.Background()) })
 	start := func(args ...string) <-chan struct{} {
@@ -462,9 +466,12 @@ func TestStartup(t *testing.T) {
 	listener, err = net.Listen("tcp", fmt.Sprintf("127.0.0.1:%d", port))
 	must(t, err)
 	t.Cleanup(func() { _ = listener.Close() })
-	start()
+	added, warning, err := invoke("sub", "add", "socks://127.0.0.1:19092#offline")
+	verify(t, err == nil && strings.Contains(added, "Node ID") && !strings.Contains(added, "Warning:"), "sub add: %s%s, %v", added, warning, err)
+	verify(t, strings.Contains(warning, "Warning:"), "missing restore warning on stderr: %s", warning)
 	ready(false)
 	fails(1, "status")
+	run("sub", "remove", "offline")
 	_ = listener.Close()
 	run("down")
 	run("stop")
@@ -472,7 +479,7 @@ func TestStartup(t *testing.T) {
 	state := database(nil)
 	database(func(s *store.State) {
 		s.Subscriptions[0].Nodes = []domain.Node{{Name: "Paris"}, {ID: "abcd1234", Name: "Oslo"}}
-	}, "default")
+	})
 	prevState := database(nil)
 	fails(1, "sub", "remove", "Paris")
 	fails(1, "probe", "Paris")
@@ -485,7 +492,7 @@ func TestStartup(t *testing.T) {
 	}
 	database(func(s *store.State) {
 		*s = state
-	}, "default")
+	})
 	auth := filepath.Join(home, "auth")
 	t.Setenv("TEST_AUTH", auth)
 	must(t, os.WriteFile(filepath.Join(bin, "pkexec"), []byte("#!/bin/sh\necho request >> \"$TEST_AUTH\"\nwhile [ ! -f \"$TEST_AUTH.release\" ]; do sleep 0.02; done\nexit 1\n"), 0o700))
@@ -500,7 +507,7 @@ func TestStartup(t *testing.T) {
 	}
 	statusResult := make(chan error, 1)
 	go func() {
-		_, err := invoke("status")
+		_, _, err := invoke("status")
 		statusResult <- err
 	}()
 	duplicate := start()
@@ -529,6 +536,10 @@ func TestStartup(t *testing.T) {
 	verify(t, err == nil && string(data) == "request\n", "up --proxy requested TUN permissions: %q, %v", data, err)
 	fails(1, "up", "--tun")
 	ready(true)
+	for _, cmd := range []string{"up", "status"} {
+		stdout, stderr, err := invoke(cmd)
+		verify(t, err == nil && !strings.Contains(stdout+stderr, "Warning:"), "%s after failed switch: %s%s, %v", cmd, stdout, stderr, err)
+	}
 	data, err = os.ReadFile(auth)
 	verify(t, err == nil && string(data) == strings.Repeat("request\n", 2), "repeated elevation: %q, %v", data, err)
 	fails(1, "up", "--tun")

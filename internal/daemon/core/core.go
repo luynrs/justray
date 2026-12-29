@@ -3,7 +3,6 @@ package core
 import (
 	"context"
 	"fmt"
-	"slices"
 	"sync"
 	"sync/atomic"
 
@@ -67,34 +66,6 @@ func (c *Core) Shutdown() {
 	c.work.Wait()
 	c.conn.Shutdown()
 	c.publish()
-}
-
-func (c *Core) editableState() store.State {
-	state := c.state
-	state.Subscriptions = slices.Clone(state.Subscriptions)
-	return state
-}
-
-func (c *Core) commitSubscription(state store.State, id string, stale []domain.NodeRef) error {
-	if err := c.store.SaveSubscriptions(state, id); err != nil {
-		return err
-	}
-	c.stMu.Lock()
-	if call := c.refreshes[id]; call != nil && len(state.Subscriptions) < len(c.state.Subscriptions) {
-		call.cancel()
-		delete(c.refreshes, id)
-	}
-	c.state = state
-	for _, ref := range stale {
-		delete(c.probes, ref)
-		if node := c.probing[ref]; node != nil {
-			c.finishProbe(node)
-			node.err = context.Canceled
-			close(node.done)
-		}
-	}
-	c.stMu.Unlock()
-	return nil
 }
 
 func rollbackError(err error, action string, cause error) error {

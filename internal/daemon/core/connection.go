@@ -79,7 +79,7 @@ func (c *Core) Connect(ctx context.Context, nodeID, subID string, tun *bool) err
 		if tun != nil {
 			next.Mode = connectionMode(*tun)
 		}
-		return c.applyConnection(ctx, &next, true, func() error { return c.saveSession(next.Session) })
+		return c.applyConnection(ctx, next, true, c.saveSession)
 	})
 }
 
@@ -124,7 +124,7 @@ func (c *Core) SetTun(ctx context.Context, enable bool) error {
 		next := c.state
 		next.Mode = connectionMode(enable)
 		if status := c.conn.Status(); status.Connected && status.Tun != enable {
-			return c.applyConnection(ctx, &next, false, func() error { return c.saveSession(next.Session) })
+			return c.applyConnection(ctx, next, false, c.saveSession)
 		}
 		err := c.saveSession(next.Session)
 		if err == nil {
@@ -147,33 +147,33 @@ func (c *Core) saveSession(next store.Session) error {
 	return nil
 }
 
-func (c *Core) applyConnection(ctx context.Context, next *store.State, connect bool, save func() error) error {
+func (c *Core) applyConnection(ctx context.Context, next store.State, connect bool, save func(store.Session) error) error {
 	node, ref, err := findNode(next.Subscriptions, next.Selected)
 	if err != nil {
 		return err
 	}
-	next.Selected = ref
 	c.cancelProbes()
-	var started time.Time
-	if !connect {
-		started = c.changing.prevStatus.StartedAt
+	prev := c.changing.prevStatus
+	started := prev.StartedAt
+	if connect {
+		started = time.Time{}
 	}
 	spec := engine.Spec{Node: node, Settings: next.Settings, Tun: next.Mode == store.Tun}
 	err = c.conn.Apply(ctx, ref, spec, started)
 	err = cmp.Or(ctx.Err(), err)
 	if errors.Is(err, ipc.ErrElevate) && (connect || next.Mode != c.state.Mode) {
 		c.cancel()
-		return &ElevationRequired{Target: next.Selected}
+		return &ElevationRequired{Target: ref}
 	}
 	if err == nil {
-		err = save()
-	}
-	if err == nil {
-		return nil
+		next.Selected = ref
+		if err = save(next.Session); err == nil {
+			return nil
+		}
 	}
 	var rollbackErr error
-	if c.changing.prevStatus.Connected {
-		rollbackErr = c.restore(context.WithoutCancel(ctx), c.state.Session, c.changing.prevStatus.StartedAt)
+	if prev.Connected {
+		rollbackErr = c.restore(context.WithoutCancel(ctx), c.state.Session, prev.StartedAt)
 		if rollbackErr == nil {
 			return err
 		}

@@ -91,15 +91,7 @@ func (c *Core) runRefresh(call *refreshCall, sub store.Subscription) {
 	}
 	if err == nil {
 		err = c.writeLocked(call.ctx, func(ctx context.Context) error {
-			state := c.editableState()
-			i, err := subIndex(state.Subscriptions, next.ID)
-			if err != nil {
-				return err
-			}
-			stale := assign(state.Subscriptions[i].Nodes, next.Nodes, next.ID)
-			next.Collapsed = state.Subscriptions[i].Collapsed
-			state.Subscriptions[i] = next
-			return c.updateSubscription(ctx, state, next.ID, next.Nodes, stale...)
+			return c.updateSubscription(ctx, next)
 		})
 	}
 	if err != nil {

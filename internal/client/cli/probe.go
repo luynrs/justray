@@ -19,23 +19,15 @@ var probeCmd = &cobra.Command{
 }
 
 func (a *app) probe(cmd *cobra.Command, args []string) error {
-	snapshot, err := a.open(cmd)
-	if err != nil {
-		return err
-	}
-	if len(snapshot.Nodes) == 0 {
+	if len(a.snapshot.Nodes) == 0 {
 		out(style.Gray.Render("No nodes to probe. Add a subscription first: " + cmd.Root().CommandPath() + " subscription add <url>"))
 		return nil
 	}
 
-	item := target{name: "nodes"}
-	if len(args) > 0 {
-		item, err = a.match(cmd, args[0], snapshot)
-		if err != nil {
-			return err
-		}
+	item, err := a.matchOrAll(cmd, args, "nodes")
+	if err != nil {
+		return err
 	}
-
 	stop := a.spin("Probing " + item.name)
 	probeErr := a.client.Probe(cmd.Context(), item.SubscriptionID, item.NodeID)
 	stop()
@@ -43,7 +35,7 @@ func (a *app) probe(cmd *cobra.Command, args []string) error {
 		return probeErr
 	}
 
-	snapshot, err = a.client.Snapshot(cmd.Context())
+	snapshot, err := a.client.Snapshot(cmd.Context())
 	if err != nil {
 		return cmp.Or(probeErr, err)
 	}

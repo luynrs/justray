@@ -46,15 +46,6 @@ func load(t *testing.T, db *DB) State {
 	return s
 }
 
-func seed(t *testing.T, db *DB, s State) {
-	t.Helper()
-	ids := make([]string, len(s.Subscriptions))
-	for i, sub := range s.Subscriptions {
-		ids[i] = sub.ID
-	}
-	must(t, db.SaveSubscriptions(s, ids...))
-}
-
 func testState() State {
 	return State{Subscriptions: []Subscription{
 		{ID: "a", Nodes: []domain.Node{{ID: "first"}}},
@@ -93,18 +84,11 @@ func TestRoundtrip(t *testing.T) {
 	s.Connected, s.Mode = true, Tun
 	s.Subscriptions[1].Collapsed = true
 	must(t, db.SaveConfig(s.Settings))
-	seed(t, db, s)
+	must(t, db.SaveSubscriptions(s.Session, s.Subscriptions...))
 	must(t, db.Close())
 	s.Settings.Autostart = ""
 	got := load(t, openDB(t, dir))
 	verify(t, reflect.DeepEqual(got, s), "loaded %+v, want %+v", got, s)
-}
-
-func TestUnknownMode(t *testing.T) {
-	db := openDB(t, t.TempDir())
-	must(t, db.SaveSession(Session{Mode: "unknown"}))
-	_, err := db.Load()
-	verify(t, err != nil, "loaded an unknown mode")
 }
 
 func TestDisconnect(t *testing.T) {
@@ -113,7 +97,7 @@ func TestDisconnect(t *testing.T) {
 	s := testState()
 	s.Connected, s.Mode = true, Tun
 	s.Selected = domain.NodeRef{SubscriptionID: s.Subscriptions[0].ID, NodeID: s.Subscriptions[0].Nodes[0].ID}
-	seed(t, db, s)
+	must(t, db.SaveSubscriptions(s.Session, s.Subscriptions...))
 	must(t, db.Close())
 	changed, err := Disconnect(dir)
 	must(t, err)
@@ -131,19 +115,23 @@ func TestDisconnect(t *testing.T) {
 func TestSaveChanges(t *testing.T) {
 	db := openDB(t, t.TempDir())
 	s := testState()
-	seed(t, db, s)
+	must(t, db.SaveSubscriptions(s.Session, s.Subscriptions...))
 	s.Subscriptions[0].Nodes[0].WireGuard = json.RawMessage("{")
 	s.Subscriptions[1].Name = "updated"
-	must(t, db.SaveSubscriptions(s, "b"))
+	must(t, db.SaveSubscriptions(s.Session, s.Subscriptions[1]))
 	slices.Reverse(s.Subscriptions)
 	s.Subscriptions[0].Name = "unsaved"
 	s.Subscriptions[1].Collapsed = true
 	must(t, db.SaveLayout(s.Subscriptions))
+	a := testState().Subscriptions[0]
+	a.Name = "refreshed"
+	must(t, db.SaveSubscriptions(s.Session, a))
 	must(t, db.SaveSession(Session{Mode: Tun}))
 	got := load(t, db)
-	verify(t, got.Mode == Tun && got.Subscriptions[0].ID == "b" && got.Subscriptions[0].Name == "updated" && got.Subscriptions[1].Collapsed, "independent writes: %+v", got)
+	verify(t, got.Mode == Tun && got.Subscriptions[0].ID == "b" && got.Subscriptions[0].Name == "updated", "independent writes: %+v", got)
+	verify(t, got.Subscriptions[1].Collapsed && got.Subscriptions[1].Name == "refreshed", "refresh lost layout: %+v", got.Subscriptions)
 	got.Subscriptions = got.Subscriptions[:1]
-	must(t, db.SaveSubscriptions(got, "a"))
+	must(t, db.DeleteSubscription(got.Session, "a"))
 	saved := load(t, db)
 	verify(t, reflect.DeepEqual(saved, got), "remove changed unrelated records: %+v", saved)
 }
@@ -152,56 +140,58 @@ func TestFailedWriteIsAtomic(t *testing.T) {
 	dir := t.TempDir()
 	db := openDB(t, dir)
 	s := testState()
-	seed(t, db, s)
+	must(t, db.SaveSubscriptions(s.Session, s.Subscriptions...))
 	prev := load(t, db)
 	s.Mode = Tun
 	s.Subscriptions[0].Nodes[0].Name = "changed"
 	s.Subscriptions[1].Nodes[0].WireGuard = json.RawMessage("{")
-	err := db.SaveSubscriptions(s, "a", "b")
-	verify(t, err != nil, "accepted invalid node data")
-	must(t, db.Close())
-	got := load(t, openDB(t, dir))
-	verify(t, reflect.DeepEqual(got, prev), "partial transaction: %+v", got)
-}
-
-func TestSubscriptionIDs(t *testing.T) {
-	db := openDB(t, t.TempDir())
-	seed(t, db, testState())
-	reject := func(invalid layout) {
+	reject := func(err error) {
 		t.Helper()
-		must(t, db.db.Update(func(tx *bbolt.Tx) error {
-			return put(tx.Bucket(stateBucket), "layout", invalid)
-		}))
-		_, err := db.Load()
-		verify(t, err != nil, "loaded invalid layout: %+v", invalid)
+		verify(t, err != nil, "accepted invalid write")
+		verify(t, reflect.DeepEqual(load(t, db), prev), "failed write changed the database")
 	}
-	reject(layout{Order: []string{"a"}})
-	reject(layout{Order: []string{"", "b"}})
-	reject(layout{Order: []string{"a", "a"}})
-	reject(layout{Order: []string{"a", "missing"}})
-	reject(layout{Order: []string{"a", "b"}, Collapsed: []string{"unknown"}})
-	reject(layout{Order: []string{"a", "b"}, Collapsed: []string{"a", "a"}})
+	reject(db.SaveSubscriptions(s.Session, s.Subscriptions...))
+	reject(db.SaveSession(Session{Mode: "unknown"}))
+	reject(db.SaveSubscriptions(Session{}, Subscription{}))
+	reject(db.SaveSubscriptions(Session{}, Subscription{ID: "c"}, Subscription{ID: "c"}))
+	reject(db.DeleteSubscription(Session{}, "missing"))
+	reject(db.DeleteSubscription(Session{Selected: domain.NodeRef{SubscriptionID: "a"}}, "a"))
+	reject(db.DeleteSubscription(Session{Mode: "invalid"}, "a"))
+	reject(db.SaveLayout([]Subscription{{ID: "a"}}))
+	reject(db.SaveLayout([]Subscription{{ID: "a"}, {ID: "a"}}))
+	reject(db.SaveLayout([]Subscription{{ID: "a"}, {ID: "missing"}}))
+	must(t, db.Close())
+	verify(t, reflect.DeepEqual(load(t, openDB(t, dir)), prev), "partial transaction after reopen")
 }
 
 func TestCorruptRecord(t *testing.T) {
 	db := openDB(t, t.TempDir())
-	seed(t, db, testState())
-	reject := func(invalid string) {
+	must(t, db.SaveSubscriptions(Session{}, testState().Subscriptions...))
+	reject := func(bucket []byte, key, invalid string) {
 		t.Helper()
 		must(t, db.db.Update(func(tx *bbolt.Tx) error {
-			return tx.Bucket(subsBucket).Put([]byte("a"), []byte(invalid))
+			return tx.Bucket(bucket).Put([]byte(key), []byte(invalid))
 		}))
 		_, err := db.Load()
-		verify(t, err != nil, "loaded corrupt subscription: %s", invalid)
+		verify(t, err != nil, "loaded invalid %s: %+v", key, invalid)
 	}
-	reject("null")
-	reject("{")
-	seed(t, db, testState())
+	reject(stateBucket, "session", `{"Mode":"unknown"}`)
+	must(t, db.SaveSession(Session{}))
+	reject(subsBucket, "a", "null")
+	reject(subsBucket, "a", "{")
+	must(t, db.SaveSubscriptions(Session{}, testState().Subscriptions...))
+	reject(stateBucket, "layout", `{"Order":["a"]}`)
+	reject(stateBucket, "layout", `{"Order":["","b"]}`)
+	reject(stateBucket, "layout", `{"Order":["a","a"]}`)
+	reject(stateBucket, "layout", `{"Order":["a","missing"]}`)
+	reject(stateBucket, "layout", `{"Order":["a","b"],"Collapsed":["unknown"]}`)
+	reject(stateBucket, "layout", `{"Order":["a","b"],"Collapsed":["a","a"]}`)
 	must(t, db.db.Update(func(tx *bbolt.Tx) error {
 		return tx.DeleteBucket(stateBucket)
 	}))
 	_, err := db.Load()
 	verify(t, err != nil, "lost index was treated as a fresh database")
+	verify(t, db.SaveLayout(nil) != nil, "saved a layout without a state bucket")
 }
 
 func TestOpen(t *testing.T) {
@@ -271,7 +261,7 @@ func TestManualConfig(t *testing.T) {
 	must(t, os.WriteFile(db.configPath, []byte(config), 0o600))
 	s := load(t, db)
 	verify(t, len(s.Subscriptions) == 0 && s.Settings.RefreshEvery == domain.DefaultRefresh && s.Settings.Port == 1234, "unexpected initial state: %+v", s)
-	seed(t, db, testState())
+	must(t, db.SaveSubscriptions(Session{}, testState().Subscriptions...))
 	got, err := os.ReadFile(db.configPath)
 	must(t, err)
 	verify(t, string(got) == config, "modified %s", db.configPath)

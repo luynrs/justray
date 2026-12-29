@@ -2,6 +2,7 @@ package store
 
 import (
 	"bytes"
+	"cmp"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -66,7 +67,6 @@ func Open(dir string) (*DB, error) {
 	if err != nil {
 		return nil, fmt.Errorf("open %s: %w", path, err)
 	}
-	d := &DB{db: db, configPath: filepath.Join(dir, "config.json")}
 	var empty bool
 	err = db.View(func(tx *bbolt.Tx) error {
 		key, _ := tx.Cursor().First()
@@ -74,12 +74,21 @@ func Open(dir string) (*DB, error) {
 		return nil
 	})
 	if err == nil && empty {
-		err = d.SaveSubscriptions(State{})
+		err = db.Update(func(tx *bbolt.Tx) error {
+			state, err := tx.CreateBucket(stateBucket)
+			if err != nil {
+				return err
+			}
+			if _, err := tx.CreateBucket(subsBucket); err != nil {
+				return err
+			}
+			return errors.Join(put(state, "session", Session{Mode: Proxy}), put(state, "layout", layout{}))
+		})
 	}
 	if err != nil {
 		return nil, fmt.Errorf("open %s: %w", path, errors.Join(err, db.Close()))
 	}
-	return d, nil
+	return &DB{db: db, configPath: filepath.Join(dir, "config.json")}, nil
 }
 
 func open(path string, create bool) (*bbolt.DB, error) {
@@ -129,17 +138,11 @@ func (d *DB) Close() error { return d.db.Close() }
 
 func (d *DB) Load() (s State, err error) {
 	err = d.db.View(func(tx *bbolt.Tx) error {
-		if err := s.loadSession(tx); err != nil {
+		var view layout
+		if err := errors.Join(s.loadSession(tx), view.load(tx)); err != nil {
 			return err
 		}
 		subs := tx.Bucket(subsBucket)
-		if subs == nil {
-			return errors.New("missing subscriptions")
-		}
-		var view layout
-		if err := get(tx.Bucket(stateBucket), "layout", &view); err != nil {
-			return err
-		}
 		if len(view.Order) != subs.Stats().KeyN {
 			return errors.New("layout does not match stored subscriptions")
 		}
@@ -174,78 +177,118 @@ func (d *DB) Load() (s State, err error) {
 	return s, nil
 }
 
-func (d *DB) SaveSession(s Session) error {
-	return d.db.Update(s.saveSession)
-}
+func (d *DB) SaveSession(s Session) error { return d.db.Update(s.saveSession) }
 
 func (s *Session) loadSession(tx *bbolt.Tx) error {
-	state := tx.Bucket(stateBucket)
-	if state == nil {
-		return errors.New("missing state")
-	}
-	if err := get(state, "session", s); err != nil {
+	if err := get(tx.Bucket(stateBucket), "session", s); err != nil {
 		return err
 	}
-	if s.Mode != Proxy && s.Mode != Tun {
-		return fmt.Errorf("unknown connection mode %q", s.Mode)
+	return s.validate()
+}
+
+func (s Session) validate() error {
+	if s.Mode == Proxy || s.Mode == Tun {
+		return nil
 	}
-	return nil
+	return fmt.Errorf("unknown connection mode %q", s.Mode)
 }
 
 func (s Session) saveSession(tx *bbolt.Tx) error {
-	if s.Mode == "" {
-		s.Mode = Proxy
-	}
-	state, err := tx.CreateBucketIfNotExists(stateBucket)
-	if err != nil {
+	s.Mode = cmp.Or(s.Mode, Proxy)
+	if err := s.validate(); err != nil {
 		return err
 	}
-	return put(state, "session", s)
+	return put(tx.Bucket(stateBucket), "session", s)
 }
 
-// only rewrite changed subscriptions
-func (d *DB) SaveSubscriptions(s State, changedIDs ...string) error {
+func (v *layout) load(tx *bbolt.Tx) error {
+	if tx.Bucket(subsBucket) == nil {
+		return errors.New("missing subscriptions")
+	}
+	return get(tx.Bucket(stateBucket), "layout", v)
+}
+
+func (v *layout) add(sub Subscription) {
+	v.Order = append(v.Order, sub.ID)
+	if sub.Collapsed {
+		v.Collapsed = append(v.Collapsed, sub.ID)
+	}
+}
+
+// Existing subscriptions keep their position and collapse state until SaveLayout.
+func (d *DB) SaveSubscriptions(session Session, subs ...Subscription) error {
 	return d.db.Update(func(tx *bbolt.Tx) error {
-		if err := s.saveSession(tx); err != nil {
-			return err
+		records := tx.Bucket(subsBucket)
+		if records == nil {
+			return errors.New("missing subscriptions")
 		}
-		subs, err := tx.CreateBucketIfNotExists(subsBucket)
-		if err != nil {
-			return err
-		}
-		view := layoutOf(s.Subscriptions)
-		for _, id := range changedIDs {
-			if i := slices.Index(view.Order, id); i >= 0 {
-				err = put(subs, id, &s.Subscriptions[i])
-			} else {
-				err = subs.Delete([]byte(id))
+		var added layout
+		seen := make(map[string]bool, len(subs))
+		for _, sub := range subs {
+			if sub.ID == "" || seen[sub.ID] {
+				return errors.New("missing or duplicate subscription ID")
 			}
-			if err != nil {
+			seen[sub.ID] = true
+			if records.Get([]byte(sub.ID)) == nil {
+				added.add(sub)
+			}
+			if err := put(records, sub.ID, &sub); err != nil {
 				return err
 			}
 		}
-		return put(tx.Bucket(stateBucket), "layout", view)
+		if len(added.Order) == 0 {
+			return session.saveSession(tx)
+		}
+		var view layout
+		if err := view.load(tx); err != nil {
+			return err
+		}
+		view.Order = append(view.Order, added.Order...)
+		view.Collapsed = append(view.Collapsed, added.Collapsed...)
+		return errors.Join(session.saveSession(tx), put(tx.Bucket(stateBucket), "layout", view))
 	})
 }
 
 func (d *DB) SaveLayout(subs []Subscription) error {
 	return d.db.Update(func(tx *bbolt.Tx) error {
-		return put(tx.Bucket(stateBucket), "layout", layoutOf(subs))
+		var prev, next layout
+		if err := prev.load(tx); err != nil {
+			return err
+		}
+		for _, sub := range subs {
+			next.add(sub)
+		}
+		slices.Sort(prev.Order)
+		if !slices.Equal(prev.Order, slices.Sorted(slices.Values(next.Order))) {
+			return errors.New("layout must contain the same subscription IDs")
+		}
+		return put(tx.Bucket(stateBucket), "layout", next)
 	})
 }
 
-func layoutOf(subs []Subscription) layout {
-	view := layout{Order: make([]string, len(subs)), Collapsed: []string{}}
-	for i, sub := range subs {
-		view.Order[i] = sub.ID
-		if sub.Collapsed {
-			view.Collapsed = append(view.Collapsed, sub.ID)
+func (d *DB) DeleteSubscription(session Session, id string) error {
+	return d.db.Update(func(tx *bbolt.Tx) error {
+		var view layout
+		if err := view.load(tx); err != nil {
+			return err
 		}
-	}
-	return view
+		i := slices.Index(view.Order, id)
+		if i < 0 || session.Selected.SubscriptionID == id {
+			return fmt.Errorf("cannot delete subscription %q", id)
+		}
+		view.Order = slices.Delete(view.Order, i, i+1)
+		view.Collapsed = slices.DeleteFunc(view.Collapsed, func(s string) bool { return s == id })
+		if err := tx.Bucket(subsBucket).Delete([]byte(id)); err != nil {
+			return err
+		}
+		return errors.Join(session.saveSession(tx), put(tx.Bucket(stateBucket), "layout", view))
+	})
 }
 
 func put(b *bbolt.Bucket, name string, value any) error {
+	if b == nil {
+		return fmt.Errorf("missing bucket for %s", name)
+	}
 	data, err := json.Marshal(value)
 	if err != nil {
 		return fmt.Errorf("encode %s: %w", name, err)
@@ -254,6 +297,9 @@ func put(b *bbolt.Bucket, name string, value any) error {
 }
 
 func get(b *bbolt.Bucket, name string, value any) error {
+	if b == nil {
+		return fmt.Errorf("missing bucket for %s", name)
+	}
 	data := bytes.TrimSpace(b.Get([]byte(name)))
 	if len(data) == 0 || data[0] != '{' {
 		return fmt.Errorf("missing or invalid record: %s", name)

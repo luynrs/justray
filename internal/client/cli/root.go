@@ -26,6 +26,7 @@ import (
 
 type app struct {
 	client   *ipc.Client
+	snapshot ipc.Snapshot
 	pattern  *regexp.Regexp
 	emoji    bool
 	terminal style.Terminal
@@ -87,6 +88,9 @@ func Execute() int {
 	subRemoveCmd.RunE = a.remove
 	subRefreshCmd.RunE = a.refresh
 	subListCmd.RunE = a.list
+	for _, cmd := range []*cobra.Command{probeCmd, statusCmd, subAddCmd, subRemoveCmd, subRefreshCmd, subListCmd} {
+		cmd.PreRunE = a.open
+	}
 	for _, cmd := range []*cobra.Command{upCmd, probeCmd, subRemoveCmd, subRefreshCmd} {
 		cmd.ValidArgsFunction = a.complete
 	}
@@ -133,12 +137,17 @@ func (a *app) initClient() (string, error) {
 	return dir, nil
 }
 
-func (a *app) open(cmd *cobra.Command) (ipc.Snapshot, error) {
+func (a *app) open(cmd *cobra.Command, _ []string) error {
 	s, err := a.ensureDaemon(cmd.Context(), cmd)
-	if err == nil {
-		a.configureOutput(s.Settings)
+	if err != nil {
+		return err
 	}
-	return s, err
+	a.snapshot = s
+	a.configureOutput(s.Settings)
+	if s.Status.Error != "" && (cmd == probeCmd || cmd.Parent() == subCmd) {
+		_, _ = lipgloss.Fprintln(cmd.ErrOrStderr(), style.Yellow.Render("Warning: "+a.clean(s.Status.Error)))
+	}
+	return nil
 }
 
 func (a *app) readSnapshot(ctx context.Context, cmd *cobra.Command) (ipc.Snapshot, error) {
@@ -172,8 +181,7 @@ func (a *app) ensureDaemon(ctx context.Context, cmd *cobra.Command) (s ipc.Snaps
 			if !start {
 				return s, err
 			}
-			s, err = a.spawn(ctx, dir, cmd, replace)
-			break
+			return a.spawn(ctx, dir, cmd, replace)
 		}
 		if start {
 			if err := ipc.EnsureDir(dir); err != nil {
@@ -198,15 +206,6 @@ func (a *app) ensureDaemon(ctx context.Context, cmd *cobra.Command) (s ipc.Snaps
 		case <-time.After(ipc.Poll):
 		}
 	}
-	if canStart && err == nil && s.Status.Error != "" {
-		if !s.Status.Connected {
-			return s, errors.New(s.Status.Error)
-		}
-		if cmd != rootCmd {
-			_, _ = lipgloss.Fprintln(cmd.ErrOrStderr(), style.Yellow.Render("Warning: "+a.clean(s.Status.Error)))
-		}
-	}
-	return s, err
 }
 
 func (a *app) spawn(ctx context.Context, dir string, cmd *cobra.Command, replace bool) (s ipc.Snapshot, err error) {

@@ -45,6 +45,15 @@ func (c *Core) finishProbe(node *probeNode) {
 	node.release(node.waiters)
 }
 
+func (c *Core) forgetProbeLocked(ref domain.NodeRef) {
+	delete(c.probes, ref)
+	if node := c.probing[ref]; node != nil {
+		c.finishProbe(node)
+		node.err = context.Canceled
+		close(node.done)
+	}
+}
+
 // the engine lock waits for probes to finish
 func (c *Core) cancelProbes() {
 	c.stMu.Lock()

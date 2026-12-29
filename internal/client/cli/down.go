@@ -22,7 +22,7 @@ var downCmd = &cobra.Command{
 func (a *app) down(cmd *cobra.Command, _ []string) error {
 	ctx := cmd.Context()
 	var changed bool
-	_, err := a.open(cmd)
+	err := a.open(cmd, nil)
 	if err == nil {
 		stop := a.spin("Disconnecting")
 		changed, err = a.client.Disconnect(ctx)

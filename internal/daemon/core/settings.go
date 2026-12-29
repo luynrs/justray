@@ -6,6 +6,7 @@ import (
 	"errors"
 	"time"
 
+	"github.com/luynrs/justray/internal/daemon/store"
 	"github.com/luynrs/justray/internal/domain"
 	"github.com/luynrs/justray/internal/platform/autostart"
 )
@@ -34,16 +35,15 @@ func (c *Core) SetSettings(ctx context.Context, ifMatch string, next domain.Sett
 
 		networkChanged := prev.LogLevel != next.LogLevel ||
 			prev.Connection != next.Connection || !prev.Routing.Equal(next.Routing)
-		save := func() error { return c.saveSettings(ctx, prev, next) }
 		if networkChanged && c.conn.Status().Connected {
 			state := c.state
 			state.Settings = next
-			return c.applyConnection(ctx, &state, false, save)
+			return c.applyConnection(ctx, state, false, func(store.Session) error { return c.saveSettings(ctx, prev, next) })
 		}
 		if networkChanged || prev.ProbeURL != next.ProbeURL {
 			c.cancelProbes()
 		}
-		return save()
+		return c.saveSettings(ctx, prev, next)
 	})
 }
 

@@ -29,9 +29,6 @@ var subAddCmd = &cobra.Command{
 }
 
 func (a *app) add(cmd *cobra.Command, args []string) error {
-	if _, err := a.open(cmd); err != nil {
-		return err
-	}
 	stop := a.spin("Fetching subscription")
 	sub, err := a.client.AddSubscription(cmd.Context(), args[0])
 	stop()
@@ -64,11 +61,7 @@ var subRemoveCmd = &cobra.Command{
 }
 
 func (a *app) remove(cmd *cobra.Command, args []string) error {
-	snapshot, err := a.open(cmd)
-	if err != nil {
-		return err
-	}
-	item, err := a.match(cmd, args[0], snapshot)
+	item, err := a.match(cmd, args[0], a.snapshot)
 	if err != nil {
 		return err
 	}
@@ -93,20 +86,14 @@ var subRefreshCmd = &cobra.Command{
 }
 
 func (a *app) refresh(cmd *cobra.Command, args []string) error {
-	snapshot, err := a.open(cmd)
+	item, err := a.matchOrAll(cmd, args, "all subscriptions")
 	if err != nil {
 		return err
 	}
-	item := target{name: "all subscriptions"}
-	if len(args) > 0 {
-		item, err = a.match(cmd, args[0], snapshot)
-		if err != nil {
-			return err
-		}
-	} else if len(snapshot.Subscriptions) == 0 {
+	if len(a.snapshot.Subscriptions) == 0 {
 		out(style.Gray.Render("No subscriptions yet. Add one: " + cmd.Parent().CommandPath() + " add <url>"))
 		return nil
-	} else if !slices.ContainsFunc(snapshot.Subscriptions, func(s ipc.Subscription) bool { return s.Refreshable }) {
+	} else if !slices.ContainsFunc(a.snapshot.Subscriptions, func(s ipc.Subscription) bool { return s.Refreshable }) {
 		out(style.Gray.Render("No refreshable subscriptions"))
 		return nil
 	}
@@ -119,7 +106,7 @@ func (a *app) refresh(cmd *cobra.Command, args []string) error {
 		return refreshErr
 	}
 
-	snapshot, err = a.client.Snapshot(cmd.Context())
+	snapshot, err := a.client.Snapshot(cmd.Context())
 	if err != nil {
 		a.warn(err.Error())
 		return refreshErr
@@ -143,11 +130,7 @@ var subListCmd = &cobra.Command{
 }
 
 func (a *app) list(cmd *cobra.Command, _ []string) error {
-	snapshot, err := a.open(cmd)
-	if err != nil {
-		return err
-	}
-	subs := snapshot.Subscriptions
+	subs := a.snapshot.Subscriptions
 	if jsonOut, _ := cmd.Flags().GetBool("json"); jsonOut {
 		type nodeOut struct {
 			ID       string `json:"id"`
@@ -168,7 +151,7 @@ func (a *app) list(cmd *cobra.Command, _ []string) error {
 			Warning string         `json:"warning,omitempty"`
 			Nodes   []nodeOut      `json:"nodes"`
 		}
-		groups := tree.Groups(subs, snapshot.Nodes)
+		groups := tree.Groups(subs, a.snapshot.Nodes)
 		result := make([]subOut, len(groups))
 		for i, g := range groups {
 			nodes := make([]nodeOut, len(g.Nodes))
@@ -186,7 +169,7 @@ func (a *app) list(cmd *cobra.Command, _ []string) error {
 		out(style.Gray.Render("No subscriptions yet. Add one: " + cmd.Parent().CommandPath() + " add <url>"))
 		return nil
 	}
-	a.tree(subs, snapshot.Nodes)
+	a.tree(subs, a.snapshot.Nodes)
 	return nil
 }
 

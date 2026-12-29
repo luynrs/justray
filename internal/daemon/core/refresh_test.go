@@ -26,7 +26,7 @@ func TestRefreshReality(t *testing.T) {
 	set := func(nodes ...string) {
 		body.Store(link + strings.Join(nodes, "\n"+link))
 	}
-	set("1234#node", "abcd#node", "1111#split", "2222#merge", "3333#merge", "1111#both", "2222#both")
+	set("1234#node", "abcd#keep", "abcd#node", "1111#split", "2222#merge", "3333#merge", "1111#both", "2222#both")
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		_, _ = io.WriteString(w, body.Load().(string))
 	}))
@@ -42,13 +42,14 @@ func TestRefreshReality(t *testing.T) {
 	for _, node := range prev.Nodes {
 		prevIDs[node.NodeID] = true
 	}
-	set("5678#node", "abcd#renamed", "4444#split", "5555#split", "6666#merge", "4444#both", "5555#both")
+	set("5678#node", "abcd#renamed", "abcd#keep", "4444#split", "5555#split", "6666#merge", "4444#both", "5555#both")
 	must(t, app.RefreshSubscriptions(t.Context()))
 	next := app.Snapshot()
 	verify(t, next.Status.Connected && next.Status.NodeRef == prev.Nodes[0].Ref(), "refresh lost connection: %+v", next.Status)
 	verify(t, fake.spec.Node.Reality != nil && fake.spec.Node.Reality.ShortID == "5678", "refresh kept stale Reality options: %+v", fake.spec.Node.Reality)
-	verify(t, !next.Nodes[0].Probed && next.Nodes[1].Probed && next.Nodes[1].Ref() == prev.Nodes[1].Ref(), "only the renamed node should retain its probe")
-	for _, node := range next.Nodes[2:] {
+	verify(t, !next.Nodes[0].Probed && next.Nodes[1].Probed && next.Nodes[2].Probed, "only the changed config should lose its probe")
+	verify(t, next.Nodes[1].Ref() == prev.Nodes[2].Ref() && next.Nodes[2].Ref() == prev.Nodes[1].Ref(), "rename took the ID of an exact match")
+	for _, node := range next.Nodes[3:] {
 		verify(t, node.NodeID != "" && !prevIDs[node.NodeID], "ambiguous profile inherited an ID: %q", node.NodeID)
 	}
 }

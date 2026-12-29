@@ -25,12 +25,11 @@ func (a *app) up(cmd *cobra.Command, args []string) error {
 	if tunFlag || proxy {
 		tun = &tunFlag
 	}
-	ctx := cmd.Context()
-
-	snapshot, err := a.open(cmd)
-	if err != nil {
+	if err := a.open(cmd, args); err != nil {
 		return err
 	}
+	ctx, snapshot := cmd.Context(), a.snapshot
+	var err error
 	ref := snapshot.Status.NodeRef
 	switch {
 	case len(args) > 0 || !snapshot.Status.Connected:
@@ -86,9 +85,4 @@ func (a *app) upNode(args []string, snapshot ipc.Snapshot) (target, error) {
 		return target{}, fmt.Errorf("node %w: %s", errNotFound, snapshot.Selected.NodeID)
 	}
 	return target{node.Ref(), node.NodeID, a.clean(node.Name)}, nil
-}
-
-func (a *app) report(snapshot ipc.Snapshot) {
-	a.headline(snapshot.Status)
-	a.details(snapshot.Status, snapshot.Nodes)
 }

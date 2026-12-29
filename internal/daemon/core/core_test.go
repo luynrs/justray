@@ -85,11 +85,7 @@ func testCoreAt(t *testing.T, dir string, instance engine.Engine, state store.St
 	must(t, err)
 	t.Cleanup(func() { must(t, db.Close()) })
 	must(t, db.SaveConfig(state.Settings))
-	ids := make([]string, len(state.Subscriptions))
-	for i, sub := range state.Subscriptions {
-		ids[i] = sub.ID
-	}
-	must(t, db.SaveSubscriptions(state, ids...))
+	must(t, db.SaveSubscriptions(state.Session, state.Subscriptions...))
 	conn := connection.New(t.Context(), dir, func(context.Context, string) engine.Engine { return instance })
 	app, err := New(t.Context(), db, conn, subscription.New(t.Context()))
 	must(t, err)

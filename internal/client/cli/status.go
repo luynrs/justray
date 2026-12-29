@@ -18,10 +18,7 @@ func init() {
 }
 
 func (a *app) status(cmd *cobra.Command, _ []string) error {
-	snapshot, err := a.open(cmd)
-	if err != nil {
-		return err
-	}
+	snapshot := a.snapshot
 	st := snapshot.Status
 
 	if jsonOut, _ := cmd.Flags().GetBool("json"); jsonOut {
@@ -54,22 +51,11 @@ func (a *app) status(cmd *cobra.Command, _ []string) error {
 		if err := enc.Encode(result); err != nil {
 			return err
 		}
-		if !st.Connected && st.Error != "" {
-			return errors.New(st.Error)
-		}
-		return nil
+	} else if st.Connected || st.Error == "" {
+		a.report(snapshot)
 	}
-
 	if !st.Connected && st.Error != "" {
 		return errors.New(st.Error)
-	}
-	a.headline(st)
-	a.warn(st.Error)
-
-	if st.Connected {
-		a.details(st, snapshot.Nodes)
-	} else if node := lookup(snapshot.Selected, snapshot.Nodes); node.NodeID != "" {
-		fields(append([][2]string{{"Last node", a.name(node.Name, node.NodeID)}}, a.nodeFields(node)...)...)
 	}
 	return nil
 }
