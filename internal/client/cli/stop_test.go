@@ -19,6 +19,7 @@ import (
 	"github.com/luynrs/justray/internal/daemon/server"
 	"github.com/luynrs/justray/internal/daemon/store"
 	"github.com/luynrs/justray/internal/daemon/subscription"
+	"github.com/luynrs/justray/internal/engine"
 	"github.com/luynrs/justray/internal/ipc"
 	"github.com/luynrs/justray/internal/platform/lock"
 	"github.com/luynrs/justray/internal/version"
@@ -146,7 +147,7 @@ func startTestDaemon(t *testing.T, dir string, initErr error) <-chan struct{} {
 		_ = listener.Close()
 		release()
 	})
-	conn := connection.New(t.Context(), dir, nil)
+	conn := connection.New(t.Context(), dir, engine.New)
 	if initErr != nil {
 		conn.SetError(initErr)
 	}

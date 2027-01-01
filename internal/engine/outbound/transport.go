@@ -2,20 +2,14 @@ package outbound
 
 import (
 	"cmp"
-	"context"
-	"errors"
 	"fmt"
-	"net/http"
 	"net/netip"
-	"strconv"
 	"strings"
 
 	C "github.com/sagernet/sing-box/constant"
 	"github.com/sagernet/sing-box/option"
-	"github.com/sagernet/sing-box/transport/v2rayxhttp"
 	SJSON "github.com/sagernet/sing/common/json"
 	"github.com/sagernet/sing/common/json/badoption"
-	M "github.com/sagernet/sing/common/metadata"
 
 	"github.com/luynrs/justray/internal/domain"
 )
@@ -70,25 +64,4 @@ func transport(n domain.Node) (*option.V2RayTransportOptions, error) {
 		return &option.V2RayTransportOptions{Type: C.V2RayTransportTypeHTTPUpgrade, HTTPUpgradeOptions: options}, nil
 	}
 	return nil, fmt.Errorf("%s: unsupported transport: %s", n.Protocol, n.Transport.Network)
-}
-
-func validateTransport(options *option.V2RayTransportOptions, importing bool) error {
-	if options == nil || options.Type != C.V2RayTransportTypeXHTTP {
-		return nil
-	}
-	for _, raw := range []string{options.XHTTPOptions.XPaddingBytes, options.XHTTPOptions.SessionLength} {
-		for part := range strings.SplitSeq(raw, "-") {
-			if size, err := strconv.ParseInt(strings.TrimSpace(part), 10, 64); err == nil && size > http.DefaultMaxHeaderBytes {
-				return errors.New("xhttp: metadata exceeds size limit")
-			}
-		}
-	}
-	if !importing {
-		return nil
-	}
-	client, err := v2rayxhttp.NewClient(context.Background(), nil, M.Socksaddr{}, options.XHTTPOptions, nil)
-	if err != nil {
-		return fmt.Errorf("xhttp: %w", err)
-	}
-	return client.Close()
 }

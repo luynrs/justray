@@ -192,31 +192,34 @@ func findNode(subscriptions []store.Subscription, target domain.NodeRef) (domain
 	if target.NodeID == "" {
 		return domain.Node{}, domain.NodeRef{}, errors.New("missing node ID")
 	}
-	var node *domain.Node
-	var ref domain.NodeRef
-	var ambiguous bool
+	type match struct {
+		node *domain.Node
+		ref  domain.NodeRef
+	}
+	var exact, prefix []match
 	for _, sub := range subscriptions {
 		if target.SubscriptionID != "" && sub.ID != target.SubscriptionID {
 			continue
 		}
 		for i := range sub.Nodes {
-			n := &sub.Nodes[i]
-			switch {
-			case n.ID == target.NodeID:
-				ambiguous = ref.NodeID == target.NodeID
-			case ref.NodeID == target.NodeID || !strings.HasPrefix(n.ID, target.NodeID):
-				continue
-			default:
-				ambiguous = node != nil
+			node := &sub.Nodes[i]
+			found := match{node, domain.NodeRef{SubscriptionID: sub.ID, NodeID: node.ID}}
+			if node.ID == target.NodeID {
+				exact = append(exact, found)
+			} else if strings.HasPrefix(node.ID, target.NodeID) {
+				prefix = append(prefix, found)
 			}
-			node, ref = n, domain.NodeRef{SubscriptionID: sub.ID, NodeID: n.ID}
 		}
 	}
-	if node == nil {
+	matches := exact
+	if len(matches) == 0 {
+		matches = prefix
+	}
+	switch len(matches) {
+	case 0:
 		return domain.Node{}, domain.NodeRef{}, fmt.Errorf("node not found: %q", target.NodeID)
+	case 1:
+		return *matches[0].node, matches[0].ref, nil
 	}
-	if ambiguous {
-		return domain.Node{}, domain.NodeRef{}, fmt.Errorf("ambiguous node ID: %s", target.NodeID)
-	}
-	return *node, ref, nil
+	return domain.Node{}, domain.NodeRef{}, fmt.Errorf("ambiguous node ID: %s", target.NodeID)
 }

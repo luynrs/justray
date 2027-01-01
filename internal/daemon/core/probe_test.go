@@ -86,7 +86,7 @@ func TestSettingsDuringProbe(t *testing.T) {
 	}
 	done := probe()
 	prev := app.Snapshot().Settings
-	base := settingsHash(t, prev)
+	base := prev
 	next := prev
 	next.Port = -1
 	err := app.SetSettings(ctx, base, next)
@@ -112,7 +112,7 @@ func TestSettingsDuringProbe(t *testing.T) {
 	node := app.Snapshot().Nodes[0]
 	verify(t, !node.Probing && node.Alive && node.Duration == 10, "lost probe result: %+v", node)
 	done = probe()
-	must(t, app.SetSettings(ctx, settingsHash(t, prev), next))
+	must(t, app.SetSettings(ctx, prev, next))
 	err = <-done
 	verify(t, errors.Is(err, context.Canceled), "expected port change to cancel the probe, got %v", err)
 	s = app.Snapshot()
@@ -120,7 +120,7 @@ func TestSettingsDuringProbe(t *testing.T) {
 	done = probe()
 	prev = next
 	next.ProbeURL = "https://example.test/check"
-	must(t, app.SetSettings(ctx, settingsHash(t, prev), next))
+	must(t, app.SetSettings(ctx, prev, next))
 	err = <-done
 	verify(t, errors.Is(err, context.Canceled), "probe continued with the old URL: %v", err)
 }

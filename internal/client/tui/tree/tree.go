@@ -42,15 +42,11 @@ func (d Data) active(n ipc.Node) bool {
 }
 
 type Group struct {
-	Sub        *ipc.Subscription
-	Nodes      []*ipc.Node
-	searchText []string
+	Sub   *ipc.Subscription
+	Nodes []*ipc.Node
 }
 
 func Groups(subs []ipc.Subscription, nodes []ipc.Node) []Group {
-	if len(subs) == 0 {
-		return nil
-	}
 	index := make(map[string][]*ipc.Node, len(subs))
 	for i := range nodes {
 		node := &nodes[i]
@@ -70,55 +66,38 @@ type List struct {
 
 func (d Data) List(groups []Group, query string) List {
 	query = strings.ToLower(strings.TrimSpace(query))
-	capacity := len(groups)
-	if query == "" {
-		for i := range groups {
-			if !groups[i].Sub.Collapsed {
-				capacity += len(groups[i].Nodes)
-			}
-		}
-	}
-	rows := make([]Row, 0, capacity+2*len(groups))
-	selectable := make([]int, 0, capacity)
-	for i := range groups {
-		group := &groups[i]
+	var list List
+	for _, group := range groups {
 		sub := group.Sub
-		rowsStart, selectableStart := len(rows), len(selectable)
-		if len(rows) > 0 {
-			rows = append(rows, Row{Kind: Gap})
-		}
-
-		selectable = append(selectable, len(rows))
-		rows = append(rows, Row{Kind: Header, Sub: sub})
-		if sub.Refreshable {
-			rows = append(rows, Row{Kind: Meta, Sub: sub})
-		}
 		filterNodes := query != "" && !strings.Contains(strings.ToLower(sub.Name), query)
 		collapsed := query == "" && sub.Collapsed
-		if collapsed && (!d.Live || !d.Status.Connected || d.Status.NodeRef.SubscriptionID != sub.SubscriptionID) {
-			continue
-		}
-		if filterNodes && group.searchText == nil {
-			group.searchText = make([]string, len(group.Nodes))
-			for j, node := range group.Nodes {
-				group.searchText[j] = strings.ToLower(node.Name + " " + node.Protocol + " " + node.Server)
-			}
-		}
-		for j, node := range group.Nodes {
-			if filterNodes && !strings.Contains(group.searchText[j], query) {
+		var nodes []Row
+		for _, node := range group.Nodes {
+			if collapsed && !d.active(*node) {
 				continue
 			}
-			if !collapsed || d.active(*node) {
-				selectable = append(selectable, len(rows))
-				rows = append(rows, Row{Kind: Node, Sub: sub, Node: node})
+			if filterNodes && !strings.Contains(strings.ToLower(node.Name+" "+node.Protocol+" "+node.Server), query) {
+				continue
 			}
+			nodes = append(nodes, Row{Kind: Node, Sub: sub, Node: node})
 		}
-		if filterNodes && len(selectable) == selectableStart+1 {
-			rows = rows[:rowsStart]
-			selectable = selectable[:selectableStart]
+		if filterNodes && len(nodes) == 0 {
+			continue
+		}
+		if len(list.Rows) > 0 {
+			list.Rows = append(list.Rows, Row{Kind: Gap})
+		}
+		list.Selectable = append(list.Selectable, len(list.Rows))
+		list.Rows = append(list.Rows, Row{Kind: Header, Sub: sub})
+		if sub.Refreshable {
+			list.Rows = append(list.Rows, Row{Kind: Meta, Sub: sub})
+		}
+		for _, row := range nodes {
+			list.Selectable = append(list.Selectable, len(list.Rows))
+			list.Rows = append(list.Rows, row)
 		}
 	}
-	return List{Rows: rows, Selectable: selectable}
+	return list
 }
 
 func (l List) RowAtCursor(cursor int) int {
@@ -133,6 +112,11 @@ func (l List) At(cursor int) (Row, bool) {
 		return l.Rows[row], true
 	}
 	return Row{}, false
+}
+
+// first row or -1?
+func (l List) Find(match func(Row) bool) int {
+	return slices.IndexFunc(l.Selectable, func(row int) bool { return match(l.Rows[row]) })
 }
 
 func (l List) Clamp(cursor, scroll, height int) (int, int) {

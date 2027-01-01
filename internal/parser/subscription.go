@@ -159,86 +159,87 @@ type singboxOutbound struct {
 	raw    json.RawMessage
 }
 
-func (r *parseResult) outbounds(entries []json.RawMessage, remarks json.RawMessage) error {
-	type record struct {
-		singbox *singboxOutbound
-		xray    *xrayOutbound
+type jsonOutbound struct {
+	singbox *singboxOutbound
+	xray    *xrayOutbound
+}
+
+func decodeOutbound(raw json.RawMessage) (jsonOutbound, error) {
+	var kind struct {
+		Type     json.RawMessage `json:"type"`
+		Protocol json.RawMessage `json:"protocol"`
 	}
-	outbounds := make([]record, 0, len(entries))
+	if json.Unmarshal(raw, &kind) != nil || kind.Type == nil && kind.Protocol == nil {
+		return jsonOutbound{}, errors.New("invalid outbound fields")
+	}
+	if kind.Type != nil {
+		outbound := singboxOutbound{raw: raw}
+		if json.Unmarshal(raw, &outbound) != nil || outbound.Type == "" {
+			return jsonOutbound{}, errors.New("sing-box: invalid outbound fields")
+		}
+		switch strings.ToLower(outbound.Type) {
+		case "direct", "block", "dns", "selector", "urltest":
+			return jsonOutbound{}, nil
+		case "vless", "vmess", "trojan", "shadowsocks", "shadowtls", "hysteria", "hysteria2", "tuic", "anytls", "socks", "http", "wireguard":
+			return jsonOutbound{singbox: &outbound}, nil
+		}
+		return jsonOutbound{}, errUnsupported
+	}
+	var outbound xrayOutbound
+	if json.Unmarshal(raw, &outbound) != nil || outbound.Protocol == "" {
+		return jsonOutbound{}, errors.New("xray: invalid outbound fields")
+	}
+	switch strings.ToLower(outbound.Protocol) {
+	case "freedom", "blackhole", "dns", "loopback":
+		return jsonOutbound{}, nil
+	case "vless", "vmess", "trojan", "shadowsocks", "ss":
+		return jsonOutbound{xray: &outbound}, nil
+	}
+	return jsonOutbound{}, errUnsupported
+}
+
+func (r *parseResult) outbounds(entries []json.RawMessage, remarks json.RawMessage) error {
+	outbounds := make([]jsonOutbound, 0, len(entries))
 	shadowTLS := make(map[string]json.RawMessage)
 	detoured := make(map[string]bool)
 	xrayCount := 0
 	for _, raw := range entries {
-		var kind struct {
-			Type     json.RawMessage `json:"type"`
-			Protocol json.RawMessage `json:"protocol"`
-		}
-		if json.Unmarshal(raw, &kind) != nil || kind.Type == nil && kind.Protocol == nil {
-			r.add(domain.Node{}, errors.New("invalid outbound fields"))
+		outbound, err := decodeOutbound(raw)
+		if err != nil {
+			r.add(domain.Node{}, err)
 			continue
 		}
-		var entry record
-		if kind.Type != nil {
-			var outbound singboxOutbound
-			if json.Unmarshal(raw, &outbound) != nil || outbound.Type == "" {
-				r.add(domain.Node{}, errors.New("sing-box: invalid outbound fields"))
-				continue
-			}
-			outbound.raw = raw
-			switch strings.ToLower(outbound.Type) {
-			case "direct", "block", "dns", "selector", "urltest":
-				continue
-			case "shadowtls":
-				if outbound.Tag != "" {
-					shadowTLS[outbound.Tag] = raw
-				}
-			case "shadowsocks":
-				if outbound.Detour != "" {
-					detoured[outbound.Detour] = true
-				}
-			case "vless", "vmess", "trojan", "hysteria", "hysteria2", "tuic", "anytls", "socks", "http", "wireguard":
-			default:
-				r.add(domain.Node{}, errUnsupported)
-				continue
-			}
-			entry.singbox = &outbound
-		} else {
-			var outbound xrayOutbound
-			if json.Unmarshal(raw, &outbound) != nil || outbound.Protocol == "" {
-				r.add(domain.Node{}, errors.New("xray: invalid outbound fields"))
-				continue
-			}
-			switch strings.ToLower(outbound.Protocol) {
-			case "freedom", "blackhole", "dns", "loopback":
-				continue
-			case "vless", "vmess", "trojan", "shadowsocks", "ss":
-				xrayCount++
-			default:
-				r.add(domain.Node{}, errUnsupported)
-				continue
-			}
-			entry.xray = &outbound
+		if outbound.xray != nil {
+			xrayCount++
 		}
-		outbounds = append(outbounds, entry)
+		if singbox := outbound.singbox; singbox != nil {
+			if strings.EqualFold(singbox.Type, "shadowtls") && singbox.Tag != "" {
+				shadowTLS[singbox.Tag] = raw
+			}
+			if strings.EqualFold(singbox.Type, "shadowsocks") && singbox.Detour != "" {
+				detoured[singbox.Detour] = true
+			}
+		}
+		outbounds = append(outbounds, outbound)
 	}
 	var name string
 	if xrayCount > 0 && len(remarks) > 0 && json.Unmarshal(remarks, &name) != nil {
 		return errors.New("xray: invalid remarks")
 	}
-	for _, entry := range outbounds {
-		if entry.singbox != nil {
-			outbound := *entry.singbox
-			if strings.EqualFold(outbound.Type, "shadowtls") && detoured[outbound.Tag] {
-				continue
-			}
-			node := domain.Node{Name: outbound.Tag, Protocol: domain.Proto(strings.ToLower(outbound.Type)), Native: []json.RawMessage{outbound.raw}}
-			if companion := shadowTLS[outbound.Detour]; companion != nil {
-				node.Native = append(node.Native, companion)
-			}
-			r.add(node, nil)
-		} else {
-			r.xray(*entry.xray, name, xrayCount)
+	for _, outbound := range outbounds {
+		if outbound.xray != nil {
+			r.xray(*outbound.xray, name, xrayCount)
+			continue
 		}
+		singbox := outbound.singbox
+		if singbox == nil || strings.EqualFold(singbox.Type, "shadowtls") && detoured[singbox.Tag] {
+			continue
+		}
+		node := domain.Node{Name: singbox.Tag, Protocol: domain.Proto(strings.ToLower(singbox.Type)), Native: []json.RawMessage{singbox.raw}}
+		if companion := shadowTLS[singbox.Detour]; companion != nil {
+			node.Native = append(node.Native, companion)
+		}
+		r.add(node, nil)
 	}
 	return nil
 }

@@ -248,6 +248,10 @@ func (a *app) spawn(ctx context.Context, dir string, cmd *cobra.Command, replace
 			if err != nil {
 				return s, fmt.Errorf("cannot start daemon: %w (see %s)", err, errLog.Name())
 			}
+			if s, err = a.readSnapshot(ctx, cmd); err != nil {
+				return s, fmt.Errorf("daemon exited before becoming ready: %w (see %s)", err, errLog.Name())
+			}
+			return s, nil
 		case <-ctx.Done():
 			return s, fmt.Errorf("waiting for daemon: %w", ctx.Err())
 		case <-time.After(ipc.Poll):

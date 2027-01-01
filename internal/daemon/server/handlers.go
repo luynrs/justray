@@ -45,14 +45,6 @@ func (s *Server) handle(conn net.Conn) {
 		_ = reply(conn, nil, ipc.ErrVersion)
 		return
 	}
-	switch req.Method {
-	case "Current":
-		_ = reply(conn, s.core.Current(), nil)
-		return
-	case "Snapshot":
-		_ = reply(conn, s.core.Snapshot(), nil)
-		return
-	}
 	_ = conn.SetReadDeadline(time.Time{})
 	if req.Method == "Watch" {
 		select {
@@ -78,6 +70,10 @@ func (s *Server) handle(conn net.Conn) {
 func (s *Server) dispatch(ctx context.Context, req ipc.Request) (any, error) {
 	a := req.Arguments
 	switch req.Method {
+	case "Current":
+		return s.core.Current(), nil
+	case "Snapshot":
+		return s.core.Snapshot(), nil
 	case "AddSubscription":
 		return s.core.AddSubscription(ctx, a.URL)
 	case "RemoveSubscription":
@@ -103,10 +99,10 @@ func (s *Server) dispatch(ctx context.Context, req ipc.Request) (any, error) {
 		}
 		return nil, s.core.SetTun(ctx, *a.Tun)
 	case "SetSettings":
-		if a.Settings == nil {
+		if a.Previous == nil || a.Settings == nil {
 			return nil, errors.New("missing settings")
 		}
-		return nil, s.core.SetSettings(ctx, a.IfMatch, *a.Settings)
+		return nil, s.core.SetSettings(ctx, *a.Previous, *a.Settings)
 	case "SetCollapsed":
 		return nil, s.core.SetCollapsed(ctx, a.SubscriptionID, a.Collapsed)
 	}

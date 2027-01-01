@@ -1,15 +1,13 @@
 package cli
 
 import (
-	"context"
 	"errors"
 	"fmt"
 	"io"
 	"os"
-	"path/filepath"
 	"strings"
+	"time"
 
-	"github.com/fsnotify/fsnotify"
 	"github.com/spf13/cobra"
 
 	"github.com/luynrs/justray/internal/ipc"
@@ -47,88 +45,35 @@ func logs(cmd *cobra.Command, args []string) error {
 	}
 
 	follow, _ := cmd.Flags().GetBool("follow")
-	if !follow {
-		f, err := os.Open(logPath)
-		if err != nil {
-			if errors.Is(err, os.ErrNotExist) {
-				return nil
-			}
-			return err
-		}
-		defer func() { _ = f.Close() }()
-		_, err = io.Copy(cmd.OutOrStdout(), f)
-		return err
-	}
-
-	return followLog(cmd.Context(), logPath, cmd.OutOrStdout())
-}
-
-func followLog(ctx context.Context, path string, out io.Writer) error {
-	w, err := fsnotify.NewWatcher()
-	if err != nil {
-		return err
-	}
-	defer func() { _ = w.Close() }()
-
-	dir := filepath.Dir(path)
-	_ = os.MkdirAll(dir, 0o700)
-	if err := w.Add(dir); err != nil {
-		return err
-	}
-
-	for ctx.Err() == nil {
-		if err := followFile(ctx, w, path, out); err != nil {
-			if !errors.Is(err, os.ErrNotExist) {
-				return err
-			}
-			select {
-			case <-ctx.Done():
-				return nil
-			case _, ok := <-w.Events:
-				if !ok {
-					return nil
-				}
-			case err := <-w.Errors:
-				return err
-			}
-		}
-	}
-	return nil
-}
-
-func followFile(ctx context.Context, w *fsnotify.Watcher, path string, out io.Writer) error {
-	f, err := os.Open(path)
-	if err != nil {
-		return err
-	}
-	defer func() { _ = f.Close() }()
-	if err := w.Add(path); err != nil {
-		return err
-	}
-	defer func() { _ = w.Remove(path) }()
-
-	for {
-		if fi, err := f.Stat(); err == nil {
-			if cur, _ := f.Seek(0, io.SeekCurrent); fi.Size() < cur {
-				_, _ = f.Seek(0, io.SeekStart)
-			}
-		}
-		if _, err := io.Copy(out, f); err != nil {
+	for offset := int64(0); ; {
+		if offset, err = copyLog(cmd.OutOrStdout(), logPath, offset); err != nil || !follow {
 			return err
 		}
 		select {
-		case <-ctx.Done():
+		case <-cmd.Context().Done():
 			return nil
-		case ev, ok := <-w.Events:
-			if !ok {
-				return nil
-			}
-			if filepath.Clean(ev.Name) == path && (ev.Has(fsnotify.Remove) || ev.Has(fsnotify.Rename)) {
-				_, err := io.Copy(out, f)
-				return err
-			}
-		case err := <-w.Errors:
-			return err
+		case <-time.After(200 * time.Millisecond):
 		}
 	}
+}
+
+// copy what was added after offset, from the start if the log was cleared
+func copyLog(out io.Writer, path string, offset int64) (int64, error) {
+	f, err := os.Open(path)
+	if errors.Is(err, os.ErrNotExist) {
+		return 0, nil
+	}
+	if err != nil {
+		return 0, err
+	}
+	defer func() { _ = f.Close() }()
+	info, err := f.Stat()
+	if err != nil {
+		return 0, err
+	}
+	if info.Size() < offset {
+		offset = 0
+	}
+	n, err := io.Copy(out, io.NewSectionReader(f, offset, info.Size()-offset))
+	return offset + n, err
 }

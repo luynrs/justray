@@ -5,7 +5,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"iter"
 	"regexp"
 	"strings"
 	"unicode"
@@ -46,38 +45,34 @@ type target struct {
 	id, name string
 }
 
-func targets(cmd *cobra.Command, s ipc.Snapshot) (string, iter.Seq[target]) {
-	noun := "subscription or node"
-	var manual map[string]bool
+func targets(cmd *cobra.Command, s ipc.Snapshot) (noun string, items []target) {
+	noun = "subscription or node"
 	switch cmd {
 	case upCmd:
 		noun, s.Subscriptions = "node", nil
 	case subRefreshCmd:
 		noun, s.Nodes = "subscription", nil
-	case subRemoveCmd:
+	}
+	var manual map[string]bool
+	if cmd == subRemoveCmd {
 		manual = make(map[string]bool)
 	}
-	return noun, func(yield func(target) bool) {
-		for _, sub := range s.Subscriptions {
-			if cmd == subRefreshCmd && !sub.Refreshable {
-				continue
-			}
-			if manual != nil && !sub.Refreshable {
-				manual[sub.SubscriptionID] = true
-			}
-			if !yield(target{domain.NodeRef{SubscriptionID: sub.SubscriptionID}, sub.SubscriptionID, sub.Name}) {
-				return
-			}
+	for _, sub := range s.Subscriptions {
+		if cmd == subRefreshCmd && !sub.Refreshable {
+			continue
 		}
-		for _, n := range s.Nodes {
-			if manual != nil && !manual[n.SubscriptionID] {
-				continue
-			}
-			if !yield(target{n.Ref(), n.NodeID, n.Name}) {
-				return
-			}
+		if manual != nil {
+			manual[sub.SubscriptionID] = !sub.Refreshable
 		}
+		items = append(items, target{domain.NodeRef{SubscriptionID: sub.SubscriptionID}, sub.SubscriptionID, sub.Name})
 	}
+	for _, n := range s.Nodes {
+		if manual != nil && !manual[n.SubscriptionID] {
+			continue
+		}
+		items = append(items, target{n.Ref(), n.NodeID, n.Name})
+	}
+	return noun, items
 }
 
 func (a *app) matchOrAll(cmd *cobra.Command, args []string, all string) (target, error) {
@@ -95,7 +90,7 @@ func (a *app) match(cmd *cobra.Command, key string, s ipc.Snapshot) (target, err
 
 	lower := strings.ToLower(key)
 	var hits, partial []target
-	for item := range items {
+	for _, item := range items {
 		raw := item.name
 		item.name = a.clean(raw)
 		id := strings.ToLower(item.id)
@@ -157,7 +152,7 @@ func (a *app) complete(cmd *cobra.Command, args []string, _ string) ([]string, c
 	a.configureOutput(snapshot.Settings)
 	var names []string
 	_, items := targets(cmd, snapshot)
-	for item := range items {
+	for _, item := range items {
 		if item.id != "" {
 			names = append(names, cmp.Or(a.clean(item.name), item.id))
 		}

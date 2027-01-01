@@ -183,7 +183,6 @@ func (c *Core) runProbe(batch *probeBatch, nodes []domain.Node, settings domain.
 
 func probeTargets(subscriptions []store.Subscription, subID, nodeID string) ([]domain.NodeRef, []domain.Node, error) {
 	const limit = 512
-	count := 0
 	var refs []domain.NodeRef
 	var nodes []domain.Node
 	for _, sub := range subscriptions {
@@ -195,18 +194,15 @@ func probeTargets(subscriptions []store.Subscription, subID, nodeID string) ([]d
 			if nodeID != "" && node.ID != nodeID {
 				continue
 			}
-			count++
-			if count <= limit {
-				refs = append(refs, domain.NodeRef{SubscriptionID: sub.ID, NodeID: node.ID})
-				nodes = append(nodes, *node)
-			}
+			refs = append(refs, domain.NodeRef{SubscriptionID: sub.ID, NodeID: node.ID})
+			nodes = append(nodes, *node)
 		}
 	}
-	if count == 0 {
+	if len(refs) == 0 {
 		return nil, nil, errors.New("nothing to probe")
 	}
-	if count > limit {
-		return nil, nil, fmt.Errorf("too many nodes to probe: %d (maximum %d)", count, limit)
+	if len(refs) > limit {
+		return nil, nil, fmt.Errorf("too many nodes to probe: %d (maximum %d)", len(refs), limit)
 	}
 	return refs, nodes, nil
 }

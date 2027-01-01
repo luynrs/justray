@@ -1,11 +1,13 @@
 package tui
 
 import (
+	"fmt"
 	"image"
 	"strings"
 
 	tea "charm.land/bubbletea/v2"
 	"charm.land/lipgloss/v2"
+	"github.com/charmbracelet/colorprofile"
 	uv "github.com/charmbracelet/ultraviolet"
 	"github.com/charmbracelet/x/ansi"
 
@@ -217,4 +219,32 @@ func (m *Model) modal(background string) string {
 	}
 	lipgloss.NewLayer(strings.Join(frame, "\n")).Draw(canvas, bounds)
 	return canvas.Render()
+}
+
+func (m *Model) updateColors(msg tea.Msg) tea.Cmd {
+	switch msg := msg.(type) {
+	case tea.ColorProfileMsg:
+		clear(m.dimmedColors)
+		if msg.Profile < colorprofile.ANSI256 {
+			return nil
+		}
+		var query []byte
+		for i := range 16 {
+			query = fmt.Appendf(query, "\x1b]4;%d;?\x1b\\", i)
+		}
+		return tea.Batch(tea.Raw(string(query)), tea.RequestForegroundColor)
+
+	case tea.ForegroundColorMsg:
+		m.dimmedColors[nil] = lipgloss.Darken(msg.Color, 0.35) // nil key = default
+
+	case uv.UnknownOscEvent:
+		var i uint
+		var value string
+		if _, err := fmt.Sscanf(strings.TrimRight(string(msg), "\a\x1b\\"), "\x1b]4;%d;%s", &i, &value); err == nil && i < 16 {
+			if parsed := ansi.XParseColor(value); parsed != nil {
+				m.dimmedColors[ansi.BasicColor(i)] = lipgloss.Darken(parsed, 0.35)
+			}
+		}
+	}
+	return nil
 }

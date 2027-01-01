@@ -1,13 +1,18 @@
 package outbound
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"math"
+	"net/http"
 	"strconv"
 	"strings"
 
+	C "github.com/sagernet/sing-box/constant"
 	"github.com/sagernet/sing-box/option"
+	"github.com/sagernet/sing-box/transport/v2rayxhttp"
+	M "github.com/sagernet/sing/common/metadata"
 
 	"github.com/luynrs/justray/internal/domain"
 )
@@ -33,24 +38,30 @@ func validateResolver(options any) error {
 }
 
 func validateAuth(protocol domain.Proto, auth domain.Auth, shadow *domain.ShadowTLS) error {
-	valid, field := true, ""
 	switch protocol {
 	case domain.VLESS, domain.VMess, domain.TUIC:
-		valid, field = auth.UUID != "", "uuid"
+		if auth.UUID == "" {
+			return fmt.Errorf("%s: missing uuid", protocol)
+		}
 	case domain.Trojan, domain.HY2, domain.AnyTLS:
-		valid, field = auth.Password != "", "password"
+		if auth.Password == "" {
+			return fmt.Errorf("%s: missing password", protocol)
+		}
 	case domain.HY1:
-		valid, field = auth.Password != "", "auth"
+		if auth.Password == "" {
+			return fmt.Errorf("%s: missing auth", protocol)
+		}
 	case domain.SS:
-		valid, field = auth.Method != "" && auth.Password != "", "method or password"
+		if auth.Method == "" || auth.Password == "" {
+			return fmt.Errorf("%s: missing method or password", protocol)
+		}
 	case domain.Shadow:
-		valid, field = shadow != nil, "settings"
+		if shadow == nil {
+			return fmt.Errorf("%s: missing settings", protocol)
+		}
 	case domain.SOCKS, domain.HTTP, domain.WG:
 	default:
 		return fmt.Errorf("unsupported protocol: %s", protocol)
-	}
-	if !valid {
-		return fmt.Errorf("%s: missing %s", protocol, field)
 	}
 	if shadow != nil {
 		if shadow.Version < 0 || shadow.Version > 3 {
@@ -61,6 +72,27 @@ func validateAuth(protocol domain.Proto, auth domain.Auth, shadow *domain.Shadow
 		}
 	}
 	return nil
+}
+
+func validateTransport(options *option.V2RayTransportOptions, importing bool) error {
+	if options == nil || options.Type != C.V2RayTransportTypeXHTTP {
+		return nil
+	}
+	for _, raw := range []string{options.XHTTPOptions.XPaddingBytes, options.XHTTPOptions.SessionLength} {
+		for part := range strings.SplitSeq(raw, "-") {
+			if size, err := strconv.ParseInt(strings.TrimSpace(part), 10, 64); err == nil && size > http.DefaultMaxHeaderBytes {
+				return errors.New("xhttp: metadata exceeds size limit")
+			}
+		}
+	}
+	if !importing {
+		return nil
+	}
+	client, err := v2rayxhttp.NewClient(context.Background(), nil, M.Socksaddr{}, options.XHTTPOptions, nil)
+	if err != nil {
+		return fmt.Errorf("xhttp: %w", err)
+	}
+	return client.Close()
 }
 
 func validateWireGuard(settings *option.WireGuardEndpointOptions) error {

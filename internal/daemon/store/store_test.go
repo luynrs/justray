@@ -153,7 +153,6 @@ func TestFailedWriteIsAtomic(t *testing.T) {
 	reject(db.SaveSubscriptions(s.Session, s.Subscriptions...))
 	reject(db.SaveSession(Session{Mode: "unknown"}))
 	reject(db.SaveSubscriptions(Session{}, Subscription{}))
-	reject(db.SaveSubscriptions(Session{}, Subscription{ID: "c"}, Subscription{ID: "c"}))
 	reject(db.DeleteSubscription(Session{}, "missing"))
 	reject(db.DeleteSubscription(Session{Selected: domain.NodeRef{SubscriptionID: "a"}}, "a"))
 	reject(db.DeleteSubscription(Session{Mode: "invalid"}, "a"))

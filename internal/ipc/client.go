@@ -169,12 +169,8 @@ func (c *Client) SetTun(ctx context.Context, enable bool) error {
 	return c.command(ctx, "SetTun", Arguments{Tun: new(enable)})
 }
 
-func (c *Client) SetSettings(ctx context.Context, current, next domain.Settings) error {
-	ifMatch, err := current.Hash()
-	if err != nil {
-		return err
-	}
-	return c.command(ctx, "SetSettings", Arguments{Settings: &next, IfMatch: ifMatch})
+func (c *Client) SetSettings(ctx context.Context, prev, next domain.Settings) error {
+	return c.command(ctx, "SetSettings", Arguments{Previous: &prev, Settings: &next})
 }
 
 func (c *Client) SetCollapsed(ctx context.Context, id string, collapsed *bool) error {

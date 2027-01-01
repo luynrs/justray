@@ -26,9 +26,6 @@ type Service struct {
 }
 
 func New(ctx context.Context, dir string, newEngine func(context.Context, string) engine.Engine) *Service {
-	if newEngine == nil {
-		newEngine = engine.New
-	}
 	path := ipc.EngineLog(dir)
 	return &Service{logPath: path, eng: newEngine(ctx, path)}
 }

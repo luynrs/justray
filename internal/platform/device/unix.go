@@ -23,11 +23,11 @@ func Info(ctx context.Context) (osName, hwid, ver, model string) {
 				break
 			}
 		}
-		return "Linux", cmp.Or(read("/etc/machine-id"), read("/var/lib/dbus/machine-id")), distro, read("/sys/devices/virtual/dmi/id/product_name")
+		return OSName(), cmp.Or(read("/etc/machine-id"), read("/var/lib/dbus/machine-id")), distro, read("/sys/devices/virtual/dmi/id/product_name")
 	case "darwin":
 		_, hwid, _ := strings.Cut(run(ctx, "ioreg", "-rd1", "-c", "IOPlatformExpertDevice"), `"IOPlatformUUID" = "`)
 		hwid, _, _ = strings.Cut(hwid, `"`)
-		return "macOS", hwid, run(ctx, "sw_vers", "-productVersion"), run(ctx, "sysctl", "-n", "hw.model")
+		return OSName(), hwid, run(ctx, "sw_vers", "-productVersion"), run(ctx, "sysctl", "-n", "hw.model")
 	default:
 		return runtime.GOOS, "", "", ""
 	}

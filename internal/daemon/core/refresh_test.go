@@ -173,7 +173,7 @@ func TestRefreshDuringProbe(t *testing.T) {
 func TestRefreshSelected(t *testing.T) {
 	var fetched atomic.Bool
 	target := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if strings.HasPrefix(r.UserAgent(), "justray/") {
+		if strings.HasPrefix(r.UserAgent(), "JustRay/") {
 			t.Error("cross-host redirect sent the original user agent")
 		}
 		if r.URL.Path == "/redirect" {

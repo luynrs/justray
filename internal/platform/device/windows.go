@@ -19,7 +19,7 @@ func Info(context.Context) (osName, hwid, ver, model string) {
 		return
 	}
 	v := windows.RtlGetVersion()
-	return "Windows", reg(`SOFTWARE\Microsoft\Cryptography`, "MachineGuid"),
+	return OSName(), reg(`SOFTWARE\Microsoft\Cryptography`, "MachineGuid"),
 		fmt.Sprintf("%d.%d.%d", v.MajorVersion, v.MinorVersion, v.BuildNumber),
 		reg(`HARDWARE\DESCRIPTION\System\BIOS`, "SystemProductName")
 }

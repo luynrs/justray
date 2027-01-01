@@ -32,7 +32,7 @@ type Arguments struct {
 	Direction      int
 	Tun            *bool
 	Settings       *domain.Settings `json:",omitempty"`
-	IfMatch        string           `json:",omitempty"` // settings hash before editing
+	Previous       *domain.Settings `json:",omitempty"` // settings before editing
 	Collapsed      *bool            // nil toggles the current state
 }
 
@@ -48,6 +48,7 @@ type Error struct {
 	Message string
 }
 
+// joined errors keep their type only if they all share it
 func ErrorType(err error) string {
 	var joined interface{ Unwrap() []error }
 	if errors.As(err, &joined) {

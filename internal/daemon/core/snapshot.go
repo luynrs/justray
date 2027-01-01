@@ -13,17 +13,11 @@ func (c *Core) Snapshot() ipc.Snapshot {
 	return clone(*c.snapshot.Load())
 }
 
-// only the selected node is needed for status and resume
 func (c *Core) Current() ipc.Snapshot {
 	s := c.snapshot.Load()
 	current := ipc.Snapshot{Status: s.Status, Selected: s.Selected, Settings: s.Settings.Clone()}
-	if s.Selected.NodeID != "" {
-		for i := range s.Nodes {
-			if s.Nodes[i].Ref() == s.Selected {
-				current.Nodes = []ipc.Node{s.Nodes[i]}
-				break
-			}
-		}
+	if i := slices.IndexFunc(s.Nodes, func(node ipc.Node) bool { return node.Ref() == s.Selected }); i >= 0 {
+		current.Nodes = []ipc.Node{s.Nodes[i]}
 	}
 	return current
 }
@@ -60,15 +54,13 @@ func (c *Core) publishLocked() {
 		status.Tun = state.Mode == store.Tun
 	}
 	subs := make([]ipc.Subscription, len(state.Subscriptions))
-	count := 0
 	for i, sub := range state.Subscriptions {
 		subs[i] = subView(sub, c.refreshes[sub.ID] != nil)
-		count += len(sub.Nodes)
 	}
 	c.notifyLocked(&ipc.Snapshot{
 		Settings:      state.Settings,
 		Subscriptions: subs,
-		Nodes:         c.nodes(state.Subscriptions, count),
+		Nodes:         c.nodes(state.Subscriptions),
 		Status:        status,
 		Selected:      state.Selected,
 	})
@@ -85,8 +77,8 @@ func (c *Core) notifyLocked(snapshot *ipc.Snapshot) {
 	}
 }
 
-func (c *Core) nodes(subscriptions []store.Subscription, count int) []ipc.Node {
-	out := make([]ipc.Node, 0, count)
+func (c *Core) nodes(subscriptions []store.Subscription) []ipc.Node {
+	out := []ipc.Node{}
 	for _, sub := range subscriptions {
 		for i := range sub.Nodes {
 			node := &sub.Nodes[i]

@@ -22,6 +22,7 @@ import (
 	"github.com/luynrs/justray/internal/domain"
 	"github.com/luynrs/justray/internal/engine/outbound"
 	"github.com/luynrs/justray/internal/ipc"
+	"github.com/luynrs/justray/internal/platform/device"
 )
 
 func groupProbes(nodes []domain.Node, active string) (map[string][][]int, []int) {
@@ -181,6 +182,7 @@ func delay(ctx context.Context, dialer adapter.Outbound, probeURL string) (int, 
 	if err != nil {
 		return 0, err
 	}
+	req.Header.Set("User-Agent", device.UserAgent())
 	started := time.Now()
 	resp, err := client.Do(req)
 	if err != nil {

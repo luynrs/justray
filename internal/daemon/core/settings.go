@@ -11,7 +11,7 @@ import (
 	"github.com/luynrs/justray/internal/platform/autostart"
 )
 
-func (c *Core) SetSettings(ctx context.Context, ifMatch string, next domain.Settings) error {
+func (c *Core) SetSettings(ctx context.Context, base, next domain.Settings) error {
 	next, err := next.Normalize()
 	if err != nil {
 		return err
@@ -23,9 +23,7 @@ func (c *Core) SetSettings(ctx context.Context, ifMatch string, next domain.Sett
 			return err
 		}
 		prev := c.state.Settings
-		if hash, err := prev.Hash(); err != nil {
-			return err
-		} else if hash != ifMatch {
+		if !prev.Equal(base) {
 			return errors.New("settings conflict")
 		}
 		next.Autostart = cmp.Or(next.Autostart, prev.Autostart)

@@ -2,8 +2,6 @@ package domain
 
 import (
 	"cmp"
-	"crypto/sha256"
-	"encoding/json"
 	"fmt"
 	"net/netip"
 	"net/url"
@@ -88,18 +86,6 @@ func (r Routing) Equal(o Routing) bool {
 		slices.Equal(r.Direct, o.Direct) && slices.Equal(r.Proxy, o.Proxy) && slices.Equal(r.Block, o.Block)
 }
 
-func (s Settings) Hash() (string, error) {
-	// nil and empty rule lists compare equal
-	for _, rules := range []*[]string{&s.Direct, &s.Proxy, &s.Block} {
-		if len(*rules) == 0 {
-			*rules = nil
-		}
-	}
-	h := sha256.New()
-	err := json.NewEncoder(h).Encode(s)
-	return fmt.Sprintf("%x", h.Sum(nil)), err
-}
-
 func (s Settings) Clone() Settings {
 	s.Direct = slices.Clone(s.Direct)
 	s.Proxy = slices.Clone(s.Proxy)
@@ -131,9 +117,9 @@ func (s Settings) Normalize() (Settings, error) {
 		one("node protocol", &s.Details.Protocol, "on", Toggle),
 		text("dns", &s.DNS, DefaultDNS, "IP address or HTTPS URL", isDNS),
 		text("probe url", &s.ProbeURL, DefaultProbeURL, "HTTP(S) URL", isURL),
-		canon(&s.Direct),
-		canon(&s.Proxy),
-		canon(&s.Block),
+		normalizeRules(&s.Direct),
+		normalizeRules(&s.Proxy),
+		normalizeRules(&s.Block),
 		CheckRuleConflicts(s.Direct, s.Proxy),
 	}
 	if s.Autostart != "" {
@@ -171,39 +157,6 @@ func text(name string, v *string, def, want string, ok func(string) bool) error 
 	return nil
 }
 
-func canon(list *[]string) error {
-	out := make([]string, 0, len(*list))
-	seen := make(map[string]struct{}, len(*list))
-	for _, raw := range *list {
-		rule, err := ParseRule(raw)
-		if err != nil {
-			return err
-		}
-		if _, exists := seen[rule]; !exists {
-			out = append(out, rule)
-			seen[rule] = struct{}{}
-		}
-	}
-	*list = out
-	return nil
-}
-
-func CheckRuleConflicts(a, b []string) error {
-	if len(a) == 0 || len(b) == 0 {
-		return nil
-	}
-	rules := make(map[string]struct{}, len(b))
-	for _, rule := range b {
-		rules[rule] = struct{}{}
-	}
-	for _, rule := range a {
-		if _, exists := rules[rule]; exists {
-			return fmt.Errorf("rule defined in both direct and proxy: %s", rule)
-		}
-	}
-	return nil
-}
-
 func isAddr(v string) bool {
 	_, err := netip.ParseAddr(v)
 	return err == nil
@@ -232,10 +185,34 @@ func isDNS(v string) bool {
 	return true
 }
 
-type routingRuleKind uint8
+func normalizeRules(list *[]string) error {
+	out := make([]string, 0, len(*list))
+	for _, raw := range *list {
+		rule, err := ParseRule(raw)
+		if err != nil {
+			return err
+		}
+		if !slices.Contains(out, rule) {
+			out = append(out, rule)
+		}
+	}
+	*list = out
+	return nil
+}
+
+func CheckRuleConflicts(a, b []string) error {
+	for _, rule := range a {
+		if slices.Contains(b, rule) {
+			return fmt.Errorf("rule defined in both direct and proxy: %s", rule)
+		}
+	}
+	return nil
+}
+
+type ruleKind uint8
 
 const (
-	ruleInvalid routingRuleKind = iota
+	ruleInvalid ruleKind = iota
 	ruleCIDR
 	ruleSourceCIDR
 	ruleDomain
@@ -246,30 +223,31 @@ const (
 )
 
 func ParseRule(raw string) (string, error) {
+	invalid := fmt.Errorf("invalid routing rule: %s", raw)
 	rule := strings.TrimSpace(raw)
 	if rule == "" || !utf8.ValidString(rule) || strings.IndexFunc(rule, unicode.IsControl) >= 0 || strings.Contains(rule, "://") {
-		return "", fmt.Errorf("invalid routing rule: %s", raw)
+		return "", invalid
 	}
 	kind, rule := classify(rule)
 	switch kind {
 	case ruleInvalid:
-		return "", fmt.Errorf("invalid routing rule: %s", raw)
+		return "", invalid
 	case ruleSourceCIDR:
 		return "src:" + rule, nil
 	case ruleSet:
 		_, name, _ := strings.Cut(rule, ":")
 		if name == "" {
-			return "", fmt.Errorf("invalid routing rule: %s", raw)
+			return "", invalid
 		}
 		for i, char := range name {
 			if char >= 'a' && char <= 'z' || char >= '0' && char <= '9' || i > 0 && strings.ContainsRune("-_!@", char) {
 				continue
 			}
-			return "", fmt.Errorf("invalid routing rule: %s", raw)
+			return "", invalid
 		}
 	case rulePath:
 		if separator := strings.IndexAny(rule, `/\`); separator > 0 && isAddr(rule[:separator]) {
-			return "", fmt.Errorf("invalid routing rule: %s", raw)
+			return "", invalid
 		}
 	case ruleDomain, ruleKeyword:
 		wildcard := strings.HasPrefix(rule, "*")
@@ -277,13 +255,13 @@ func ParseRule(raw string) (string, error) {
 		if strings.Contains(rule, "*") {
 			body = strings.Trim(strings.TrimSuffix(strings.TrimPrefix(rule, "*"), "*"), ".")
 			if body == "" || strings.ContainsAny(body, "* :@?#") {
-				return "", fmt.Errorf("invalid routing rule: %s", raw)
+				return "", invalid
 			}
 		}
 		if kind == ruleDomain {
-			normalized, ok := normalize(body)
+			normalized, ok := normalizeDomain(body)
 			if !ok {
-				return "", fmt.Errorf("invalid routing rule: %s", raw)
+				return "", invalid
 			}
 			if wildcard {
 				return "*." + normalized, nil
@@ -293,7 +271,7 @@ func ParseRule(raw string) (string, error) {
 		return "*" + strings.ToLower(body) + "*", nil
 	case ruleProcess:
 		if strings.Contains(rule, ":") || strings.Trim(rule, ".") == "" {
-			return "", fmt.Errorf("invalid routing rule: %s", raw)
+			return "", invalid
 		}
 	}
 	return rule, nil
@@ -330,7 +308,7 @@ func SplitRules(list []string) RuleGroups {
 	return groups
 }
 
-func classify(rule string) (routingRuleKind, string) {
+func classify(rule string) (ruleKind, string) {
 	tag, value, found := strings.Cut(rule, ":")
 	if found && (strings.EqualFold(tag, "geoip") || strings.EqualFold(tag, "geosite")) {
 		return ruleSet, strings.ToLower(rule)
@@ -361,7 +339,7 @@ func classify(rule string) (routingRuleKind, string) {
 	return ruleProcess, rule
 }
 
-func normalize(rule string) (string, bool) {
+func normalizeDomain(rule string) (string, bool) {
 	host := strings.ToLower(strings.TrimSuffix(rule, "."))
 	if host == "" || len(host) > 253 || isAddr(host) || strings.HasSuffix(host, ".exe") {
 		return "", false

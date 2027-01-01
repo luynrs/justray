@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"cmp"
 	"encoding/json"
 	"slices"
 	"strconv"
@@ -109,7 +110,7 @@ func (a *app) refresh(cmd *cobra.Command, args []string) error {
 	snapshot, err := a.client.Snapshot(cmd.Context())
 	if err != nil {
 		a.warn(err.Error())
-		return refreshErr
+		return cmp.Or(refreshErr, err)
 	}
 	for _, sub := range snapshot.Subscriptions {
 		if item.SubscriptionID != "" && sub.SubscriptionID == item.SubscriptionID {
@@ -183,7 +184,6 @@ func (a *app) tree(subs []ipc.Subscription, nodes []ipc.Node) {
 	if !a.terminal {
 		branch, last = style.Gray.Render("├─")+" ", style.Gray.Render("└─")+" "
 	}
-	var rows []struct{ name, info string }
 	for i, g := range tree.Groups(subs, nodes) {
 		if i > 0 {
 			out("")
@@ -196,7 +196,7 @@ func (a *app) tree(subs []ipc.Subscription, nodes []ipc.Node) {
 			a.warn(g.Sub.Warning)
 		}
 
-		rows = rows[:0]
+		var rows []struct{ name, info string }
 		nameW, infoW := 0, 0
 		for _, n := range g.Nodes {
 			name := a.clean(n.Name)
@@ -206,15 +206,12 @@ func (a *app) tree(subs []ipc.Subscription, nodes []ipc.Node) {
 			infoW = max(infoW, lipgloss.Width(info))
 		}
 		for j, n := range g.Nodes {
-			name := style.Pad(rows[j].name, nameW)
-			info := style.Gray.Render(style.Pad(rows[j].info, infoW))
-			id := style.Gray.Render(style.Pad(shortID(n.NodeID), 8))
-			prefix := branch
+			line := branch
 			if j == len(g.Nodes)-1 {
-				prefix = last
+				line = last
 			}
-
-			line := prefix + name + "  " + info + "  " + id
+			line += style.Pad(rows[j].name, nameW) + "  " + style.Gray.Render(style.Pad(rows[j].info, infoW)) +
+				"  " + style.Gray.Render(style.Pad(shortID(n.NodeID), 8))
 			if n.Probed {
 				line += "  " + latency(*n)
 			}

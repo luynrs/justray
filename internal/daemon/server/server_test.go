@@ -83,7 +83,7 @@ func testServer(t *testing.T, socket string) (*ipc.Client, *store.DB) {
 	t.Helper()
 	dir := filepath.Dir(socket)
 	db := openDB(t, dir)
-	app, err := core.New(t.Context(), db, connection.New(t.Context(), dir, nil), subscription.New(t.Context()))
+	app, err := core.New(t.Context(), db, connection.New(t.Context(), dir, engine.New), subscription.New(t.Context()))
 	must(t, err)
 	t.Cleanup(app.Shutdown)
 	listener := listen(t, socket)
@@ -301,7 +301,7 @@ func TestSharedRefresh(t *testing.T) {
 	dir := t.TempDir()
 	db := openDB(t, dir)
 	must(t, db.SaveSubscriptions(store.Session{}, store.Subscription{ID: "feed", URL: "https://example.com/sub"}))
-	app, err := core.New(t.Context(), db, connection.New(t.Context(), dir, nil), subscription.New(t.Context()))
+	app, err := core.New(t.Context(), db, connection.New(t.Context(), dir, engine.New), subscription.New(t.Context()))
 	must(t, err)
 	synctest.Test(t, func(t *testing.T) {
 		defer app.Shutdown()

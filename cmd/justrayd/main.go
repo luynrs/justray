@@ -22,6 +22,7 @@ import (
 	"github.com/luynrs/justray/internal/daemon/store"
 	"github.com/luynrs/justray/internal/daemon/subscription"
 	"github.com/luynrs/justray/internal/domain"
+	"github.com/luynrs/justray/internal/engine"
 	"github.com/luynrs/justray/internal/ipc"
 	"github.com/luynrs/justray/internal/platform/elevate"
 	"github.com/luynrs/justray/internal/platform/lock"
@@ -100,7 +101,7 @@ func serve(dir string, listener *net.UnixListener, target domain.NodeRef, elevat
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer stop()
-	app, err := core.New(ctx, db, connection.New(ctx, dir, nil), subscription.New(ctx))
+	app, err := core.New(ctx, db, connection.New(ctx, dir, engine.New), subscription.New(ctx))
 	if err != nil {
 		return errors.Join(err, db.Close())
 	}

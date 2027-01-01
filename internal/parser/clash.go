@@ -191,32 +191,7 @@ func clash(p clashProxy) (domain.Node, error) {
 		n.TLS = tlsConfig
 
 	case "ss", "shadowsocks":
-		n.Protocol = domain.SS
-		n.Auth = domain.Auth{Method: p.Cipher, Password: p.Password}
-		pluginName := strings.ToLower(strings.TrimSpace(p.Plugin))
-		if strings.Contains(pluginName, ";") {
-			return domain.Node{}, errors.New("clash: inline plugin options are not supported")
-		}
-		if pluginName != "" && pluginName != "shadow-tls" {
-			return domain.Node{}, fmt.Errorf("clash: unsupported plugin: %s", p.Plugin)
-		}
-		if pluginName == "shadow-tls" || p.ShadowTLSOpts != nil {
-			stlsOpts := cmp.Or(p.PluginOpts, p.ShadowTLSOpts)
-			if stlsOpts == nil {
-				return domain.Node{}, errors.New("shadowtls: missing settings")
-			}
-			if stlsOpts.Fingerprint != "" {
-				return domain.Node{}, errors.New("shadowtls: certificate fingerprint is not supported")
-			}
-			n.ShadowTLS = &domain.ShadowTLS{
-				Version:  cmp.Or(stlsOpts.Version, 3),
-				Password: stlsOpts.Password,
-				SNI:      cmp.Or(stlsOpts.Host, stlsOpts.SNI, p.Server),
-			}
-			n.TLS = tlsConfig
-			n.TLS.SNI = n.ShadowTLS.SNI
-			n.TLS.Insecure = n.TLS.Insecure || stlsOpts.SkipCertVerify
-		}
+		return clashShadowsocks(n, p, tlsConfig)
 
 	case "shadow-tls", "shadowtls", "stls":
 		n.Protocol = domain.Shadow
@@ -271,31 +246,65 @@ func clash(p clashProxy) (domain.Node, error) {
 		}
 
 	case "wireguard", "wg":
-		awgOptions, err := amneziaWG(p.AmneziaWG)
-		if err != nil {
-			return domain.Node{}, err
-		}
-		addr := addresses(cmp.Or(p.IP, p.Address), p.IPv6)
-		if len(addr) == 0 {
-			for _, a := range p.Addresses {
-				addr = append(addr, addresses(a, "")...)
-			}
-		}
-		return (outbound.WireGuard{
-			AmneziaWGOptions:            awgOptions,
-			PersistentKeepaliveInterval: p.PersistentKeepaliveInterval,
-			PrivateKey:                  p.PrivateKey,
-			PeerPublicKey:               p.PublicKey,
-			PreSharedKey:                p.PreSharedKey,
-			Address:                     addr,
-			Reserved:                    p.Reserved,
-			MTU:                         p.MTU,
-		}).Node(n)
+		return clashWireGuard(n, p)
 
 	default:
 		return domain.Node{}, errUnsupported
 	}
 	return n, nil
+}
+
+func clashShadowsocks(n domain.Node, p clashProxy, tlsConfig *domain.TLS) (domain.Node, error) {
+	n.Protocol = domain.SS
+	n.Auth = domain.Auth{Method: p.Cipher, Password: p.Password}
+	plugin := strings.ToLower(strings.TrimSpace(p.Plugin))
+	switch {
+	case strings.Contains(plugin, ";"):
+		return domain.Node{}, errors.New("clash: inline plugin options are not supported")
+	case plugin != "" && plugin != "shadow-tls":
+		return domain.Node{}, fmt.Errorf("clash: unsupported plugin: %s", p.Plugin)
+	case plugin == "" && p.ShadowTLSOpts == nil:
+		return n, nil
+	}
+	opts := cmp.Or(p.PluginOpts, p.ShadowTLSOpts)
+	if opts == nil {
+		return domain.Node{}, errors.New("shadowtls: missing settings")
+	}
+	if opts.Fingerprint != "" {
+		return domain.Node{}, errors.New("shadowtls: certificate fingerprint is not supported")
+	}
+	n.ShadowTLS = &domain.ShadowTLS{
+		Version:  cmp.Or(opts.Version, 3),
+		Password: opts.Password,
+		SNI:      cmp.Or(opts.Host, opts.SNI, p.Server),
+	}
+	n.TLS = tlsConfig
+	n.TLS.SNI = n.ShadowTLS.SNI
+	n.TLS.Insecure = n.TLS.Insecure || opts.SkipCertVerify
+	return n, nil
+}
+
+func clashWireGuard(n domain.Node, p clashProxy) (domain.Node, error) {
+	awgOptions, err := amneziaWG(p.AmneziaWG)
+	if err != nil {
+		return domain.Node{}, err
+	}
+	addr := addresses(cmp.Or(p.IP, p.Address), p.IPv6)
+	if len(addr) == 0 {
+		for _, a := range p.Addresses {
+			addr = append(addr, addresses(a, "")...)
+		}
+	}
+	return outbound.WireGuard{
+		AmneziaWGOptions:            awgOptions,
+		PersistentKeepaliveInterval: p.PersistentKeepaliveInterval,
+		PrivateKey:                  p.PrivateKey,
+		PeerPublicKey:               p.PublicKey,
+		PreSharedKey:                p.PreSharedKey,
+		Address:                     addr,
+		Reserved:                    p.Reserved,
+		MTU:                         p.MTU,
+	}.Node(n)
 }
 
 type mbps int

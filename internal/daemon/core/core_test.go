@@ -35,13 +35,6 @@ func verify(t *testing.T, ok bool, format string, args ...any) {
 	}
 }
 
-func settingsHash(t *testing.T, s domain.Settings) string {
-	t.Helper()
-	hash, err := s.Hash()
-	must(t, err)
-	return hash
-}
-
 type fakeEngine struct {
 	closeErr error
 	stopped  bool
@@ -108,15 +101,15 @@ func TestConnection(t *testing.T) {
 	prev := app.Snapshot().Settings
 	next := prev
 	next.ProbeURL = "https://example.test/check"
-	must(t, app.SetSettings(t.Context(), settingsHash(t, prev), next))
+	must(t, app.SetSettings(t.Context(), prev, next))
 	verify(t, fake.applies == 1 && app.Snapshot().Settings.ProbeURL == next.ProbeURL, "changing the probe URL reapplied the connection or lost the setting")
 	prev = next
 	next.DNS = "1.1.1.1"
-	must(t, app.SetSettings(t.Context(), settingsHash(t, prev), next))
+	must(t, app.SetSettings(t.Context(), prev, next))
 	verify(t, fake.spec.Settings.DNS == next.DNS && app.Snapshot().Settings.DNS == next.DNS, "DNS setting did not reach engine and status: %q, %q", fake.spec.Settings.DNS, app.Snapshot().Settings.DNS)
 	prev = app.Snapshot().Settings
 	next.DNS = "dns-cloudflare/dns-query"
-	err := app.SetSettings(t.Context(), settingsHash(t, prev), next)
+	err := app.SetSettings(t.Context(), prev, next)
 	verify(t, err != nil, "accepted invalid DNS setting")
 	verify(t, app.Snapshot().Settings.DNS == prev.DNS && fake.spec.Settings.DNS == prev.DNS, "invalid DNS changed active settings: %+v", app.Snapshot().Settings)
 	must(t, app.SetTun(t.Context(), true))
@@ -152,7 +145,7 @@ func TestSettingsRollback(t *testing.T) {
 	path := filepath.Join(dir, "config.json")
 	must(t, os.Remove(path))
 	must(t, os.Mkdir(path, 0o700))
-	err := app.SetSettings(t.Context(), settingsHash(t, prev), next)
+	err := app.SetSettings(t.Context(), prev, next)
 	verify(t, err != nil, "expected config write failure")
 	verify(t, fake.applies == 3 && fake.spec.Settings.Equal(prev), "engine settings after %d applies: %+v", fake.applies, fake.spec.Settings)
 	s := app.Snapshot()
@@ -167,7 +160,7 @@ func TestSettingsOverwriteManualEdits(t *testing.T) {
 	next.Emoji = "on"
 	path := filepath.Join(dir, "config.json")
 	must(t, os.WriteFile(path, []byte(`{"connection":{"port":4321}}`), 0o600))
-	must(t, app.SetSettings(t.Context(), settingsHash(t, prev), next))
+	must(t, app.SetSettings(t.Context(), prev, next))
 	got, err := app.store.Load()
 	must(t, err)
 	verify(t, got.Settings.Port == prev.Port && got.Settings.Emoji == next.Emoji, "manual edit was not overwritten: %+v", got.Settings)
@@ -450,7 +443,7 @@ func TestContextCanceled(t *testing.T) {
 	_, err := app.Disconnect(ctx)
 	check(err)
 	check(app.SetTun(ctx, true))
-	check(app.SetSettings(ctx, settingsHash(t, app.Snapshot().Settings), settings))
+	check(app.SetSettings(ctx, app.Snapshot().Settings, settings))
 	_, err = app.AddSubscription(ctx, "https://example.com/sub")
 	check(err)
 	check(app.Probe(ctx, "sub", ""))

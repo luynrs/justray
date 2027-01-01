@@ -218,33 +218,22 @@ func (v *layout) add(sub Subscription) {
 // Existing subscriptions keep their position and collapse state until SaveLayout.
 func (d *DB) SaveSubscriptions(session Session, subs ...Subscription) error {
 	return d.db.Update(func(tx *bbolt.Tx) error {
-		records := tx.Bucket(subsBucket)
-		if records == nil {
-			return errors.New("missing subscriptions")
+		var view layout
+		if err := view.load(tx); err != nil {
+			return err
 		}
-		var added layout
-		seen := make(map[string]bool, len(subs))
+		records := tx.Bucket(subsBucket)
 		for _, sub := range subs {
-			if sub.ID == "" || seen[sub.ID] {
-				return errors.New("missing or duplicate subscription ID")
+			if sub.ID == "" {
+				return errors.New("missing subscription ID")
 			}
-			seen[sub.ID] = true
 			if records.Get([]byte(sub.ID)) == nil {
-				added.add(sub)
+				view.add(sub)
 			}
 			if err := put(records, sub.ID, &sub); err != nil {
 				return err
 			}
 		}
-		if len(added.Order) == 0 {
-			return session.saveSession(tx)
-		}
-		var view layout
-		if err := view.load(tx); err != nil {
-			return err
-		}
-		view.Order = append(view.Order, added.Order...)
-		view.Collapsed = append(view.Collapsed, added.Collapsed...)
 		return errors.Join(session.saveSession(tx), put(tx.Bucket(stateBucket), "layout", view))
 	})
 }

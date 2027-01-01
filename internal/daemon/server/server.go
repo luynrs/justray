@@ -24,7 +24,7 @@ type Server struct {
 	watchSlots chan struct{}
 }
 
-var ErrRunning = errors.New("another justrayd is already listening")
+var ErrRunning = errors.New("another daemon is already listening")
 
 func New(ctx context.Context, app *core.Core) *Server {
 	ctx, cancel := context.WithCancelCause(ctx)

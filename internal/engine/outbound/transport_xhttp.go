@@ -58,7 +58,8 @@ func xhttp(transport domain.Transport) (option.V2RayXHTTPOptions, error) {
 		}
 		fields = nested
 	}
-	if err := xhttpNames(fields); err != nil {
+	fields, err := xhttpNames(fields)
+	if err != nil {
 		return option.V2RayXHTTPOptions{}, err
 	}
 	for _, name := range []string{"download_settings", "download"} {
@@ -86,7 +87,8 @@ func xhttp(transport domain.Transport) (option.V2RayXHTTPOptions, error) {
 		if err := json.Unmarshal(value, &xmux); err != nil {
 			return option.V2RayXHTTPOptions{}, errors.New("xhttp: invalid xmux: expected JSON object")
 		}
-		if err := xhttpNames(xmux); err != nil {
+		xmux, err := xhttpNames(xmux)
+		if err != nil {
 			return option.V2RayXHTTPOptions{}, err
 		}
 		fields["xmux"], _ = json.Marshal(xmux)
@@ -108,17 +110,14 @@ func xhttp(transport domain.Transport) (option.V2RayXHTTPOptions, error) {
 	return options, nil
 }
 
-func xhttpNames(fields map[string]json.RawMessage) error {
+func xhttpNames(fields map[string]json.RawMessage) (map[string]json.RawMessage, error) {
+	renamed := make(map[string]json.RawMessage, len(fields))
 	for name, value := range fields {
 		canonical := cmp.Or(xhttpAliases[name], strings.ReplaceAll(name, "-", "_"))
-		if canonical == name {
-			continue
+		if current, ok := renamed[canonical]; ok && !bytes.Equal(current, value) {
+			return nil, fmt.Errorf("xhttp: conflicting values for %s", canonical)
 		}
-		if current, ok := fields[canonical]; ok && !bytes.Equal(current, value) {
-			return fmt.Errorf("xhttp: conflicting values for %s", canonical)
-		}
-		fields[canonical] = value
-		delete(fields, name)
+		renamed[canonical] = value
 	}
-	return nil
+	return renamed, nil
 }

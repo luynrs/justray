@@ -1,7 +1,6 @@
 package tui
 
 import (
-	"fmt"
 	"slices"
 	"strings"
 	"time"
@@ -9,9 +8,7 @@ import (
 	"charm.land/bubbles/v2/spinner"
 	tea "charm.land/bubbletea/v2"
 	"charm.land/lipgloss/v2"
-	"github.com/charmbracelet/colorprofile"
 	uv "github.com/charmbracelet/ultraviolet"
-	"github.com/charmbracelet/x/ansi"
 
 	"github.com/luynrs/justray/internal/client/tui/navigation"
 	"github.com/luynrs/justray/internal/client/tui/settings"
@@ -24,28 +21,8 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	spinning, spinID := m.needsSpinner(), m.spin.ID()
 	var cmd tea.Cmd
 	switch msg := msg.(type) {
-	case tea.ColorProfileMsg:
-		clear(m.dimmedColors)
-		if msg.Profile < colorprofile.ANSI256 {
-			return m, nil
-		}
-		var query []byte
-		for i := range 16 {
-			query = fmt.Appendf(query, "\x1b]4;%d;?\x1b\\", i)
-		}
-		cmd = tea.Batch(tea.Raw(string(query)), tea.RequestForegroundColor)
-
-	case tea.ForegroundColorMsg:
-		m.dimmedColors[nil] = lipgloss.Darken(msg.Color, 0.35) // nil key = terminal default
-
-	case uv.UnknownOscEvent:
-		var i uint
-		var value string
-		if _, err := fmt.Sscanf(strings.TrimRight(string(msg), "\a\x1b\\"), "\x1b]4;%d;%s", &i, &value); err == nil && i < 16 {
-			if parsed := ansi.XParseColor(value); parsed != nil {
-				m.dimmedColors[ansi.BasicColor(i)] = lipgloss.Darken(parsed, 0.35)
-			}
-		}
+	case tea.ColorProfileMsg, tea.ForegroundColorMsg, uv.UnknownOscEvent:
+		cmd = m.updateColors(msg)
 
 	case tea.WindowSizeMsg:
 		follow := m.visible()
@@ -55,11 +32,7 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			m.dialog.Resize(m.w, m.height())
 		}
 		m.resizeModal()
-		if follow {
-			m.cursor, m.scroll = m.list.Reveal(m.cursor, m.scroll, m.height())
-		} else {
-			m.cursor, m.scroll = m.list.Clamp(m.cursor, m.scroll, m.height())
-		}
+		m.fitList(follow)
 
 	case tick:
 		if m.err != "" && !m.filter.Focused() && time.Since(m.errAt) > 10*time.Second {
@@ -120,6 +93,101 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	return m, cmd
 }
 
+func (m *Model) setErr(text string) {
+	if text != "" {
+		m.err, m.errAt = text, time.Now()
+	}
+}
+
+func (m *Model) updateSnapshot(snapshot ipc.Snapshot) {
+	initial := m.snapshot.Settings.Port == 0
+	var added, warning string
+	if !initial {
+		added, warning = subscriptionChange(m.snapshot.Subscriptions, snapshot.Subscriptions)
+	}
+	m.setErr(warning)
+	prev, next := m.snapshot.Status, snapshot.Status
+	if prev.Error != next.Error || next.Error != "" && prev.Connected != next.Connected {
+		switch {
+		case next.Error != "" && next.Connected:
+			m.setErr("Warning: " + next.Error)
+		case next.Error != "":
+			m.setErr("Error: " + next.Error)
+		case m.err == "Error: "+prev.Error || m.err == "Warning: "+prev.Error:
+			m.err = ""
+		}
+	}
+	m.snapshot = snapshot
+	m.groups = tree.Groups(snapshot.Subscriptions, snapshot.Nodes)
+	m.busy = snapshot.Status.Busy ||
+		slices.ContainsFunc(snapshot.Subscriptions, func(sub ipc.Subscription) bool { return sub.Refreshing }) ||
+		slices.ContainsFunc(snapshot.Nodes, func(node ipc.Node) bool { return node.Probing })
+	m.syncTTY()
+	m.updateList(added, initial)
+}
+
+func (m *Model) updateList(added string, initial bool) {
+	selected, hadSelection := m.list.At(m.cursor)
+	follow := initial || m.visible()
+	m.list = m.data().List(m.groups, m.filter.Value())
+	header := func(id string) int {
+		return m.list.Find(func(row tree.Row) bool { return row.Kind == tree.Header && row.Sub.SubscriptionID == id })
+	}
+	if added != "" {
+		if cursor := header(added); cursor >= 0 {
+			m.cursor, m.scroll = m.list.Clamp(cursor, m.list.RowAtCursor(cursor), m.height())
+			return
+		}
+	}
+	cursor := -1
+	if initial && m.snapshot.Status.Connected {
+		cursor = m.list.Find(func(row tree.Row) bool {
+			return row.Node != nil && row.Node.Ref() == m.snapshot.Status.NodeRef
+		})
+	} else if hadSelection {
+		cursor = m.list.Find(func(row tree.Row) bool {
+			return row.Kind == selected.Kind && row.Sub.SubscriptionID == selected.Sub.SubscriptionID &&
+				(row.Node == nil || row.Node.NodeID == selected.Node.NodeID)
+		})
+		if cursor < 0 {
+			cursor = header(selected.Sub.SubscriptionID)
+		}
+	}
+	if cursor >= 0 {
+		m.cursor = cursor
+	}
+	m.fitList(follow)
+}
+
+func (m *Model) fitList(follow bool) {
+	if follow {
+		m.cursor, m.scroll = m.list.Reveal(m.cursor, m.scroll, m.height())
+	} else {
+		m.cursor, m.scroll = m.list.Clamp(m.cursor, m.scroll, m.height())
+	}
+}
+
+func subscriptionChange(prev, next []ipc.Subscription) (added, warning string) {
+	byID := make(map[string]*ipc.Subscription, len(prev))
+	for i := range prev {
+		byID[prev[i].SubscriptionID] = &prev[i]
+	}
+	for _, sub := range slices.Backward(next) {
+		match := byID[sub.SubscriptionID]
+		if match == nil {
+			added = sub.SubscriptionID
+		}
+		if warning != "" || sub.Warning == "" {
+			continue
+		}
+		if match == nil || match.Warning != sub.Warning || !match.UpdatedAt.Equal(sub.UpdatedAt) {
+			line, _, _ := strings.Cut(sub.Warning, "\n")
+			warning = "Warning: " + line
+		}
+	}
+	return added, warning
+}
+
 func (m *Model) updateInput(msg tea.Msg) tea.Cmd {
 	key, keyPressed := msg.(tea.KeyPressMsg)
 	if keyPressed && key.String() == "ctrl+c" {
@@ -155,97 +223,6 @@ func (m *Model) updateInput(msg tea.Msg) tea.Cmd {
 		return m.updateFilter(msg)
 	}
 	return nil
-}
-
-func (m *Model) setErr(text string) {
-	if text != "" {
-		m.err, m.errAt = text, time.Now()
-	}
-}
-
-func (m *Model) updateSnapshot(snapshot ipc.Snapshot) {
-	initial := m.snapshot.Settings.Port == 0
-	var added, warning string
-	if !initial {
-		added, warning = subscriptionChange(m.snapshot.Subscriptions, snapshot.Subscriptions)
-	}
-	m.setErr(warning)
-	prev, next := m.snapshot.Status, snapshot.Status
-	if prev.Error != next.Error || next.Error != "" && prev.Connected != next.Connected {
-		switch {
-		case next.Error != "" && next.Connected:
-			m.setErr("Warning: " + next.Error)
-		case next.Error != "":
-			m.setErr("Error: " + next.Error)
-		case m.err == "Error: "+prev.Error || m.err == "Warning: "+prev.Error:
-			m.err = ""
-		}
-	}
-	m.snapshot = snapshot
-	m.groups = tree.Groups(snapshot.Subscriptions, snapshot.Nodes)
-	m.busy = snapshot.Status.Busy ||
-		slices.ContainsFunc(snapshot.Subscriptions, func(sub ipc.Subscription) bool { return sub.Refreshing }) ||
-		slices.ContainsFunc(snapshot.Nodes, func(node ipc.Node) bool { return node.Probing })
-	m.syncTTY()
-	m.updateList(added, initial)
-}
-
-func (m *Model) updateList(added string, initial bool) {
-	selected, restoring := m.list.At(m.cursor)
-	follow := initial || m.visible()
-	m.list = m.data().List(m.groups, m.filter.Value())
-	for i, pos := range m.list.Selectable {
-		row := m.list.Rows[pos]
-		switch {
-		case added != "" && row.Kind == tree.Header && row.Sub.SubscriptionID == added:
-			m.cursor, m.scroll = m.list.Clamp(i, pos, m.height())
-			return
-		case initial && m.snapshot.Status.Connected:
-			if row.Node == nil || row.Node.Ref() != m.snapshot.Status.NodeRef {
-				continue
-			}
-		case restoring && row.Sub.SubscriptionID == selected.Sub.SubscriptionID:
-			if row.Kind == tree.Header {
-				m.cursor = i
-			}
-			if row.Kind != selected.Kind || row.Node != nil && row.Node.NodeID != selected.Node.NodeID {
-				continue
-			}
-		default:
-			continue
-		}
-		m.cursor = i
-		if added == "" {
-			break
-		}
-		restoring = false
-	}
-	if follow {
-		m.cursor, m.scroll = m.list.Reveal(m.cursor, m.scroll, m.height())
-	} else {
-		m.cursor, m.scroll = m.list.Clamp(m.cursor, m.scroll, m.height())
-	}
-}
-
-func subscriptionChange(prev, next []ipc.Subscription) (added, warning string) {
-	byID := make(map[string]*ipc.Subscription, len(prev))
-	for i := range prev {
-		byID[prev[i].SubscriptionID] = &prev[i]
-	}
-	for _, sub := range slices.Backward(next) {
-		match := byID[sub.SubscriptionID]
-		if match == nil {
-			added = sub.SubscriptionID
-		}
-		if warning != "" || sub.Warning == "" {
-			continue
-		}
-		if match == nil || match.Warning != sub.Warning || !match.UpdatedAt.Equal(sub.UpdatedAt) {
-			line, _, _ := strings.Cut(sub.Warning, "\n")
-			warning = "Warning: " + line
-		}
-	}
-	return added, warning
 }
 
 func (m *Model) key(msg tea.KeyPressMsg) tea.Cmd {
