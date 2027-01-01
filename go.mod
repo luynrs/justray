@@ -8,7 +8,7 @@ require (
 	charm.land/lipgloss/v2 v2.1.1
 	github.com/charmbracelet/colorprofile v0.4.3
 	github.com/charmbracelet/ultraviolet v0.0.0-20261216112014-4a8c41abade1
-	github.com/charmbracelet/x/ansi v0.12.2
+	github.com/charmbracelet/x/ansi v0.12.3
 	github.com/fsnotify/fsnotify v1.10.1
 	github.com/go-ole/go-ole v1.3.0
 	github.com/miekg/dns v1.1.74
