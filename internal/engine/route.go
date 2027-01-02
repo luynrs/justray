@@ -52,7 +52,7 @@ func rules(s domain.Settings) []option.Rule {
 	match(s.Block, reject)
 	match(s.Direct, toDirect)
 	match(s.Proxy, toProxy)
-	if s.BypassLocal == "on" {
+	if s.DirectLAN == "on" {
 		add(option.RawDefaultRule{IPIsPrivate: true}, toDirect)
 	}
 	return out
@@ -79,7 +79,7 @@ func tunInbound(s domain.Settings) option.Inbound {
 }
 
 func final(s domain.Settings) string {
-	if s.Mode == "direct all" {
+	if s.Default == "direct" {
 		return tagDirect
 	}
 	return tagProxy

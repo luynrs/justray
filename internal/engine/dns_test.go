@@ -192,7 +192,7 @@ func TestDNSRouting(t *testing.T) {
 		servers[0].Options.(*option.RemoteHTTPSDNSServerOptions).DomainResolver.Server == "remote-bootstrap" &&
 		servers[2].Options.(*option.RemoteHTTPSDNSServerOptions).DomainResolver.Server == "node-bootstrap" &&
 		options.Route.DefaultDomainResolver.Server == "node", "DoH bootstrap routing: %+v", servers)
-	settings.Mode = "direct all"
+	settings.Default = "direct"
 	options = build(node, settings, "", false)
 	verify(t, len(options.DNS.Servers) == 2 && options.Route.DefaultDomainResolver.Server == "remote" && options.Route.Final == "direct", "direct DNS routing: %+v", options.DNS.Servers)
 }

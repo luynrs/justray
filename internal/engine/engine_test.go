@@ -66,7 +66,7 @@ func TestRebuilds(t *testing.T) {
 	check("port", func(next *domain.Settings) { next.Port++ }, true)
 	check("DNS", func(next *domain.Settings) { next.DNS = "1.1.1.1" }, true)
 	check("DNS hijack", func(next *domain.Settings) { next.DNSHijack = "off" }, true)
-	check("routing", func(next *domain.Settings) { next.Mode = "direct all" }, true)
+	check("routing", func(next *domain.Settings) { next.Default = "direct" }, true)
 	check("rules", func(next *domain.Settings) { next.Block = []string{"example.test"} }, true)
 	check("probe", func(next *domain.Settings) { next.ProbeURL = "https://example.test/check" }, false)
 	check("refresh", func(next *domain.Settings) { next.RefreshEvery++ }, false)
@@ -305,15 +305,15 @@ func TestRuleSetDetour(t *testing.T) {
 	settings, _ := (domain.Settings{}).Normalize()
 	settings.Block = []string{"geoip:private"}
 	settings.Direct = []string{"geoip:private"}
-	checkDetour := func(mode, want string) {
+	checkDetour := func(route, want string) {
 		t.Helper()
-		settings.Mode = mode
+		settings.Default = route
 		options := build(outbound.Config{}, settings, "", false)
 		verify(t, options.Experimental == nil && len(options.Route.RuleSet) == 1, "expected one remote rule-set without a disk cache")
-		verify(t, options.Route.RuleSet[0].RemoteOptions.HTTPClient.Detour == want, "%s: rule-set detour = %q, want %q", mode, options.Route.RuleSet[0].RemoteOptions.HTTPClient.Detour, want)
+		verify(t, options.Route.RuleSet[0].RemoteOptions.HTTPClient.Detour == want, "%s: rule-set detour = %q, want %q", route, options.Route.RuleSet[0].RemoteOptions.HTTPClient.Detour, want)
 	}
-	checkDetour("proxy all", tagProxy)
-	checkDetour("direct all", "")
+	checkDetour("proxy", tagProxy)
+	checkDetour("direct", "")
 	options := build(outbound.Config{}, settings, filepath.Join("config", "logs", "engine.log"), false)
 	verify(t, options.Experimental != nil && options.Experimental.CacheFile != nil &&
 		options.Experimental.CacheFile.Path == filepath.Join("config", "cache.db"), "rule-set cache path: %+v", options.Experimental)

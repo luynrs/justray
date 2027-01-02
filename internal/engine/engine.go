@@ -22,9 +22,7 @@ type Spec struct {
 func (s Spec) systemProxy() bool { return !s.Tun && s.Settings.ProxyType == "system" }
 
 func rebuilds(prev, next domain.Settings, tun bool) bool {
-	routing := prev.Routing
-	routing.TunStrict = next.TunStrict // only matters for tun
-	return !routing.Equal(next.Routing) || prev.LogLevel != next.LogLevel || prev.Port != next.Port || prev.AllowLAN != next.AllowLAN ||
+	return !prev.Routing.Equal(next.Routing) || prev.LogLevel != next.LogLevel || prev.Port != next.Port || prev.AllowLAN != next.AllowLAN ||
 		prev.IPVersion != next.IPVersion || prev.DNS != next.DNS ||
 		tun && (prev.TunStack != next.TunStack || prev.TunMTU != next.TunMTU ||
 			prev.DNSHijack != next.DNSHijack || prev.TunStrict != next.TunStrict)

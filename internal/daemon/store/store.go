@@ -53,8 +53,8 @@ type layout struct {
 }
 
 type DB struct {
-	db         *bbolt.DB
-	configPath string
+	db           *bbolt.DB
+	settingsPath string
 }
 
 const filename = "justray.db"
@@ -88,7 +88,7 @@ func Open(dir string) (*DB, error) {
 	if err != nil {
 		return nil, fmt.Errorf("open %s: %w", path, errors.Join(err, db.Close()))
 	}
-	return &DB{db: db, configPath: filepath.Join(dir, "config.json")}, nil
+	return &DB{db: db, settingsPath: filepath.Join(dir, "settings.json")}, nil
 }
 
 func open(path string, create bool) (*bbolt.DB, error) {
@@ -170,9 +170,9 @@ func (d *DB) Load() (s State, err error) {
 	if err != nil {
 		return State{}, fmt.Errorf("load %s: %w", filename, err)
 	}
-	s.Settings, err = d.loadConfig()
+	s.Settings, err = d.loadSettings()
 	if err != nil {
-		return State{}, fmt.Errorf("load config.json: %w", err)
+		return State{}, fmt.Errorf("load settings.json: %w", err)
 	}
 	return s, nil
 }
@@ -299,9 +299,9 @@ func get(b *bbolt.Bucket, name string, value any) error {
 	return nil
 }
 
-func (d *DB) loadConfig() (domain.Settings, error) {
+func (d *DB) loadSettings() (domain.Settings, error) {
 	settings := &domain.Settings{General: domain.General{RefreshEvery: domain.DefaultRefresh}}
-	f, err := lock.Open(d.configPath, os.O_RDONLY)
+	f, err := lock.Open(d.settingsPath, os.O_RDONLY)
 	create := errors.Is(err, os.ErrNotExist)
 	if err == nil {
 		defer lock.Close(f)
@@ -319,15 +319,15 @@ func (d *DB) loadConfig() (domain.Settings, error) {
 	settings.Autostart = ""
 	config, err := settings.Normalize()
 	if create && err == nil {
-		err = d.SaveConfig(config)
+		err = d.SaveSettings(config)
 	}
 	return config, err
 }
 
-func (d *DB) SaveConfig(settings domain.Settings) error {
+func (d *DB) SaveSettings(settings domain.Settings) error {
 	settings.Autostart = "" // managed by the os
-	dir := filepath.Dir(d.configPath)
-	f, err := os.CreateTemp(dir, ".config-*.tmp")
+	dir := filepath.Dir(d.settingsPath)
+	f, err := os.CreateTemp(dir, ".settings-*.tmp")
 	if err != nil {
 		return err
 	}
@@ -336,7 +336,7 @@ func (d *DB) SaveConfig(settings domain.Settings) error {
 	enc.SetEscapeHTML(false)
 	err = errors.Join(enc.Encode(settings), ipc.Chown(f.Name(), f), f.Sync(), f.Close())
 	if err == nil {
-		err = os.Rename(f.Name(), d.configPath)
+		err = os.Rename(f.Name(), d.settingsPath)
 	}
 	if err != nil {
 		_ = os.Remove(f.Name())

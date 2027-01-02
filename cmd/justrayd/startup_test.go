@@ -75,7 +75,7 @@ func TestStartup(t *testing.T) {
 		}
 		return state
 	}
-	config := filepath.Join(dir, "config.json")
+	config := filepath.Join(dir, "settings.json")
 	client := ipc.New(ipc.Socket(dir))
 	invoke := func(args ...string) (string, string, error) {
 		ctx, cancel := context.WithTimeout(t.Context(), 15*time.Second)
@@ -132,10 +132,10 @@ func TestStartup(t *testing.T) {
 	_, err = os.Stat(filepath.Dir(ipc.Socket(dir)))
 	verify(t, os.IsNotExist(err), "unexpected IPC directory: %v", err)
 	fails(2, "stop")
-	must(t, os.WriteFile(config, []byte(`{"connection":{"port":-1}}`), 0o600))
+	must(t, os.WriteFile(config, []byte(`{"connection":{"proxy_port":-1}}`), 0o600))
 	fails(1, "up")
 	verify(t, client.Ping(t.Context()) != nil, "daemon started with an invalid config")
-	must(t, os.WriteFile(config, fmt.Appendf(nil, `{"general":{"log_level":"info"},"connection":{"port":%d}}`, port), 0o600))
+	must(t, os.WriteFile(config, fmt.Appendf(nil, `{"general":{"log_level":"info"},"connection":{"proxy_port":%d}}`, port), 0o600))
 	run("sub", "add", "socks://127.0.0.1:19090#fixture")
 	added := run("sub", "add", "socks://127.0.0.1:19091#DE")
 	s, err := client.Snapshot(t.Context())

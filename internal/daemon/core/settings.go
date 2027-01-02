@@ -55,7 +55,7 @@ func (c *Core) saveSettings(ctx context.Context, prev, next domain.Settings) err
 		config := prev
 		config.Autostart = next.Autostart // ignore os-managed autostart when comparing configs
 		if !config.Equal(next) {
-			err = c.store.SaveConfig(next)
+			err = c.store.SaveSettings(next)
 		}
 	}
 	if err == nil {

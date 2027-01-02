@@ -83,7 +83,7 @@ func TestRoundtrip(t *testing.T) {
 	s.Selected = domain.NodeRef{SubscriptionID: "z", NodeID: "n1"}
 	s.Connected, s.Mode = true, Tun
 	s.Subscriptions[1].Collapsed = true
-	must(t, db.SaveConfig(s.Settings))
+	must(t, db.SaveSettings(s.Settings))
 	must(t, db.SaveSubscriptions(s.Session, s.Subscriptions...))
 	must(t, db.Close())
 	s.Settings.Autostart = ""
@@ -105,8 +105,8 @@ func TestDisconnect(t *testing.T) {
 	changed, err = Disconnect(dir)
 	must(t, err)
 	verify(t, !changed, "second disconnect reported changed")
-	_, err = os.Stat(db.configPath)
-	verify(t, os.IsNotExist(err), "disconnect created config.json")
+	_, err = os.Stat(db.settingsPath)
+	verify(t, os.IsNotExist(err), "disconnect created settings.json")
 	s.Connected = false
 	got := load(t, openDB(t, dir))
 	verify(t, got.Session == s.Session && reflect.DeepEqual(got.Subscriptions, s.Subscriptions), "disconnect changed the selection, mode or subscriptions")
@@ -256,20 +256,20 @@ func TestExclusiveOpen(t *testing.T) {
 func TestManualConfig(t *testing.T) {
 	dir := t.TempDir()
 	db := openDB(t, dir)
-	const config = `{"connection":{"port":1234}}`
-	must(t, os.WriteFile(db.configPath, []byte(config), 0o600))
+	const config = `{"connection":{"proxy_port":1234}}`
+	must(t, os.WriteFile(db.settingsPath, []byte(config), 0o600))
 	s := load(t, db)
 	verify(t, len(s.Subscriptions) == 0 && s.Settings.RefreshEvery == domain.DefaultRefresh && s.Settings.Port == 1234, "unexpected initial state: %+v", s)
 	must(t, db.SaveSubscriptions(Session{}, testState().Subscriptions...))
-	got, err := os.ReadFile(db.configPath)
+	got, err := os.ReadFile(db.settingsPath)
 	must(t, err)
-	verify(t, string(got) == config, "modified %s", db.configPath)
+	verify(t, string(got) == config, "modified %s", db.settingsPath)
 	reject := func(invalid string) {
 		t.Helper()
-		must(t, os.WriteFile(db.configPath, []byte(invalid), 0o600))
+		must(t, os.WriteFile(db.settingsPath, []byte(invalid), 0o600))
 		_, err := db.Load()
 		verify(t, err != nil, "accepted %q", invalid)
-		got, err := os.ReadFile(db.configPath)
+		got, err := os.ReadFile(db.settingsPath)
 		must(t, err)
 		verify(t, string(got) == invalid, "overwrote invalid config %q", invalid)
 	}
@@ -277,5 +277,5 @@ func TestManualConfig(t *testing.T) {
 	reject("null")
 	reject("{}{}")
 	reject(`{"typo":1}`)
-	reject(`{"connection":{"port":-1}}`)
+	reject(`{"connection":{"proxy_port":-1}}`)
 }

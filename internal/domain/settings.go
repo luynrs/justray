@@ -28,7 +28,7 @@ var (
 	LogLevels  = []string{"error", "warn", "info", "debug"}
 	TunStacks  = []string{"gvisor", "system", "mixed"}
 	IPVersions = []string{"ipv4", "ipv6", "mixed"}
-	Modes      = []string{"proxy all", "direct all"}
+	Routes     = []string{"proxy", "direct"}
 	ProxyTypes = []string{"local", "system"}
 	Toggle     = []string{"on", "off"}
 )
@@ -57,23 +57,23 @@ type Details struct {
 
 type Connection struct {
 	ProxyType string `json:"proxy_type"`
-	Port      int    `json:"port"`
-	AllowLAN  string `json:"allow_lan"` // on/off
-	IPVersion string `json:"ip_version"`
-	TunStack  string `json:"stack"`
-	TunMTU    int    `json:"mtu"`
-	DNS       string `json:"dns"`
+	Port      int    `json:"proxy_port"`
+	AllowLAN  string `json:"proxy_allow_lan"` // on/off
+	TunStack  string `json:"tun_stack"`
+	TunMTU    int    `json:"tun_mtu"`
+	TunStrict string `json:"tun_strict_route"` // on/off, empty = on
+	DNS       string `json:"dns_server"`
 	DNSHijack string `json:"dns_hijack"` // on/off, empty = on
+	IPVersion string `json:"ip_version"`
 }
 
 type Routing struct {
-	Mode        string   `json:"mode"`         // proxy all/direct all, empty = proxy all
-	BypassLocal string   `json:"bypass_local"` // on/off, empty = on
-	TunStrict   string   `json:"strict_route"` // on/off, empty = on
-	BlockQUIC   string   `json:"block_quic"`   // on/off, empty = off
-	Direct      []string `json:"direct"`       // forced direct
-	Proxy       []string `json:"proxy"`        // forced proxy
-	Block       []string `json:"block"`        // reject
+	Default   string   `json:"default"`    // proxy/direct, empty = proxy
+	DirectLAN string   `json:"direct_lan"` // on/off, empty = on
+	BlockQUIC string   `json:"block_quic"` // on/off, empty = off
+	Direct    []string `json:"direct"`
+	Proxy     []string `json:"proxy"`
+	Block     []string `json:"block"`
 }
 
 func (s Settings) Equal(o Settings) bool {
@@ -81,7 +81,7 @@ func (s Settings) Equal(o Settings) bool {
 }
 
 func (r Routing) Equal(o Routing) bool {
-	return r.Mode == o.Mode && r.BypassLocal == o.BypassLocal && r.TunStrict == o.TunStrict &&
+	return r.Default == o.Default && r.DirectLAN == o.DirectLAN &&
 		r.BlockQUIC == o.BlockQUIC &&
 		slices.Equal(r.Direct, o.Direct) && slices.Equal(r.Proxy, o.Proxy) && slices.Equal(r.Block, o.Block)
 }
@@ -104,11 +104,11 @@ func (s Settings) Normalize() (Settings, error) {
 		one("stack", &s.TunStack, DefaultTunStack, TunStacks),
 		one("ip version", &s.IPVersion, DefaultIPVersion, IPVersions),
 		one("proxy type", &s.ProxyType, "local", ProxyTypes),
-		one("mode", &s.Mode, "proxy all", Modes),
+		one("default route", &s.Default, "proxy", Routes),
 		one("strict route", &s.TunStrict, "on", Toggle),
 		one("dns hijack", &s.DNSHijack, "on", Toggle),
 		one("allow lan", &s.AllowLAN, "off", Toggle),
-		one("direct lan", &s.BypassLocal, "on", Toggle),
+		one("direct lan", &s.DirectLAN, "on", Toggle),
 		one("block quic", &s.BlockQUIC, "off", Toggle),
 		one("force tty", &s.ForceTTY, "off", Toggle),
 		one("emoji", &s.Emoji, "off", Toggle),

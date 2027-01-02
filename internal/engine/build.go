@@ -98,7 +98,7 @@ func detour(s domain.Settings) string {
 	if strings.EqualFold(strings.TrimSuffix(host, "."), "localhost") {
 		return ""
 	}
-	if addr, err := netip.ParseAddr(host); err == nil && (addr.IsLoopback() || addr.IsLinkLocalUnicast() || (s.BypassLocal == "on" && addr.IsPrivate())) {
+	if addr, err := netip.ParseAddr(host); err == nil && (addr.IsLoopback() || addr.IsLinkLocalUnicast() || (s.DirectLAN == "on" && addr.IsPrivate())) {
 		return ""
 	}
 	return tagProxy
