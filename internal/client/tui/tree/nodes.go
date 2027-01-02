@@ -58,11 +58,9 @@ func (d Data) node(n ipc.Node, selected bool) string {
 	active := d.active(n)
 	line := "  " + d.dot(n, active) + " " + name
 	if lat := n.Latency(); lat != "" {
-		latStyle := style.Gray
+		latStyle := style.Red
 		if n.Alive {
 			latStyle = style.Latency(n.Duration)
-		} else if active {
-			latStyle = style.Red
 		}
 		line += " " + latStyle.Render(lat)
 	}

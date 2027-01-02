@@ -183,7 +183,7 @@ func tls(q url.Values, host string) *domain.TLS {
 	pin := param(q, "pinSHA256", "pinsha256")
 	fp, insecure := fingerprint(param(q, "fp", "fingerprint"), insecureTLS(q) || pin != "")
 	return &domain.TLS{
-		SNI:         cmp.Or(param(q, "sni", "peer", "server_name", "serverName"), host),
+		SNI:         cmp.Or(param(q, "sni", "peer", "server_name", "serverName", "host"), host),
 		ALPN:        split(q.Get("alpn")),
 		Fingerprint: cmp.Or(param(q, "client-fingerprint", "clientFingerprint"), fp),
 		Insecure:    insecure,

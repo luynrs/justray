@@ -158,7 +158,7 @@ func probeFailure(ctx context.Context, err error) Result {
 	}
 	failure := "failed"
 	if timedOut {
-		failure = "t/o"
+		failure = "timeout"
 	}
 	return Result{Failure: failure, Error: err.Error()}
 }
