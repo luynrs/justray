@@ -72,8 +72,11 @@ func receive[T any](decoder *json.Decoder) (T, error) {
 func call[T any](ctx context.Context, c *Client, method string, args Arguments) (T, error) {
 	var out T
 	timeout := Timeout
-	if method == "Ping" || method == "Current" {
+	switch method {
+	case "Ping", "Current":
 		timeout = c.QuickTimeout
+	case "Probe":
+		timeout = time.Hour
 	}
 	ctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()

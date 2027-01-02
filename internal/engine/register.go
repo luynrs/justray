@@ -13,7 +13,6 @@ import (
 	"github.com/sagernet/sing-box/dns/transport"
 	"github.com/sagernet/sing-box/dns/transport/local"
 	"github.com/sagernet/sing-box/option"
-
 	"github.com/sagernet/sing-box/protocol/mixed"
 
 	nodeoutbound "github.com/luynrs/justray/internal/engine/outbound"

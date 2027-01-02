@@ -300,52 +300,41 @@ func get(b *bbolt.Bucket, name string, value any) error {
 }
 
 func (d *DB) loadSettings() (domain.Settings, error) {
-	settings := &domain.Settings{General: domain.General{RefreshEvery: domain.DefaultRefresh}}
+	settings := &domain.Settings{RefreshEvery: domain.DefaultRefresh}
 	f, err := lock.Open(d.settingsPath, os.O_RDONLY)
-	create := errors.Is(err, os.ErrNotExist)
-	if err == nil {
-		defer lock.Close(f)
-		dec := json.NewDecoder(f)
-		dec.DisallowUnknownFields()
-		if err := dec.Decode(&settings); err != nil {
-			return domain.Settings{}, err
-		}
-		if settings == nil || dec.Decode(new(any)) != io.EOF {
-			return domain.Settings{}, errors.New("expected a single settings object")
-		}
-	} else if !create {
+	if errors.Is(err, os.ErrNotExist) {
+		defaults, err := settings.Normalize()
+		return defaults, errors.Join(err, d.SaveSettings(defaults))
+	}
+	if err != nil {
 		return domain.Settings{}, err
 	}
-	settings.Autostart = ""
-	config, err := settings.Normalize()
-	if create && err == nil {
-		err = d.SaveSettings(config)
+	defer lock.Close(f)
+	dec := json.NewDecoder(f)
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(&settings); err != nil {
+		return domain.Settings{}, err
 	}
-	return config, err
+	if settings == nil || dec.Decode(new(any)) != io.EOF {
+		return domain.Settings{}, errors.New("expected a single settings object")
+	}
+	settings.Autostart = ""
+	return settings.Normalize()
 }
 
 func (d *DB) SaveSettings(settings domain.Settings) error {
 	settings.Autostart = "" // managed by the os
-	dir := filepath.Dir(d.settingsPath)
-	f, err := os.CreateTemp(dir, ".settings-*.tmp")
-	if err != nil {
-		return err
-	}
-	enc := json.NewEncoder(f)
+	var data bytes.Buffer
+	enc := json.NewEncoder(&data)
 	enc.SetIndent("", "  ")
 	enc.SetEscapeHTML(false)
-	err = errors.Join(enc.Encode(settings), ipc.Chown(f.Name(), f), f.Sync(), f.Close())
-	if err == nil {
-		err = os.Rename(f.Name(), d.settingsPath)
-	}
-	if err != nil {
-		_ = os.Remove(f.Name())
+	if err := enc.Encode(settings); err != nil {
 		return err
 	}
-	// best effort after rename
-	if parent, err := os.Open(dir); err == nil {
-		_ = parent.Sync()
-		lock.Close(parent)
+	f, err := lock.Open(d.settingsPath, os.O_CREATE|os.O_WRONLY)
+	if err != nil {
+		return err
 	}
-	return nil
+	size, err := f.Write(data.Bytes())
+	return errors.Join(err, f.Truncate(int64(size)), ipc.Chown(d.settingsPath, f), f.Sync(), f.Close())
 }

@@ -12,6 +12,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	sbox "github.com/sagernet/sing-box"
@@ -163,11 +164,14 @@ func probeFailure(ctx context.Context, err error) Result {
 }
 
 func delay(ctx context.Context, dialer adapter.Outbound, probeURL string) (int, error) {
+	var dialed atomic.Bool
 	client := &http.Client{
 		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
 		Transport: &http.Transport{
-			DisableKeepAlives: true,
 			DialContext: func(ctx context.Context, _, addr string) (net.Conn, error) {
+				if dialed.Swap(true) {
+					return nil, net.ErrClosed
+				}
 				return dialer.DialContext(ctx, "tcp", M.ParseSocksaddr(addr).Unwrap())
 			},
 			TLSClientConfig: &tls.Config{
@@ -177,8 +181,18 @@ func delay(ctx context.Context, dialer adapter.Outbound, probeURL string) (int, 
 		},
 	}
 	defer client.CloseIdleConnections()
+	first, err := head(ctx, client, probeURL)
+	if err != nil {
+		return 0, err
+	}
+	if second, err := head(ctx, client, probeURL); err == nil {
+		first = min(first, second)
+	}
+	return int(first.Milliseconds()), nil
+}
 
-	req, err := http.NewRequestWithContext(ctx, http.MethodHead, probeURL, nil)
+func head(ctx context.Context, client *http.Client, url string) (time.Duration, error) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodHead, url, nil)
 	if err != nil {
 		return 0, err
 	}
@@ -192,5 +206,5 @@ func delay(ctx context.Context, dialer adapter.Outbound, probeURL string) (int, 
 	if resp.StatusCode >= http.StatusBadRequest {
 		return 0, fmt.Errorf("http status %d", resp.StatusCode)
 	}
-	return int(time.Since(started).Milliseconds()), nil
+	return time.Since(started), nil
 }

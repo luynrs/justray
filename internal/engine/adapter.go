@@ -40,7 +40,7 @@ type box struct {
 }
 
 func New(ctx context.Context, logPath string) Engine {
-	return &box{lifetime: ctx, logPath: logPath, probeSlots: make(chan struct{}, 8)}
+	return &box{lifetime: ctx, logPath: logPath, probeSlots: make(chan struct{}, 32)}
 }
 
 func (e *box) Apply(ctx context.Context, spec Spec) error {
