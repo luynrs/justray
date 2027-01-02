@@ -2,6 +2,7 @@ package engine
 
 import (
 	"net/netip"
+	"reflect"
 	"runtime"
 
 	C "github.com/sagernet/sing-box/constant"
@@ -38,26 +39,13 @@ func rules(s domain.Settings) []option.Rule {
 
 	match := func(list []string, action option.RuleAction) {
 		groups := domain.SplitRules(list)
-		if len(groups.ProcessNames) > 0 {
-			add(option.RawDefaultRule{ProcessName: groups.ProcessNames}, action)
-		}
-		if len(groups.ProcessPaths) > 0 {
-			add(option.RawDefaultRule{ProcessPath: groups.ProcessPaths}, action)
-		}
-		if len(groups.CIDRs) > 0 {
-			add(option.RawDefaultRule{IPCIDR: groups.CIDRs}, action)
-		}
-		if len(groups.SourceCIDRs) > 0 {
-			add(option.RawDefaultRule{SourceIPCIDR: groups.SourceCIDRs}, action)
-		}
-		if len(groups.Domains) > 0 {
-			add(option.RawDefaultRule{DomainSuffix: groups.Domains}, action)
-		}
-		if len(groups.Keywords) > 0 {
-			add(option.RawDefaultRule{DomainKeyword: groups.Keywords}, action)
-		}
-		if len(groups.Sets) > 0 {
-			add(option.RawDefaultRule{RuleSet: groups.Sets}, action)
+		for _, rule := range []option.RawDefaultRule{
+			{ProcessName: groups.ProcessNames}, {ProcessPath: groups.ProcessPaths}, {IPCIDR: groups.CIDRs},
+			{SourceIPCIDR: groups.SourceCIDRs}, {DomainSuffix: groups.Domains}, {DomainKeyword: groups.Keywords}, {RuleSet: groups.Sets},
+		} {
+			if !reflect.DeepEqual(rule, option.RawDefaultRule{}) {
+				add(rule, action)
+			}
 		}
 	}
 

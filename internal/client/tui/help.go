@@ -27,7 +27,7 @@ func (m *Model) shortcuts(width int) string {
 	if m.dialog != nil {
 		keys = [][2]string{
 			{m.terminal.Move(), "Move"}, {m.terminal.Fold(), "Change"}, {m.terminal.Enter(), "Edit / toggle"},
-			{"tab", "Switch tab"}, {"esc", "Save"}, {"q", "Cancel"},
+			{"d", "Delete"}, {"shift", "Reorder with arrows"}, {"tab", "Switch tab"}, {"esc", "Save"}, {"q", "Cancel"},
 		}
 	}
 	lines := make([]string, len(keys))
