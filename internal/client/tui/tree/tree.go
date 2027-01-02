@@ -114,7 +114,7 @@ func (l List) At(cursor int) (Row, bool) {
 	return Row{}, false
 }
 
-// first row or -1?
+// first match or -1
 func (l List) Find(match func(Row) bool) int {
 	return slices.IndexFunc(l.Selectable, func(row int) bool { return match(l.Rows[row]) })
 }

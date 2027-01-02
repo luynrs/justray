@@ -12,9 +12,9 @@ import (
 
 func headers(ctx context.Context) (http.Header, error) {
 	h := http.Header{}
-	osName, hwid, ver, model := device.Info(ctx)
+	hwid, ver, model := device.Info(ctx)
 	h.Set("User-Agent", device.UserAgent())
-	h.Set("X-Device-OS", osName)
+	h.Set("X-Device-OS", device.OSName())
 	if ver != "" {
 		h.Set("X-Ver-OS", ver)
 	}
@@ -23,7 +23,7 @@ func headers(ctx context.Context) (http.Header, error) {
 	}
 
 	if hwid == "" {
-		return h, fmt.Errorf("no hwid on %s", osName)
+		return h, fmt.Errorf("no hwid on %s", device.OSName())
 	}
 	h.Set("X-Hwid", hwid)
 	return h, nil

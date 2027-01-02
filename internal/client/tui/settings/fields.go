@@ -57,8 +57,8 @@ func tabs(s *domain.Settings) []tab {
 			{name: "DNS server", text: &s.DNS, hint: domain.DefaultDNS},
 		}},
 		{"Routing", []field{
-			{name: "Mode", text: &s.Mode, enum: domain.Modes},
-			{name: "Direct LAN", text: &s.BypassLocal, enum: domain.Toggle},
+			{name: "Default route", text: &s.Default, enum: domain.Routes},
+			{name: "Direct LAN", text: &s.DirectLAN, enum: domain.Toggle},
 			{name: "Strict route", text: &s.TunStrict, enum: domain.Toggle},
 			{name: "Block QUIC", text: &s.BlockQUIC, enum: domain.Toggle},
 			{name: "Direct", rules: &s.Direct, conflicts: &s.Proxy},

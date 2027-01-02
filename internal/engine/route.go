@@ -2,6 +2,7 @@ package engine
 
 import (
 	"net/netip"
+	"reflect"
 	"runtime"
 
 	C "github.com/sagernet/sing-box/constant"
@@ -38,33 +39,20 @@ func rules(s domain.Settings) []option.Rule {
 
 	match := func(list []string, action option.RuleAction) {
 		groups := domain.SplitRules(list)
-		if len(groups.ProcessNames) > 0 {
-			add(option.RawDefaultRule{ProcessName: groups.ProcessNames}, action)
-		}
-		if len(groups.ProcessPaths) > 0 {
-			add(option.RawDefaultRule{ProcessPath: groups.ProcessPaths}, action)
-		}
-		if len(groups.CIDRs) > 0 {
-			add(option.RawDefaultRule{IPCIDR: groups.CIDRs}, action)
-		}
-		if len(groups.SourceCIDRs) > 0 {
-			add(option.RawDefaultRule{SourceIPCIDR: groups.SourceCIDRs}, action)
-		}
-		if len(groups.Domains) > 0 {
-			add(option.RawDefaultRule{DomainSuffix: groups.Domains}, action)
-		}
-		if len(groups.Keywords) > 0 {
-			add(option.RawDefaultRule{DomainKeyword: groups.Keywords}, action)
-		}
-		if len(groups.Sets) > 0 {
-			add(option.RawDefaultRule{RuleSet: groups.Sets}, action)
+		for _, rule := range []option.RawDefaultRule{
+			{ProcessName: groups.ProcessNames}, {ProcessPath: groups.ProcessPaths}, {IPCIDR: groups.CIDRs},
+			{SourceIPCIDR: groups.SourceCIDRs}, {DomainSuffix: groups.Domains}, {DomainKeyword: groups.Keywords}, {RuleSet: groups.Sets},
+		} {
+			if !reflect.DeepEqual(rule, option.RawDefaultRule{}) {
+				add(rule, action)
+			}
 		}
 	}
 
 	match(s.Block, reject)
 	match(s.Direct, toDirect)
 	match(s.Proxy, toProxy)
-	if s.BypassLocal == "on" {
+	if s.DirectLAN == "on" {
 		add(option.RawDefaultRule{IPIsPrivate: true}, toDirect)
 	}
 	return out
@@ -91,7 +79,7 @@ func tunInbound(s domain.Settings) option.Inbound {
 }
 
 func final(s domain.Settings) string {
-	if s.Mode == "direct all" {
+	if s.Default == "direct" {
 		return tagDirect
 	}
 	return tagProxy

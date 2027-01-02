@@ -53,8 +53,8 @@ func TestProbeResults(t *testing.T) {
 	for _, node := range nodes[:512] {
 		verify(t, node.Probed && !node.Probing && node.Alive && node.Duration == 10, "probe result: %+v", node)
 	}
-	err := app.Probe(t.Context(), "", "")
-	verify(t, err != nil, "accepted an oversized probe")
+	must(t, app.Probe(t.Context(), "", ""))
+	verify(t, app.Snapshot().Nodes[512].Probed, "probe skipped nodes of a large list")
 }
 
 func TestSettingsDuringProbe(t *testing.T) {

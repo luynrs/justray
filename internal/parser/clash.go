@@ -152,7 +152,7 @@ func clash(p clashProxy) (domain.Node, error) {
 	}
 	fp, insecure := fingerprint(p.Fingerprint, p.SkipCertVerify)
 	tlsConfig := &domain.TLS{
-		SNI:         cmp.Or(p.SNI, p.ServerName, p.Server),
+		SNI:         cmp.Or(p.SNI, p.ServerName, hostHeader(p.WSOpts.Headers), p.Server),
 		ALPN:        p.ALPN,
 		Fingerprint: cmp.Or(p.ClientFingerprint, fp),
 		Insecure:    insecure,

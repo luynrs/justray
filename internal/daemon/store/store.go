@@ -53,8 +53,8 @@ type layout struct {
 }
 
 type DB struct {
-	db         *bbolt.DB
-	configPath string
+	db           *bbolt.DB
+	settingsPath string
 }
 
 const filename = "justray.db"
@@ -88,7 +88,7 @@ func Open(dir string) (*DB, error) {
 	if err != nil {
 		return nil, fmt.Errorf("open %s: %w", path, errors.Join(err, db.Close()))
 	}
-	return &DB{db: db, configPath: filepath.Join(dir, "config.json")}, nil
+	return &DB{db: db, settingsPath: filepath.Join(dir, "settings.json")}, nil
 }
 
 func open(path string, create bool) (*bbolt.DB, error) {
@@ -170,9 +170,9 @@ func (d *DB) Load() (s State, err error) {
 	if err != nil {
 		return State{}, fmt.Errorf("load %s: %w", filename, err)
 	}
-	s.Settings, err = d.loadConfig()
+	s.Settings, err = d.loadSettings()
 	if err != nil {
-		return State{}, fmt.Errorf("load config.json: %w", err)
+		return State{}, fmt.Errorf("load settings.json: %w", err)
 	}
 	return s, nil
 }
@@ -299,53 +299,42 @@ func get(b *bbolt.Bucket, name string, value any) error {
 	return nil
 }
 
-func (d *DB) loadConfig() (domain.Settings, error) {
-	settings := &domain.Settings{General: domain.General{RefreshEvery: domain.DefaultRefresh}}
-	f, err := lock.Open(d.configPath, os.O_RDONLY)
-	create := errors.Is(err, os.ErrNotExist)
-	if err == nil {
-		defer lock.Close(f)
-		dec := json.NewDecoder(f)
-		dec.DisallowUnknownFields()
-		if err := dec.Decode(&settings); err != nil {
-			return domain.Settings{}, err
-		}
-		if settings == nil || dec.Decode(new(any)) != io.EOF {
-			return domain.Settings{}, errors.New("expected a single settings object")
-		}
-	} else if !create {
+func (d *DB) loadSettings() (domain.Settings, error) {
+	settings := &domain.Settings{RefreshEvery: domain.DefaultRefresh}
+	f, err := lock.Open(d.settingsPath, os.O_RDONLY)
+	if errors.Is(err, os.ErrNotExist) {
+		defaults, err := settings.Normalize()
+		return defaults, errors.Join(err, d.SaveSettings(defaults))
+	}
+	if err != nil {
 		return domain.Settings{}, err
 	}
-	settings.Autostart = ""
-	config, err := settings.Normalize()
-	if create && err == nil {
-		err = d.SaveConfig(config)
+	defer lock.Close(f)
+	dec := json.NewDecoder(f)
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(&settings); err != nil {
+		return domain.Settings{}, err
 	}
-	return config, err
+	if settings == nil || dec.Decode(new(any)) != io.EOF {
+		return domain.Settings{}, errors.New("expected a single settings object")
+	}
+	settings.Autostart = ""
+	return settings.Normalize()
 }
 
-func (d *DB) SaveConfig(settings domain.Settings) error {
+func (d *DB) SaveSettings(settings domain.Settings) error {
 	settings.Autostart = "" // managed by the os
-	dir := filepath.Dir(d.configPath)
-	f, err := os.CreateTemp(dir, ".config-*.tmp")
-	if err != nil {
-		return err
-	}
-	enc := json.NewEncoder(f)
+	var data bytes.Buffer
+	enc := json.NewEncoder(&data)
 	enc.SetIndent("", "  ")
 	enc.SetEscapeHTML(false)
-	err = errors.Join(enc.Encode(settings), ipc.Chown(f.Name(), f), f.Sync(), f.Close())
-	if err == nil {
-		err = os.Rename(f.Name(), d.configPath)
-	}
-	if err != nil {
-		_ = os.Remove(f.Name())
+	if err := enc.Encode(settings); err != nil {
 		return err
 	}
-	// best effort after rename
-	if parent, err := os.Open(dir); err == nil {
-		_ = parent.Sync()
-		lock.Close(parent)
+	f, err := lock.Open(d.settingsPath, os.O_CREATE|os.O_WRONLY)
+	if err != nil {
+		return err
 	}
-	return nil
+	size, err := f.Write(data.Bytes())
+	return errors.Join(err, f.Truncate(int64(size)), ipc.Chown(d.settingsPath, f), f.Sync(), f.Close())
 }

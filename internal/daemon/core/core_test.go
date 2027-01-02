@@ -77,7 +77,7 @@ func testCoreAt(t *testing.T, dir string, instance engine.Engine, state store.St
 	db, err := store.Open(dir)
 	must(t, err)
 	t.Cleanup(func() { must(t, db.Close()) })
-	must(t, db.SaveConfig(state.Settings))
+	must(t, db.SaveSettings(state.Settings))
 	must(t, db.SaveSubscriptions(state.Session, state.Subscriptions...))
 	conn := connection.New(t.Context(), dir, func(context.Context, string) engine.Engine { return instance })
 	app, err := New(t.Context(), db, conn, subscription.New(t.Context()))
@@ -142,7 +142,7 @@ func TestSettingsRollback(t *testing.T) {
 		}
 		return nil
 	}
-	path := filepath.Join(dir, "config.json")
+	path := filepath.Join(dir, "settings.json")
 	must(t, os.Remove(path))
 	must(t, os.Mkdir(path, 0o700))
 	err := app.SetSettings(t.Context(), prev, next)
@@ -158,8 +158,8 @@ func TestSettingsOverwriteManualEdits(t *testing.T) {
 	prev := app.Snapshot().Settings
 	next := prev
 	next.Emoji = "on"
-	path := filepath.Join(dir, "config.json")
-	must(t, os.WriteFile(path, []byte(`{"connection":{"port":4321}}`), 0o600))
+	path := filepath.Join(dir, "settings.json")
+	must(t, os.WriteFile(path, []byte(`{"connection":{"proxy_port":4321}}`), 0o600))
 	must(t, app.SetSettings(t.Context(), prev, next))
 	got, err := app.store.Load()
 	must(t, err)

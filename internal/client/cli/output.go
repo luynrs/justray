@@ -84,7 +84,7 @@ func latency(n ipc.Node) string {
 		return style.Gray.Render("not tested")
 	}
 	if n.Alive {
-		return style.Green.Render(n.Latency())
+		return style.Latency(n.Duration).Render(n.Latency())
 	}
 	return style.Red.Render(n.Latency())
 }

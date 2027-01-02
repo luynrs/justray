@@ -4,7 +4,6 @@ import (
 	"cmp"
 	"context"
 	"errors"
-	"fmt"
 	"time"
 
 	"github.com/sagernet/sing-box/log"
@@ -12,7 +11,6 @@ import (
 	"github.com/luynrs/justray/internal/daemon/store"
 	"github.com/luynrs/justray/internal/domain"
 	"github.com/luynrs/justray/internal/engine"
-	"github.com/luynrs/justray/internal/ipc"
 )
 
 type probeBatch struct {
@@ -64,8 +62,6 @@ func (c *Core) cancelProbes() {
 }
 
 func (c *Core) Probe(ctx context.Context, subID, nodeID string) error {
-	ctx, cancel := c.operationContext(ctx)
-	defer cancel()
 	wait, err := c.startProbe(ctx, subID, nodeID)
 	if err != nil {
 		return err
@@ -107,7 +103,7 @@ func (c *Core) startProbe(ctx context.Context, subID, nodeID string) ([]*probeNo
 		node := c.probing[ref]
 		if node == nil || node.batch.ctx.Err() != nil {
 			if batch == nil {
-				jobCtx, cancel := context.WithTimeout(c.ctx, ipc.Timeout)
+				jobCtx, cancel := context.WithCancel(c.ctx)
 				batch = &probeBatch{ctx: jobCtx, cancel: cancel, pending: make([]*probeNode, 0, len(refs)-i)}
 			}
 			node = &probeNode{ref: ref, batch: batch, index: len(batch.pending), done: make(chan struct{})}
@@ -182,7 +178,6 @@ func (c *Core) runProbe(batch *probeBatch, nodes []domain.Node, settings domain.
 }
 
 func probeTargets(subscriptions []store.Subscription, subID, nodeID string) ([]domain.NodeRef, []domain.Node, error) {
-	const limit = 512
 	var refs []domain.NodeRef
 	var nodes []domain.Node
 	for _, sub := range subscriptions {
@@ -200,9 +195,6 @@ func probeTargets(subscriptions []store.Subscription, subID, nodeID string) ([]d
 	}
 	if len(refs) == 0 {
 		return nil, nil, errors.New("nothing to probe")
-	}
-	if len(refs) > limit {
-		return nil, nil, fmt.Errorf("too many nodes to probe: %d (maximum %d)", len(refs), limit)
 	}
 	return refs, nodes, nil
 }

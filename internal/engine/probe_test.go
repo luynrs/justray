@@ -64,8 +64,8 @@ func TestProbeConcurrencyAndCancellation(t *testing.T) {
 	settings.ProbeURL = "http://example.test/"
 	var mutex sync.Mutex
 	var active, peak int
-	var perServer, perServerPeak [6]int
-	started := make(chan struct{}, 24)
+	var perServer, perServerPeak [20]int
+	started := make(chan struct{}, 80)
 	var nodes []domain.Node
 	for serverIndex := range perServer {
 		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -108,7 +108,7 @@ func TestProbeConcurrencyAndCancellation(t *testing.T) {
 			t.Errorf("probe cleanup: %v", err)
 		}
 	}()
-	for range 8 {
+	for range 32 {
 		select {
 		case <-started:
 		case err := <-finished:
@@ -122,7 +122,7 @@ func TestProbeConcurrencyAndCancellation(t *testing.T) {
 	verify(t, errors.Is(err, context.Canceled), "canceled batch: %v", err)
 	mutex.Lock()
 	defer mutex.Unlock()
-	verify(t, peak == 8, "peak concurrent probes: %d, want 8", peak)
+	verify(t, peak == 32, "peak concurrent probes: %d, want 32", peak)
 	for serverIndex, count := range perServerPeak {
 		verify(t, count <= 2, "server %d reached %d concurrent probes, want at most 2", serverIndex, count)
 	}

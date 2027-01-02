@@ -94,7 +94,8 @@ func (a *app) refresh(cmd *cobra.Command, args []string) error {
 	if len(a.snapshot.Subscriptions) == 0 {
 		out(style.Gray.Render("No subscriptions yet. Add one: " + cmd.Parent().CommandPath() + " add <url>"))
 		return nil
-	} else if !slices.ContainsFunc(a.snapshot.Subscriptions, func(s ipc.Subscription) bool { return s.Refreshable }) {
+	}
+	if !slices.ContainsFunc(a.snapshot.Subscriptions, func(s ipc.Subscription) bool { return s.Refreshable }) {
 		out(style.Gray.Render("No refreshable subscriptions"))
 		return nil
 	}
@@ -196,12 +197,13 @@ func (a *app) tree(subs []ipc.Subscription, nodes []ipc.Node) {
 			a.warn(g.Sub.Warning)
 		}
 
-		var rows []struct{ name, info string }
+		type row struct{ name, info string }
+		rows := make([]row, len(g.Nodes))
 		nameW, infoW := 0, 0
-		for _, n := range g.Nodes {
+		for i, n := range g.Nodes {
 			name := a.clean(n.Name)
 			info := domain.ServerAddress(a.clean(n.Server), n.Port) + " " + a.terminal.Sep() + " " + n.Protocol
-			rows = append(rows, struct{ name, info string }{name, info})
+			rows[i] = row{name, info}
 			nameW = max(nameW, lipgloss.Width(name))
 			infoW = max(infoW, lipgloss.Width(info))
 		}

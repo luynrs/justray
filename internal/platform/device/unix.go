@@ -13,7 +13,7 @@ import (
 	"github.com/luynrs/justray/internal/ipc"
 )
 
-func Info(ctx context.Context) (osName, hwid, ver, model string) {
+func Info(ctx context.Context) (hwid, ver, model string) {
 	switch runtime.GOOS {
 	case "linux":
 		distro := ""
@@ -23,13 +23,13 @@ func Info(ctx context.Context) (osName, hwid, ver, model string) {
 				break
 			}
 		}
-		return OSName(), cmp.Or(read("/etc/machine-id"), read("/var/lib/dbus/machine-id")), distro, read("/sys/devices/virtual/dmi/id/product_name")
+		return cmp.Or(read("/etc/machine-id"), read("/var/lib/dbus/machine-id")), distro, read("/sys/devices/virtual/dmi/id/product_name")
 	case "darwin":
 		_, hwid, _ := strings.Cut(run(ctx, "ioreg", "-rd1", "-c", "IOPlatformExpertDevice"), `"IOPlatformUUID" = "`)
 		hwid, _, _ = strings.Cut(hwid, `"`)
-		return OSName(), hwid, run(ctx, "sw_vers", "-productVersion"), run(ctx, "sysctl", "-n", "hw.model")
+		return hwid, run(ctx, "sw_vers", "-productVersion"), run(ctx, "sysctl", "-n", "hw.model")
 	default:
-		return runtime.GOOS, "", "", ""
+		return "", "", ""
 	}
 }
 

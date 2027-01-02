@@ -40,10 +40,11 @@ func path() (string, error) {
 }
 
 func guiDomain() string {
+	uid := strconv.Itoa(os.Getuid())
 	if os.Geteuid() == 0 {
-		return "gui/" + cmp.Or(os.Getenv("JUSTRAY_UID"), strconv.Itoa(os.Getuid()))
+		uid = cmp.Or(os.Getenv("JUSTRAY_UID"), uid)
 	}
-	return "gui/" + strconv.Itoa(os.Getuid())
+	return "gui/" + uid
 }
 
 func enabled(ctx context.Context) (bool, error) {

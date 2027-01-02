@@ -84,7 +84,7 @@ func link(uri string, protocol domain.Proto) (domain.Node, error) {
 		node.Congestion = cmp.Or(param(query, "congestion_control", "congestion-control", "congestion"), "bbr")
 		node.UDPRelayMode = cmp.Or(param(query, "udp_relay_mode", "udp-relay-mode"), "native")
 	case domain.Shadow:
-		node.TLS = tls(query, cmp.Or(query.Get("host"), host))
+		node.TLS = tls(query, host)
 		node.ShadowTLS = &domain.ShadowTLS{Password: cmp.Or(password(parsedURL), param(query, "password", "auth")), SNI: node.TLS.SNI}
 		node.ShadowTLS.Version, err = linkInt(query, "version", 3)
 	}
